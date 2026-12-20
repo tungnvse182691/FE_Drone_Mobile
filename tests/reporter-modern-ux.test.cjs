@@ -46,7 +46,13 @@ test('photo remove has a small white badge inside the image with a separate 48dp
  await s.tap('remove-photo-0');await s.flush();assert.ok(!s.nodes().some(n=>n.props.testID==='remove-photo-0'));assert.equal(s.h.calls.length,0);s.unmount();
 });
 
-for(const file of ['uploads','capture'])test(`Reporter ${file} displays an image label instead of the stored technical filename`,async()=>{
+test('Reporter camera hides private filename and shows photo count',async()=>{
+ const s=screen('app/(reporter)/report.tsx',{gps:validCaptureGpsMock()});s.h.login();s.render();await s.flush();
+ await capturePhoto(s,'file://cache/private-uuid-123.jpg');await s.flush();
+ const text=s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.flat(Infinity).join('')).join(' ');
+ assert.doesNotMatch(text,/private-uuid/);assert.match(text,/1\/2/);s.unmount();
+});
+for(const file of ['uploads'])test(`Reporter ${file} displays an image label instead of the stored technical filename`,async()=>{
  const s=screen(`app/(reporter)/${file}.tsx`);s.h.login();s.render();await s.flush();
  const partition=s.uploads.reporterContext().partition;
  s.uploads.useUploadsStore.setState({hydrated:true,partitionId:partition,items:[{id:'qa',partitionId:partition,mediaState:'VERIFIED',fileId:'f',verifiedVersion:'v',uriLocal:'file://safe.png',fileName:'private-uuid-123.png',sizeBytes:100,partSizeBytes:5242880,partETags:{}}]});s.render();await s.flush();

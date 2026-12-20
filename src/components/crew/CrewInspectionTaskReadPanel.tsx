@@ -17,12 +17,14 @@ import {
 import { isFieldPointParent } from '../../api/crewFieldPointParent';
 import { CrewFieldParentRejectionRecovery, CrewFieldPointWorkflow } from './CrewFieldPointWorkflow';
 import { crewTaskKindPresentation } from './crewHomeTones';
-import { readPm13Code } from '../../utils/display-code';
+import { displayCode, readCrewTaskCode } from '../../utils/display-code';
 
 interface CrewInspectionTaskReadPanelProps {
   projectId: string;
   taskId: string;
   assignmentId?: string;
+  normalItemId?: string;
+  normalPackageId?: string;
 }
 
 function formatDateTimeVn(value?: string | null): string {
@@ -51,13 +53,13 @@ function classifyReadError(error: unknown): { status?: number; message?: string 
   return { status: response?.status, message: response?.data?.message };
 }
 
-export function CrewInspectionTaskReadPanel({ projectId, taskId, assignmentId }: CrewInspectionTaskReadPanelProps) {
+export function CrewInspectionTaskReadPanel({ projectId, taskId, assignmentId, normalItemId, normalPackageId }: CrewInspectionTaskReadPanelProps) {
   const auth = useAuthStore(state => state);
   const owner = auth.user?.role_code === RoleCode.REPAIR_CREW ? currentQueueIdentity() : null;
   const enabled = owner?.role === RoleCode.REPAIR_CREW && isCrewResourceId(projectId) && isCrewResourceId(taskId)
     && (assignmentId === undefined || isCrewResourceId(assignmentId));
   const query = useQuery({
-    queryKey: ['crew-inspection-task', owner?.scope, owner?.environment, projectId, taskId, assignmentId],
+    queryKey: ['crew-inspection-task', owner?.scope, owner?.environment, projectId, taskId, assignmentId, normalItemId, normalPackageId],
     enabled, retry: false, gcTime: 0, refetchOnMount: 'always',
     queryFn: async ({ signal }) => {
       if (!enabled || !owner || !sameQueueIdentity(owner)) throw Error('crew_task_read_superseded');
@@ -71,6 +73,11 @@ export function CrewInspectionTaskReadPanel({ projectId, taskId, assignmentId }:
         if (sessionChanged || !sameQueueIdentity(owner)) throw Error('crew_task_read_superseded');
         if (!/^"[A-Za-z0-9+/]{11}="$/.test(result.etag)) throw Error('crew_version_or_identity_invalid');
         validateCrewTaskDetail(result.data, result.etag, projectId, taskId, owner.actor);
+        if ((normalItemId !== undefined || normalPackageId !== undefined) &&
+            (!assignmentId || !isCrewResourceId(normalItemId) || !isCrewResourceId(normalPackageId) ||
+             result.data.mode !== 'NORMAL' || result.data.repairContext?.mode !== 'NORMAL' ||
+             result.data.repairContext.itemId !== normalItemId || result.data.repairContext.packageId !== normalPackageId))
+          throw Error('field_assignment_reassigned');
         if (!isCrewResourceId(result.data.assignmentId) ||
             (assignmentId && result.data.assignmentId.toLowerCase() !== assignmentId.toLowerCase())) {
           throw Error('field_assignment_reassigned');
@@ -86,7 +93,8 @@ export function CrewInspectionTaskReadPanel({ projectId, taskId, assignmentId }:
   const fieldScope = detail && isFieldPointParent(detail) && isCrewResourceId(detail.assignmentId)
     ? { projectId: detail.projectId, taskId: detail.id, assignmentId: detail.assignmentId } : null;
   const kind = crewTaskKindPresentation({ rawMode: detail?.mode ?? '', title: '' });
-  const codeLabel = readPm13Code(detail?.taskCode) ?? kind.title;
+  const storedTaskCode = readCrewTaskCode(detail?.taskCode);
+  const codeLabel = storedTaskCode ? displayCode(storedTaskCode, { prefix: 'FIELD' }) : kind.title;
   const failure = classifyReadError(query.error);
   const readError = !enabled || !current ? owner ? 'Thiếu thông tin để mở nhiệm vụ.' : 'Vui lòng đăng nhập bằng tài khoản đội sửa chữa.'
     : query.error?.message === 'crew_inspection_detail_offline' ? 'Cần kết nối mạng để tải chi tiết nhiệm vụ.'
@@ -103,7 +111,7 @@ export function CrewInspectionTaskReadPanel({ projectId, taskId, assignmentId }:
       {detail ? <Card style={styles.card}>
         <View style={styles.assignmentHeader}>
           <View style={styles.headerTextCol}>
-            {codeLabel !== kind.title ? <Text style={[typography.caption, styles.muted]}>{codeLabel}</Text> : null}
+            {codeLabel !== kind.title ? <Text numberOfLines={1} ellipsizeMode="middle" style={[typography.caption, styles.muted]}>{codeLabel}</Text> : null}
             <Text style={[typography.titleMd, styles.title]}>{kind.title}</Text>
             {!detail.mode ? <Text style={[typography.caption, styles.muted]}>{kind.label}</Text> : null}
           </View>
@@ -131,6 +139,10 @@ export function CrewInspectionTaskReadPanel({ projectId, taskId, assignmentId }:
               if (owner && sameQueueIdentity(owner)) void query.refetch();
             }} /> : null}
       </Card>}
+      {owner && detail && !fieldScope && (detail.repairContext || detail.mode==='CONDITIONAL_FT') ? (() => {
+        const { CrewBoundRepair } = require('./CrewBoundRepair') as typeof import('./CrewBoundRepair');
+        return <CrewBoundRepair owner={owner} task={detail} refreshParent={query.refetch} />;
+      })() : null}
       {owner && detail && fieldScope ? <CrewFieldPointWorkflow
         key={JSON.stringify([owner.partition, owner.scope, fieldScope.projectId, fieldScope.taskId, fieldScope.assignmentId])}
         owner={owner} scope={fieldScope} task={detail} refreshParent={query.refetch} /> : null}

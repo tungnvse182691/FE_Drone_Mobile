@@ -133,7 +133,8 @@ export default function ReporterReportScreen() {
       if (!active || !isCurrent()) return;
       if (draft?.targetReportId) {
         router.replace({ pathname: '/(reporter)/report-supplement', params: {
-          reportId: draft.targetReportId, supplementRequestId: draft.supplementRequestId,
+          reportId: draft.targetReportId, ...(draft.supplementRequestId
+            ? { supplementRequestId: draft.supplementRequestId } : { intent: 'voluntary' }),
         } });
         return;
       }

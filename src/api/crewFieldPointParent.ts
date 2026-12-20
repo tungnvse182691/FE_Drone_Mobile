@@ -15,13 +15,30 @@ import { uuidv4 } from '../utils/uuid';
 const kind = 'crew_field_point_parent_command';
 const busy = new Set<string>();
 interface ParentJournal {
+  repairBinding?: string;
   command: FieldCommandRecord; phase: 'UNKNOWN_OUTCOME' | 'CONFIRMED' | 'REJECTED';
 }
 type ParentRoute = Pick<FieldPointScope, 'projectId' | 'taskId'>;
 
+export function isTaskMeasurement(task: FieldTaskViewFact) {
+  if (task.mode !== 'MEASURE_ONLY' || task.repairContext ||
+      !['PreMeasurement', 'Verification', 'PostRepair'].includes(task.purpose ?? '') ||
+      !Number.isInteger(task.requiredMeasurementType) || task.requiredMeasurementType < 1 || task.requiredMeasurementType > 6) return false;
+  if (task.sourceKind === 'FIELD_OBSERVATION') return task.surveyId == null && isCrewResourceId(task.fieldDiscoveryId);
+  return task.purpose === 'PostRepair' && task.fieldDiscoveryId == null &&
+    (task.sourceKind === 'SURVEY' ? isCrewResourceId(task.surveyId) : task.sourceKind === 'REPORTER' && task.surveyId == null);
+}
+
+export function assertMeasurementBinding(task: FieldTaskViewFact, fresh: FieldTaskViewFact) {
+  if (!isTaskMeasurement(fresh) || !isCrewResourceId(task.assignmentId) || !isCrewResourceId(task.firstStartOriginId) ||
+      (['id', 'projectId', 'assignedToUserId', 'assignmentId', 'firstStartOriginId', 'sourceKind', 'surveyId',
+        'fieldDiscoveryId', 'purpose', 'requiredMeasurementType'] as const).some(k => task[k] !== fresh[k]))
+    throw Error('field_assignment_changed');
+}
+
 export function isFieldPointParent(task: FieldTaskViewFact) {
-  return ['PreMeasurement', 'Verification'].includes(task.purpose ?? '') && task.mode === 'MEASURE_ONLY' &&
-    !task.repairContext && !task.fieldDiscoveryId;
+  return isTaskMeasurement(task) || (['PreMeasurement', 'Verification'].includes(task.purpose ?? '') && task.mode === 'MEASURE_ONLY' &&
+    !task.repairContext && !task.fieldDiscoveryId && task.sourceKind !== 'FIELD_OBSERVATION');
 }
 
 function parentDraftId(owner: QueueIdentity, route: ParentRoute) {
@@ -69,12 +86,18 @@ async function rejectedAssignment(owner: QueueIdentity, scope: FieldPointScope) 
   return false;
 }
 
+function matchesParent(task: FieldTaskViewFact, actor: string, binding?: string) {
+  if (!binding) return isFieldPointParent(task);
+  const { repairAnchor } = require('./crewBoundRepair') as typeof import('./crewBoundRepair');
+  return repairAnchor(task, actor) === binding;
+}
+
 async function reconcile(owner: QueueIdentity, scope: FieldPointScope, row: ParentJournal) {
   const { command } = row;
   if (command.action === 'reject') return rejectedAssignment(owner, scope);
   const fresh = await readAssignedCrewInspectionTask(owner, scope.projectId, scope.taskId);
   checkFieldPointSession(owner);
-  if (fresh.assignmentId !== scope.assignmentId || !isFieldPointParent(fresh.data)) throw Error('field_point_lineage_invalid');
+  if (fresh.assignmentId !== scope.assignmentId || !matchesParent(fresh.data, owner.actor, row.repairBinding)) throw Error('field_point_lineage_invalid');
   if (command.action === 'start') {
     if (!isCrewResourceId(fresh.data.firstStartOriginId)) return false;
     const origin = await getFieldTaskStartOriginReal(scope.projectId, scope.taskId);
@@ -90,7 +113,7 @@ async function reconcile(owner: QueueIdentity, scope: FieldPointScope, row: Pare
 }
 
 export async function actOnFieldPointParent(owner: QueueIdentity, scope: FieldPointScope,
-  intent?: { action: FieldCommandAction; reason: string }, replay = false) {
+  intent?: { action: FieldCommandAction; reason: string }, replay = false, repairBinding?: string) {
   const id = parentDraftId(owner, scope);
   const lock = JSON.stringify([owner.partition, scope.projectId, scope.taskId]);
   if (busy.has(lock)) throw Error('field_point_busy');
@@ -103,6 +126,8 @@ export async function actOnFieldPointParent(owner: QueueIdentity, scope: FieldPo
     if (recovering) {
       if (intent) throw Error('field_point_pending');
       row = saved;
+      if (row.repairBinding !== repairBinding && !(row.command.action === 'reject' && !replay))
+        throw Error('field_point_lineage_invalid');
       const command = row.command;
       if (!isParentCommandScoped(command, owner, scope) || command.assignmentId !== scope.assignmentId)
         throw Error('field_point_lineage_invalid');
@@ -114,17 +139,17 @@ export async function actOnFieldPointParent(owner: QueueIdentity, scope: FieldPo
       // The reject journal survives loss of task authority. Resend only while
       // the same assignment still has a legitimate current task read.
       const parent = await readAssignedCrewInspectionTask(owner, scope.projectId, scope.taskId);
-      if (parent.assignmentId !== scope.assignmentId || !isFieldPointParent(parent.data))
+      if (parent.assignmentId !== scope.assignmentId || !matchesParent(parent.data, owner.actor, repairBinding))
         throw Error('field_point_lineage_invalid');
     } else {
       if (!intent) throw Error('field_point_no_pending');
       const parent = await readAssignedCrewInspectionTask(owner, scope.projectId, scope.taskId);
-      if (parent.assignmentId !== scope.assignmentId || !isFieldPointParent(parent.data))
+      if (parent.assignmentId !== scope.assignmentId || !matchesParent(parent.data, owner.actor, repairBinding))
         throw Error('field_point_lineage_invalid');
       const at = new Date().toISOString();
       const command = createFieldCommand({ task: parent.data, etag: parent.etag, actorId: owner.actor, scope: owner.scope,
         action: intent.action, reason: intent.reason, key: uuidv4(), originId: uuidv4(), claimedAt: at });
-      row = { command, phase: 'UNKNOWN_OUTCOME' };
+      row = { command, phase: 'UNKNOWN_OUTCOME', ...(repairBinding ? { repairBinding } : {}) };
       await persist(row);
     }
     const command = row.command;
@@ -143,7 +168,7 @@ export async function actOnFieldPointParent(owner: QueueIdentity, scope: FieldPo
       if (!await reconcile(owner, scope, row)) throw Error('field_point_pending');
     } else {
       validateCrewTaskDetail(response.data, response.headers.etag, scope.projectId, scope.taskId, owner.actor);
-      if (!isFieldPointParent(response.data) || response.data.assignmentId !== scope.assignmentId ||
+      if (!matchesParent(response.data, owner.actor, repairBinding) || response.data.assignmentId !== scope.assignmentId ||
           response.data.status !== 'Accepted' || response.headers.etag === command.ifMatch) throw Error('field_point_pending');
     }
     await persist({ ...row, phase: 'CONFIRMED' });

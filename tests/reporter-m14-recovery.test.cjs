@@ -12,7 +12,7 @@ const readbackTitle = 'Đối soát hồ sơ đã gửi';
 const startRequestTitle = 'Tạo nháp theo yêu cầu';
 const renewTitle = 'Tạo bản bổ sung mới để xem lại';
 
-function fixture({ rows, activeRequest = request, routingStatus = 'UNASSIGNED', routeRequestId, etag = '"v1"', evidence = [] } = {}) {
+function fixture({ rows, intent, activeRequest = request, routingStatus = 'UNASSIGNED', routeRequestId, etag = '"v1"', evidence = [] } = {}) {
   const server = { activeRequest, routingStatus, etag, evidence, progressReportId: reportId, resourceId: reportId };
   const reads = [];
   const readReport = async id => {
@@ -28,7 +28,7 @@ function fixture({ rows, activeRequest = request, routingStatus = 'UNASSIGNED', 
   };
   const api = { getOwnReportReal: readReport, getReporterProgressReal: readProgress };
   const s = screen('app/(reporter)/report-supplement.tsx', { rows, api, gps: validCaptureGpsMock(),
-    params: { reportId, supplementRequestId: routeRequestId } });
+    params: { reportId, intent, supplementRequestId: routeRequestId } });
   Object.assign(s.h.api, api);
   s.h.login();
   const store = () => s.reporter.useReporterStore.getState();
@@ -46,6 +46,75 @@ function fixture({ rows, activeRequest = request, routingStatus = 'UNASSIGNED', 
   }));
   return { s, store, server, reads, load, button, archived, seed };
 }
+
+test('voluntary supplement survives lost response and replays the original version after routing changes', async () => {
+  const first = fixture({ intent: 'voluntary', activeRequest: null });
+  await first.seed({ requested: false, submitRequested: true });
+  const posts = [];
+  first.s.h.api.submitReportSupplementReal = async (...args) => {
+    posts.push(structuredClone(args));
+    throw { code: 'ERR_NETWORK' };
+  };
+  await first.load();
+  await first.s.press(sendTitle);
+  await first.s.flush();
+  const old = structuredClone(first.store().pendingDraft);
+  assert.equal(old.commandOutcome, 'UNKNOWN_OUTCOME');
+  assert.deepEqual(first.reads, [['M12', reportId]]);
+  first.s.unmount();
+
+  const resumed = fixture({ rows: first.s.h.rows, intent: 'voluntary', routingStatus: 'ASSIGNED',
+    etag: '"v2"', evidence: old.request.evidence });
+  resumed.s.h.api.submitReportSupplementReal = async (...args) => {
+    posts.push(structuredClone(args));
+    return { report: { id: reportId } };
+  };
+  await resumed.load();
+  assert.equal(posts.length, 1);
+  await resumed.s.press(replayTitle);
+  await resumed.s.flush();
+  assert.equal(posts.length, 2);
+  assert.deepEqual(posts[0], [reportId, old.request, old.commandKey, '"v1"']);
+  assert.deepEqual(posts[1], posts[0]);
+  assert.equal(resumed.store().pendingDraft, null);
+  assert.ok(resumed.reads.every(([api]) => api === 'M12'));
+  resumed.s.unmount();
+});
+
+test('voluntary renewal after 412 verifies the current report version without an M13 call', async () => {
+  const f = fixture({ intent: 'voluntary', routingStatus: 'ASSIGNED' });
+  await f.seed({ requested: false, submitRequested: true });
+  f.s.h.api.submitReportSupplementReal = async () => {
+    f.server.etag = '"v2"';
+    throw { status: 412, code: 'concurrency_conflict' };
+  };
+  await f.load();
+  await f.s.press(sendTitle);
+  await f.s.flush();
+  const old = structuredClone(f.store().pendingDraft);
+  assert.equal(old.commandOutcome, 'REJECTED');
+  await f.s.press(renewTitle);
+  await f.s.flush();
+  const next = f.store().pendingDraft;
+  assert.equal(next.ifMatch, '"v2"');
+  assert.notEqual(next.commandKey, old.commandKey);
+  assert.equal(f.archived(old.id).commandKey, old.commandKey);
+  assert.ok(f.reads.every(([api]) => api === 'M12'));
+  f.s.unmount();
+});
+
+test('voluntary entry never converts a stored W09 command when progress is unavailable', async () => {
+  const f = fixture({ intent: 'voluntary' });
+  const draft = await f.seed({ requested: true, submitRequested: true });
+  f.server.progressError = { status: 404 };
+  await f.load();
+  assert.deepEqual(f.reads, [['M12', reportId], ['M13', reportId]]);
+  assert.equal(f.store().pendingDraft.commandKey, draft.commandKey);
+  assert.equal(f.store().pendingDraft.supplementRequestId, request.requestId);
+  assert.ok(f.s.nodes().some(n => n.props.testID === 'm13-supplement-error'));
+  assert.notEqual(f.button(sendTitle)?.props.disabled, false);
+  f.s.unmount();
+});
 
 test('M14 lost W09 reply replays the original command after restart and same-Report M12/M13', async () => {
   const first = fixture({ routeRequestId: request.requestId });

@@ -174,11 +174,12 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
       try {
         const page = await opts.queryFn({ pageParam, signal: new AbortController().signal });
         const pages = append && entry.data ? [...entry.data.pages, page] : [page];
-        entry.data = { pages, pageParams: [pageParam] };
+        const pageParams = append && entry.data ? [...entry.data.pageParams, pageParam] : [pageParam];
+        entry.data = { pages, pageParams };
         entry.error = null;
         entry.isError = false;
         entry.isPending = false;
-        const next = opts.getNextPageParam ? opts.getNextPageParam(page, pages) : undefined;
+        const next = opts.getNextPageParam ? opts.getNextPageParam(page, pages, pageParam, pageParams) : undefined;
         entry.hasNextPage = next != null;
       } catch (err) {
         entry.error = err;
@@ -204,13 +205,17 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
       fetchNextPage: async () => {
         const pages = entry.data?.pages ?? [];
         const last = pages[pages.length - 1];
-        const next = opts.getNextPageParam ? opts.getNextPageParam(last, pages) : undefined;
+        const next = opts.getNextPageParam ? opts.getNextPageParam(last, pages, entry.data?.pageParams.at(-1), entry.data?.pageParams ?? []) : undefined;
         if (next != null) await runFetch(next, true);
       },
     };
   }
 
-  function useQuery() {
+  function useQuery(opts) {
+    if (harnessOpts.liveReadQuery) {
+      const result = useInfiniteQuery({ ...opts, initialPageParam: null });
+      return { ...result, data: result.data?.pages[0] };
+    }
     return { data: undefined, error: null, isError: false, isPending: false, isFetching: false, refetch: async () => ({ isSuccess: false }) };
   }
 
@@ -226,9 +231,13 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
     token: 'mock-jwt-token',
     status: 'AUTHENTICATED',
   };
+  const authListeners = new Set();
   const useAuthStore = Object.assign((sel) => sel(authState), {
     getState: () => authState,
-    subscribe: () => () => {},
+    subscribe(listener) {
+      authListeners.add(listener);
+      return () => authListeners.delete(listener);
+    },
   });
 
   let queueIdentity = { actor: actorId, role: 'REPAIR_CREW', environment: client.defaults.baseURL,
@@ -338,7 +347,7 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
           return {
             useRouter: () => ({ push: (p) => navPushes.push(p), replace: (p) => navPushes.push(p) }),
             useFocusEffect: (fn) => react.useEffect(() => fn(), [fn]),
-            useLocalSearchParams: () => ({}),
+            useLocalSearchParams: () => harnessOpts.routeParams ?? {},
             usePathname: () => '/(crew)/tasks',
           };
         }
@@ -387,6 +396,9 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
     effects = [];
     dirty = false;
     tree = expand(Component({}));
+    if (harnessOpts.cleanupUnusedHooks) {
+      for (const slot of slots.splice(cursor)) slot?.cleanup?.();
+    }
     const pending = effects;
     effects = [];
     for (const eff of pending) eff();
@@ -440,43 +452,53 @@ function createCrewUiHarness(httpAdapter, actorId = CREW_A, harnessOpts = {}) {
     authState.user = { ...authState.user, id: actor };
     authState.token = sid;
     queueIdentity = { ...queueIdentity, actor, scope: JSON.stringify([actor, sid]), partition: `part-${actor}` };
+    for (const listener of authListeners) listener();
   }
   return { loadTs, renderComponent, flush, collectNodes, allText, httpCalls, navPushes, authState, apiClient: client, changeSession };
 }
 
 // ---------------------------------------------------------------------------
-// 1. P0-01 RED/GREEN: CrewTasksScreen calls M01 GET /me/crew-tasks (NEVER legacy),
-//    handles 503 with error + Retry button, then 200 renders real row and opens M02
+const CP04B_AS_OF = '2026-12-20T10:00:00Z';
+function inspectionRow(fields = {}) {
+  return { id: TASK_ID, projectId: PROJECT_ID, crewId: CREW_A, assignmentId: ASSIGN_A, taskCode: 'XZ4KM',
+    assignmentStatus: 'ACTIVE', acceptanceOutcome: 'PENDING', isHistory: false, mode: null,
+    status: 'NEWASSIGNED', version: 'AAAAAAAAAAE=', defectIds: [], policyVersionId: null, dueAt: null, ...fields };
+}
+function inspectionDetail(fields = {}) {
+  return { id: TASK_ID, projectId: PROJECT_ID, assignmentId: ASSIGN_A, assignedToUserId: CREW_A,
+    taskCode: 'XZ4KM', mode: 'MEASURE_ONLY', status: 'NewAssigned', version: 'AAAAAAAAAAE=', ...fields };
+}
+
+// CP04b: list retry and read-only task detail use the pinned Crew contract.
 // ---------------------------------------------------------------------------
 
-test('[MOCK][P0-01] CrewTasksScreen calls M01 GET /me/crew-tasks (never /me/inspection-tasks), shows 503 + Retry, retries M01 -> 200, opens detail sheet calling M02 with same (projectId, taskId)', async () => {
+test('[CP04b] Crew Tasks retries API-037 and opens API-080 with the same task and project', async () => {
   let attempt = 0;
   const h = createCrewUiHarness(async (config) => {
-    if (config.url === '/me/crew-tasks') {
+    if (config.url === '/me/inspection-tasks') {
       attempt += 1;
       if (attempt === 1) throw problem(config, 503, 'service_unavailable');
-      return ok(config, { items: [makeR4TaskSummary()], nextCursor: null });
+      return ok(config, { items: [inspectionRow()], nextCursor: null, asOf: CP04B_AS_OF });
     }
-    if (config.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`) {
-      return ok(config, { ...makeR4TaskSummary(), defects: [] }, 200, '"AAAAAAAAAAE="');
+    if (config.url === `/projects/${PROJECT_ID}/field-inspection-tasks/${TASK_ID}`) {
+      return ok(config, inspectionDetail(), 200, '"AAAAAAAAAAE="');
     }
     throw new Error(`FORBIDDEN LEGACY OR UNEXPECTED URL: ${config.method} ${config.url}`);
-  });
+  }, CREW_A, { liveReadQuery: true, cleanupUnusedHooks: true });
 
   const tasksMod = h.loadTs('app/(crew)/tasks.tsx');
   h.renderComponent(tasksMod.default);
   await h.flush();
 
-  // First call MUST be M01 /me/crew-tasks, NEVER /me/inspection-tasks
   assert.equal(h.httpCalls.length, 1);
   assert.equal(h.httpCalls[0].method, 'GET');
-  assert.equal(h.httpCalls[0].url, '/me/crew-tasks');
-  assert.equal(h.httpCalls.some((c) => c.url.includes('inspection-tasks')), false);
+  assert.equal(h.httpCalls[0].url, '/me/inspection-tasks');
+  assert.equal(h.httpCalls[0].params.statusGroup, 'INCOMPLETE');
 
   const listControls = h.collectNodes();
-  const searchLabel = 'Nhập đúng mã nhiệm vụ hoặc UUID';
+  const searchLabel = 'Tìm theo mã nhiệm vụ hoặc UUID';
   const searchIndex = listControls.findIndex(n => n.props?.placeholder === searchLabel);
-  assert.ok(searchIndex >= 0, 'Search must advertise the exact task code or UUID supported by M01');
+  assert.ok(searchIndex >= 0, 'Search must advertise the supported task code or UUID');
   assert.equal(listControls[searchIndex].props.accessibilityLabel, searchLabel);
   const tabIndex = listControls.findIndex(n => n.props?.accessibilityRole === 'tab');
   assert.ok(tabIndex > searchIndex, 'The search and filters must appear before the task segments');
@@ -488,22 +510,25 @@ test('[MOCK][P0-01] CrewTasksScreen calls M01 GET /me/crew-tasks (never /me/insp
   assert.equal(emptyError.props.actionLabel, 'Thử lại');
   assert.equal(typeof emptyError.props.onAction, 'function');
 
-  // User clicks Retry -> calls M01 again -> 200
+  // User clicks Retry -> calls API-037 again -> 200
   emptyError.props.onAction();
   await h.flush();
 
   assert.equal(h.httpCalls.length, 2);
-  assert.equal(h.httpCalls[1].url, '/me/crew-tasks');
+  assert.equal(h.httpCalls[1].url, '/me/inspection-tasks');
 
-  // Real row is rendered and tapping it opens the detail bottom sheet & calls M02 with exact (projectId, taskId)
+  // Real row is rendered and tapping it opens the detail bottom sheet & calls API-080 with exact (projectId, taskId)
   const taskButton = h.collectNodes().find((n) => n.type === 'CrewHomeTaskPressable' && typeof n.props?.onPress === 'function');
-  assert.ok(taskButton, 'Expected real R4 task row to render after M01 200');
+  assert.ok(taskButton, 'Expected real R4 task row to render after API-037 200');
   taskButton.props.onPress();
   await h.flush();
 
-  const m02Call = h.httpCalls.find((c) => c.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`);
-  assert.ok(m02Call, 'Expected M02 GET /projects/{projectId}/crew-tasks/{taskId} when opening detail sheet');
-  assert.equal(m02Call.method, 'GET');
+  const detailCall = h.httpCalls.find((c) => c.url === `/projects/${PROJECT_ID}/field-inspection-tasks/${TASK_ID}`);
+  assert.ok(detailCall, 'Expected API-080 GET /projects/{projectId}/field-inspection-tasks/{taskId} when opening detail sheet');
+  assert.equal(detailCall.method, 'GET');
+  assert.match(h.allText(), /Đo kiểm hiện trường/);
+  assert.equal(h.collectNodes().some(node => ['Nhận nhiệm vụ', 'Bắt đầu', 'Gửi hồ sơ'].includes(node.props.title)), false);
+  assert.ok(h.httpCalls.every(call => call.method === 'GET'));
 
   // Closing the detail sheet returns to the list without losing state
   const closeBtn = h.collectNodes().find((n) => n.props?.accessibilityLabel === 'Đóng chi tiết nhiệm vụ' && typeof n.props?.onPress === 'function');
@@ -516,25 +541,115 @@ test('[MOCK][P0-01] CrewTasksScreen calls M01 GET /me/crew-tasks (never /me/insp
 // ---------------------------------------------------------------------------
 // 2. P0-01 RED/GREEN: CrewHomeScreen calls M01 GET /me/crew-tasks, handles 503 + Retry,
 //    and navigates "Xem tất cả" -> /(crew)/tasks
+test('[CP04b] Crew screens clear denied reads and retry a temporary detail failure', async t => {
+  const errors = [
+    [401, 'unauthorized', /đăng nhập lại/],
+    [403, 'access_forbidden', /không có quyền/],
+    [404, 'not_found', /Không tìm thấy/],
+    [503, 'service_unavailable', /503|không khả dụng/i],
+  ];
+  for (const [status, code, message] of errors) {
+    await t.test(`HTTP ${status}`, async () => {
+      const h = createCrewUiHarness((config, count) => {
+        assert.equal(config.method, 'get');
+        assert.equal(config.url, `/projects/${PROJECT_ID}/field-inspection-tasks/${TASK_ID}`);
+        if (count === 1) throw problem(config, status, code);
+        return ok(config, inspectionDetail({ mode: null }), 200, '"AAAAAAAAAAE="');
+      }, CREW_A, { liveReadQuery: true, routeParams: { projectId: PROJECT_ID, id: TASK_ID } });
+      h.renderComponent(h.loadTs('app/(crew)/wo-detail.tsx').default);
+      await h.flush();
+      assert.equal(h.httpCalls.length, 1);
+      assert.match(h.allText(), message);
+      assert.doesNotMatch(h.allText(), /XZ4KM/);
+      const retry = h.collectNodes().find(node => node.props.title === 'Thử lại');
+      assert.equal(!!retry, status === 503);
+      if (retry) {
+        retry.props.onPress();
+        await h.flush();
+        assert.match(h.allText(), /XZ4KM/);
+        assert.match(h.allText(), /Chưa xác định loại công việc/);
+      }
+
+      const list = createCrewUiHarness((config, count) => {
+        assert.equal(config.method, 'get');
+        assert.equal(config.url, '/me/inspection-tasks');
+        if (count === 1) return ok(config, { items: [inspectionRow()], nextCursor: null, asOf: CP04B_AS_OF });
+        throw problem(config, status, code);
+      });
+      list.renderComponent(list.loadTs('app/(crew)/tasks.tsx').default);
+      await list.flush();
+      assert.match(list.allText(), /XZ4KM/);
+      list.collectNodes().find(node => node.props.accessibilityLabel === 'Tải lại nhiệm vụ').props.onPress();
+      await list.flush();
+      assert.doesNotMatch(list.allText(), /XZ4KM/);
+      const error = list.collectNodes().find(node => node.props.title === 'Lỗi tải danh sách nhiệm vụ');
+      assert.match(error.props.message, message);
+    });
+  }
+});
+
+test('[CP04b] Crew detail rejects mismatched authority, ETag and an in-flight session change', async t => {
+  const detailUrl = `/projects/${PROJECT_ID}/field-inspection-tasks/${TASK_ID}`;
+  for (const [name, fields, etag = '"AAAAAAAAAAE="'] of [
+    ['actor', { assignedToUserId: CREW_B }],
+    ['project', { projectId: CREW_B }],
+    ['task', { id: CREW_B }],
+    ['assignment', { assignmentId: ASSIGN_B }],
+    ['ETag', {}, '"AAAAAAAAAAM="'],
+    ['weak ETag', {}, 'W/"AAAAAAAAAAE="'],
+    ['invalid row version', { version: 'broken' }, '"broken"'],
+    ['session', {}],
+  ]) {
+    await t.test(name, async () => {
+      let release;
+      const h = createCrewUiHarness(config => {
+        assert.equal(config.method, 'get');
+        assert.equal(config.url, detailUrl);
+        const response = ok(config, inspectionDetail(fields), 200, etag);
+        if (name !== 'session') return response;
+        return new Promise(resolve => { release = () => resolve(response); });
+      }, CREW_A, { liveReadQuery: true });
+      const { CrewInspectionTaskReadPanel } = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+      h.renderComponent(() => CrewInspectionTaskReadPanel({ projectId: PROJECT_ID, taskId: TASK_ID, assignmentId: ASSIGN_A }));
+      await h.flush();
+      if (name === 'session') {
+        assert.match(h.allText(), /Đang tải thông tin nhiệm vụ/);
+        h.changeSession(CREW_B, 'other-actor');
+        h.changeSession(CREW_A, 'sid-1');
+        release();
+        await h.flush();
+      }
+      const expected = name === 'assignment' ? /Phân công vừa thay đổi/ : /Không tải được dữ liệu nhiệm vụ/;
+      assert.match(h.allText(), expected);
+      assert.doesNotMatch(h.allText(), /XZ4KM/);
+      assert.equal(h.httpCalls.length, 1);
+    });
+  }
+});
+
 // ---------------------------------------------------------------------------
 
-test('[MOCK][P0-01] CrewHomeScreen calls M01 GET /me/crew-tasks (never /me/inspection-tasks), retries after 503, navigates Xem tất cả', async () => {
+test('[CP04c] Crew Home retries API-037 and opens the read-only sheet with the listed assignment', async () => {
   let attempt = 0;
+  const detailUrl = `/projects/${PROJECT_ID}/field-inspection-tasks/${TASK_ID}`;
   const h = createCrewUiHarness(async (config) => {
-    if (config.url === '/me/crew-tasks') {
+    assert.equal(config.method, 'get');
+    if (config.url === '/me/inspection-tasks') {
       attempt += 1;
       if (attempt === 1) throw problem(config, 503, 'service_unavailable');
-      return ok(config, { items: [makeR4TaskSummary()], nextCursor: null });
+      const next = config.params?.cursor === 'second-home-page';
+      return ok(config, { items: next ? [] : [inspectionRow()], nextCursor: next ? null : 'second-home-page', asOf: CP04B_AS_OF });
     }
+    if (config.url === detailUrl) return ok(config, inspectionDetail(), 200, '"AAAAAAAAAAE="');
     throw new Error(`FORBIDDEN LEGACY OR UNEXPECTED URL: ${config.method} ${config.url}`);
-  });
+  }, CREW_A, { liveReadQuery: true, cleanupUnusedHooks: true });
 
   const homeMod = h.loadTs('app/(crew)/home.tsx');
   h.renderComponent(homeMod.default);
   await h.flush();
 
   assert.equal(h.httpCalls.length, 1);
-  assert.equal(h.httpCalls[0].url, '/me/crew-tasks');
+  assert.equal(h.httpCalls[0].url, '/me/inspection-tasks');
   assert.match(h.allText(), /503|không khả dụng/i);
 
   // User presses Retry button on Home
@@ -544,7 +659,18 @@ test('[MOCK][P0-01] CrewHomeScreen calls M01 GET /me/crew-tasks (never /me/inspe
   await h.flush();
 
   assert.equal(h.httpCalls.length, 2);
-  assert.equal(h.httpCalls[1].url, '/me/crew-tasks');
+  assert.equal(h.httpCalls[1].url, '/me/inspection-tasks');
+  h.collectNodes().find(node => node.props?.title === 'Tải thêm').props.onPress();
+  await h.flush();
+  assert.equal(h.httpCalls[2].params.cursor, 'second-home-page');
+  h.collectNodes().find(node => node.props?.testID === `crew-home-task-${TASK_ID}`).props.onPress();
+  await h.flush();
+  assert.equal(h.httpCalls[3].url, detailUrl);
+  assert.match(h.allText(), /Đo kiểm hiện trường/);
+  assert.ok(!h.collectNodes().some(node => ['Nhận nhiệm vụ', 'Bắt đầu', 'Gửi hồ sơ'].includes(node.props?.title)));
+  h.changeSession(CREW_A, 'other-session');
+  await h.flush();
+  assert.ok(!h.collectNodes().some(node => node.props?.accessibilityLabel === 'Đóng chi tiết nhiệm vụ'));
 
   // Press "Xem tất cả"
   const seeAll = h.collectNodes().find((n) => n.props?.accessibilityLabel === 'Xem tất cả nhiệm vụ');
@@ -554,6 +680,72 @@ test('[MOCK][P0-01] CrewHomeScreen calls M01 GET /me/crew-tasks (never /me/inspe
 });
 
 // ---------------------------------------------------------------------------
+test('[CP04c] standalone Crew map reads assigned API-080 and matching WGS84 geometry only', async t => {
+  const detailUrl = `/projects/${PROJECT_ID}/field-inspection-tasks/${TASK_ID}`;
+  const routeVersionId = ASSIGN_B;
+  const segmentSetId = CREW_B;
+  const shape = { type: 'LineString', coordinates: [[106.6, 10.7], [106.61, 10.71]] };
+  for (const scenario of ['valid', 'geometry_409', 'etag', 'segment', 'assignment', 'actor', 'aba', 401, 403, 404, 503]) {
+    await t.test(String(scenario), async () => {
+      let release;
+      let currentAssignment = ASSIGN_A;
+      const h = createCrewUiHarness(async config => {
+        assert.equal(config.method, 'get');
+        if (config.url === detailUrl) {
+          if (typeof scenario === 'number') throw problem(config, scenario, 'read_denied');
+          return ok(config, inspectionDetail({ routeVersionId, segmentSetId,
+            assignmentId: scenario === 'assignment' ? null : currentAssignment,
+            assignedToUserId: scenario === 'actor' ? CREW_B : CREW_A,
+            defectTarget: { longitude: 106.6, latitude: 10.7 },
+          }), 200, '"AAAAAAAAAAE="');
+        }
+        assert.equal(config.url, `${detailUrl}/geometry`);
+        if (scenario === 'geometry_409') throw problem(config, 409, 'source_not_ready');
+        const response = ok(config, {
+          schemaVersion: 1, projectId: PROJECT_ID, taskId: TASK_ID, routeVersionId,
+          segmentSetId: scenario === 'segment' ? CREW_A : segmentSetId, segments: [],
+          route: { spatialSrid: 4326, wkt: 'LINESTRING EMPTY', wgs84Geometry: shape },
+        }, 200, scenario === 'etag' ? '"AAAAAAAAAAI="' : '"AAAAAAAAAAE="');
+        if (scenario !== 'aba') return response;
+        return new Promise(resolve => { release = () => resolve(response); });
+      }, CREW_A, { routeParams: { projectId: PROJECT_ID, id: TASK_ID } });
+      h.loadTs('src/components/crew/CrewTaskMap.tsx', {
+        './CrewMotion': { CrewPressable: 'CrewPressable' },
+        '../map/RoadGuardMapLibre': { RoadGuardMapLibre: 'RoadGuardMapLibre' },
+        './CrewLocationDirections': { CrewLocationDirections: 'CrewLocationDirections' },
+      });
+      h.renderComponent(h.loadTs('app/(crew)/task-map.tsx').default);
+      await h.flush();
+      if (scenario === 'aba') {
+        assert.equal(typeof release, 'function');
+        h.changeSession(CREW_B, 'other-actor');
+        h.changeSession(CREW_A, 'sid-1');
+        release();
+        await h.flush();
+      }
+      const expectedPaths = [detailUrl];
+      if (['valid', 'geometry_409', 'segment', 'etag', 'aba'].includes(scenario)) expectedPaths.push(`${detailUrl}/geometry`);
+      assert.deepEqual(h.httpCalls.map(call => call.url), expectedPaths);
+      const map = h.collectNodes().find(node => node.type === 'RoadGuardMapLibre');
+      if (scenario === 'valid') {
+        assert.deepEqual(JSON.parse(JSON.stringify(map?.props.routeCoordinates)), shape.coordinates);
+        assert.deepEqual(JSON.parse(JSON.stringify(map.props.markers[0].coordinate)), [106.6, 10.7]);
+        const directions = h.collectNodes().find(node => node.type === 'CrewLocationDirections');
+        const point = map.props.markers[0];
+        assert.equal(await directions.props.revalidate(point), true);
+        currentAssignment = ASSIGN_B;
+        assert.equal(await directions.props.revalidate(point), false);
+        await h.flush();
+        assert.equal(h.collectNodes().find(node => node.type === 'RoadGuardMapLibre'), undefined);
+        assert.deepEqual(h.httpCalls.slice(2).map(call => call.url), [...expectedPaths, ...expectedPaths]);
+      } else {
+        assert.equal(map, undefined);
+      }
+      if (scenario === 'geometry_409') assert.match(h.allText(), /Dữ liệu tuyến chưa sẵn sàng/);
+    });
+  }
+});
+
 // 3. P0-01: Full R4 Task Flow (M02 -> M03/M04 online-only, lost-response M02 reconcile,
 //    M05/M06 real SQLite + disk bundle store, M07/M08/M09/M10)
 // ---------------------------------------------------------------------------
@@ -801,8 +993,12 @@ test('[FIELD] one reference is prepared before M03 and decrypted once without re
     getAllAsync: async (sql, ...args) => db.prepare(sql).all(...args),
   };
   const raw = new Uint8Array(256 * 1024).fill(7);
-  const ciphertext = new Uint8Array(raw.length + 28).fill(8);
-  let localPlaintext = raw;
+  const activationKey = Buffer.alloc(32, 11);
+  const nonce = Buffer.alloc(12, 19);
+  const cipher = crypto.createCipheriv('aes-256-gcm', activationKey, nonce);
+  const encrypted = Buffer.concat([cipher.update(raw), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  const ciphertext = Uint8Array.from(Buffer.concat([nonce, encrypted, tag]));
   const hash = crypto.createHash('sha256').update(raw).digest('hex');
   const taskUrl = `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`;
   const evidenceUrl = taskUrl + '/evidence/' + REF_FILE_1;
@@ -833,7 +1029,7 @@ test('[FIELD] one reference is prepared before M03 and decrypted once without re
       assert.equal(persisted.dispatchStarted, true);
       assert.equal(persisted.request.preparedFiles[0].sha256, crypto.createHash('sha256').update(ciphertext).digest('hex'));
       accepted = true;
-      return ok(config, { ...task, activationKey: 'fixture-activation' }, 200, '"AAAAAAAAAAI="');
+      return ok(config, { ...task, activationKey: activationKey.toString('base64') }, 200, '"AAAAAAAAAAI="');
     });
     throw Error('Unexpected HTTP operation');
   }, CREW_A, {
@@ -841,19 +1037,34 @@ test('[FIELD] one reference is prepared before M03 and decrypted once without re
       CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
       digest: (_algorithm, bytes) => measured(bytes.length === raw.length ? 'plain-sha' : 'cipher-sha',
         () => Uint8Array.from(crypto.createHash('sha256').update(bytes).digest()).buffer),
-      AESEncryptionKey: { import: async () => ({}) },
-      AESSealedData: { fromParts: () => ({}) },
-      aesDecryptAsync: () => measured('decrypt', () => localPlaintext),
+      AESEncryptionKey: { import: async value => Buffer.from(value, 'base64') },
+      AESSealedData: { fromParts: (iv, sealed, tagLength) => {
+        assert.deepEqual(Buffer.from(iv), nonce);
+        assert.equal(tagLength, 16);
+        assert.equal(sealed.length, encrypted.length + tagLength);
+        return { iv, sealed, tagLength };
+      } },
+      aesDecryptAsync: ({ iv, sealed, tagLength }, key) => measured('decrypt', () => {
+        const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+        decipher.setAuthTag(sealed.slice(-tagLength));
+        return Buffer.concat([decipher.update(sealed.slice(0, -tagLength)), decipher.final()]);
+      }),
     },
   });
   const flow = h.loadTs('src/hooks/useCrewR4TaskFlow.ts');
   const { downloadCrewR4EvidenceContent } = h.loadTs('src/api/crewTaskR4Api.ts');
+  const { decryptCrewR4PreparedEvidence } = h.loadTs('src/api/crewTaskR4BundleStore.ts');
+  await assert.rejects(decryptCrewR4PreparedEvidence(ciphertext.slice(0, 28), activationKey.toString('base64')),
+    /crew_r4_preparation_file_invalid/);
   const identity = h.loadTs('src/offline/upload-queue.ts').currentQueueIdentity();
   const command = await flow.acceptAndReconcileCrewTaskR4({
     projectId: PROJECT_ID, taskId: TASK_ID, assignmentId: ASSIGN_A, identity, port, isOnline: true,
     resolveDevice: async () => ({ deviceId: DEVICE_ID, registrationId: 'fixture-device' }),
     openFiles: async () => ({
-      write: (_id, bytes) => { preparedCiphertext = bytes; },
+      write: (_id, bytes) => measured('prepared-disk-write', async () => {
+        await new Promise(resolve => setImmediate(resolve));
+        preparedCiphertext = bytes;
+      }),
       read: () => measured('prepared-disk-read', () => preparedCiphertext),
     }),
   });
@@ -881,7 +1092,8 @@ test('[FIELD] one reference is prepared before M03 and decrypted once without re
   assert.equal((await prepare()).offlineReady, true);
   assert.deepEqual(progress.splice(0), [[1, 1]]);
   plaintextOnDisk = undefined;
-  localPlaintext = new Uint8Array(raw.length).fill(9);
+  preparedCiphertext = ciphertext.slice();
+  preparedCiphertext[preparedCiphertext.length - 1] ^= 1;
   networkDown = true;
   phase = 'network-loss';
   assert.equal((await prepare()).offlineReady, false);
@@ -895,7 +1107,7 @@ test('[FIELD] one reference is prepared before M03 and decrypted once without re
     t.diagnostic(JSON.stringify(Object.fromEntries([...stats].map(([key, { count, ms }]) => [key, { count, ms: +ms.toFixed(3) }]))));
   }
   assert.equal(count('before-M03', 'cipher-sha'), 2);
-  for (const step of ['M02', 'M05', 'M06-metadata', 'M06-content', 'M03', 'prepared-disk-read']) {
+  for (const step of ['M02', 'M05', 'M06-metadata', 'M06-content', 'M03', 'prepared-disk-write', 'prepared-disk-read']) {
     assert.equal(count('before-M03', step), 1, step);
   }
   assert.equal(count('accepted-cold', 'M05'), 1);
@@ -908,26 +1120,30 @@ test('[FIELD] one reference is prepared before M03 and decrypted once without re
   assert.equal(count('accepted-warm', 'reference-disk-read+sha'), 2);
   assert.equal(count('network-loss', 'M06-content'), 1);
   assert.equal(count('retry-content', 'M06-content'), 1);
-  assert.equal(count('retry-content', 'plain-sha'), 2);
+  assert.equal(count('retry-content', 'plain-sha'), 1);
   assert.equal(h.httpCalls.filter(({ method }) => method === 'POST').length, 1);
 });
 
-test('[FIELD manual] preparing an accepted task after reopen verifies a warm cache once before final readback', async (t) => {
+test('[FIELD manual] accepted task recovers from 1/3 without downloading verified photos or replaying M03', async (t) => {
   const { tmpDir, port, cleanup } = createTempSqlitePort('crew-r4-manual-');
   t.after(cleanup);
   const photo = new Uint8Array(4 * 1024 * 1024).fill(73);
+  const corrupt = Uint8Array.from(photo);
+  corrupt[0] ^= 1;
+  const refIds = [REF_FILE_1, '70000000-0000-4000-8000-000000000092', '70000000-0000-4000-8000-000000000093'];
+  const files = new Map();
   const digest = bytes => crypto.createHash('sha256').update(bytes).digest();
   const hash = digest(photo).toString('hex');
   const task = makeR4TaskSummary({ kind: 'FIELD', state: 'ACCEPTED', actions: ['DOWNLOAD', 'WORK'] });
   const bundle = { task, round: 1, snapshotId: SNAPSHOT_1, timeAnchorId: ANCHOR_1, deviceId: DEVICE_ID,
     route: { centerline: [], sections: [] }, policy: { revisionId: REV_V1 }, photoRules: {}, defects: [], verificationTargets: [],
-    approvedItems: [], fastTrackWindows: [], evidenceRefs: [{ fileId: REF_FILE_1 }] };
+    approvedItems: [], fastTrackWindows: [], evidenceRefs: refIds.map(fileId => ({ fileId })) };
   const taskUrl = `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`;
-  const evidenceUrl = taskUrl + '/evidence/' + REF_FILE_1;
-  const contentUrl = evidenceUrl + '/content?proof=fixture';
   let heldContent;
-  let failContent = false;
-  let photoPath;
+  let failWrite = false;
+  let metadataIds = [];
+  let contentIds = [];
+  let writeIds = [];
   let phase;
   const timings = {};
   const measure = async (step, work) => {
@@ -947,13 +1163,21 @@ test('[FIELD manual] preparing an accepted task after reopen verifies a warm cac
     assert.equal(config.method, 'get');
     if (config.url === taskUrl) return ok(config, { ...task, defects: [] });
     if (config.url === taskUrl + '/bundle') return measure('M05', () => ok(config, bundle));
-    if (config.url === evidenceUrl) return measure('M06-metadata', () => ok(config, { contentUrl: '/api/v1' + contentUrl,
-      mediaType: 'image/jpeg', checksumSha256: hash, expiresAt: '2099-01-01T00:00:00Z' }));
-    if (config.url === contentUrl) return measure('M06-content', async () => {
-      if (heldContent) await heldContent;
-      if (failContent) throw Error('Network Error');
-      return ok(config, photo.buffer);
-    });
+    for (const id of refIds) {
+      const evidenceUrl = taskUrl + '/evidence/' + id;
+      const contentUrl = evidenceUrl + '/content?proof=fixture';
+      if (config.url === evidenceUrl) return measure('M06-metadata', () => {
+        metadataIds.push(id);
+        return ok(config, { contentUrl: '/api/v1' + contentUrl, mediaType: 'image/jpeg',
+          checksumSha256: hash, expiresAt: '2099-01-01T00:00:00Z' });
+      });
+      if (config.url === contentUrl) return measure('M06-content', async () => {
+        contentIds.push(id);
+        if (heldContent) await heldContent;
+        if (phase === 'cold' && id === refIds[2]) throw Error('Network Error');
+        return ok(config, phase === 'cold' && id === refIds[1] ? corrupt.buffer : photo.buffer);
+      });
+    }
     assert.fail('Unexpected FIELD request');
   }, CREW_A, {
     sqlitePort: countedPort,
@@ -968,12 +1192,17 @@ test('[FIELD manual] preparing an accepted task after reopen verifies a warm cac
         constructor(parent, name) { this.uri = name ? path.join(parent.uri, name) : parent; }
         get exists() { return fs.existsSync(this.uri); }
         async bytes() { return measure('disk-read', () => fs.readFileSync(this.uri)); }
-        write(bytes) {
-          assert.equal(phase === 'cold' || phase === 'retry', true);
+        async write(bytes) {
+          const id = path.basename(this.uri, '.jpg');
+          writeIds.push(id);
+          if (phase !== 'cold') await new Promise(resolve => setImmediate(resolve));
+          if (failWrite) throw Error('Native write failed');
           const began = performance.now();
           fs.writeFileSync(this.uri, bytes);
-          photoPath = this.uri;
-          elapsed('disk-write', began);
+          files.set(id, this.uri);
+          const entry = timings[phase]['disk-write'] ??= { count: 0, ms: 0 };
+          entry.count++;
+          entry.ms += performance.now() - began;
         }
       },
     },
@@ -1013,13 +1242,30 @@ test('[FIELD manual] preparing an accepted task after reopen verifies a warm cac
   let began = start('cold');
   press();
   await h.flush(8);
-  assert.match(h.allText(), /Đang tải 0\/1 ảnh đối chiếu/, JSON.stringify({ error: flow.error, calls: h.httpCalls.map(call => call.url), timings }));
+  assert.match(h.allText(), /Đang tải 0\/3 ảnh đối chiếu/);
   elapsed('press-to-visible-progress', began);
   assert.equal(flow.bundleRecord?.offlineReady ?? false, false);
   releaseContent();
-  await h.flush(8);
-  assert.equal(flow.bundleRecord?.offlineReady, true);
+  await h.flush(16);
+  assert.equal(flow.bundleRecord?.offlineReady, false);
+  assert.match(h.allText(), /Đã lưu 1\/3 ảnh đối chiếu/);
+  assert.match(h.allText(), /1 tệp chưa tải được, 1 tệp sai mã kiểm tra/);
+  assert.deepEqual(metadataIds, refIds);
+  assert.deepEqual(contentIds, refIds);
+  assert.deepEqual(writeIds, refIds.slice(0, 1));
+  elapsed('press-to-incomplete', began);
+
+  metadataIds = [];
+  contentIds = [];
+  writeIds = [];
+  began = start('retry');
+  press();
+  await h.flush(16);
   elapsed('press-to-ready', began);
+  assert.deepEqual(metadataIds, refIds.slice(1));
+  assert.deepEqual(contentIds, refIds.slice(1));
+  assert.deepEqual(writeIds, refIds.slice(1));
+  assert.equal(flow.bundleRecord?.offlineReady, true);
 
   began = start('warm');
   // Once ready the panel offers work. Invoke the same hook action to measure preparation with a warm disk cache.
@@ -1027,24 +1273,23 @@ test('[FIELD manual] preparing an accepted task after reopen verifies a warm cac
   await h.flush(8);
   assert.equal(flow.bundleRecord?.offlineReady, true);
   elapsed('action-to-ready', began);
-  const corrupt = Buffer.from(photo);
-  corrupt[0] ^= 1;
   start('tamper-after-progress');
   await flow.downloadBundle({ downloadBytes: downloadCrewR4EvidenceContent, onProgress: (done, total) => {
     assert.equal(done, total);
-    fs.writeFileSync(photoPath, corrupt);
+    fs.writeFileSync(files.get(REF_FILE_1), corrupt);
   } });
   await h.flush(8);
   assert.equal(flow.bundleRecord?.offlineReady, false);
-  failContent = true;
-  began = start('corrupt-network-loss');
+  failWrite = true;
+  began = start('write-rejection');
   press();
   await h.flush(8);
   assert.equal(flow.bundleRecord?.offlineReady, false);
-  assert.match(h.allText(), /Đã lưu 0\/1 ảnh đối chiếu/);
+  assert.match(h.allText(), /Đã lưu 2\/3 ảnh đối chiếu/);
+  assert.match(h.allText(), /1 tệp chưa ghi được trên thiết bị/);
   elapsed('press-to-incomplete', began);
-  failContent = false;
-  began = start('retry');
+  failWrite = false;
+  began = start('retry-write');
   press();
   await h.flush(8);
   assert.equal(flow.bundleRecord?.offlineReady, true);
@@ -1052,23 +1297,22 @@ test('[FIELD manual] preparing an accepted task after reopen verifies a warm cac
   if (process.env.ROADGUARD_FIELD_TIMING === '1') t.diagnostic(JSON.stringify(timings));
   const count = (name, step) => timings[name][step]?.count ?? 0;
   for (const name of Object.keys(timings)) assert.equal(count(name, 'M05'), 1, name);
-  for (const name of ['cold', 'corrupt-network-loss', 'retry']) {
-    assert.equal(count(name, 'M06-metadata'), 1, name);
-    assert.equal(count(name, 'M06-content'), 1, name);
-  }
+  assert.equal(count('retry', 'M06-metadata'), 2);
+  assert.equal(count('retry', 'M06-content'), 2);
   assert.equal(count('cold', 'disk-write'), 1);
   assert.equal(count('cold', 'disk-read'), 2);
-  assert.equal(count('cold', 'photo-sha'), 3);
+  assert.equal(count('cold', 'photo-sha'), 4);
   assert.equal(count('warm', 'M06-metadata'), 0);
   assert.equal(count('warm', 'M06-content'), 0);
-  assert.equal(count('warm', 'disk-read'), 2);
-  assert.equal(count('warm', 'photo-sha'), 2);
+  assert.equal(count('warm', 'disk-read'), 6);
+  assert.equal(count('warm', 'photo-sha'), 6);
   assert.equal(count('tamper-after-progress', 'M06-content'), 0);
-  assert.equal(count('tamper-after-progress', 'disk-read'), 2);
-  assert.equal(count('corrupt-network-loss', 'disk-write'), 0);
-  assert.equal(count('retry', 'disk-write'), 1);
-  assert.equal(count('retry', 'disk-read'), 3);
-  assert.equal(count('retry', 'photo-sha'), 4);
+  assert.equal(count('tamper-after-progress', 'disk-read'), 6);
+  assert.equal(count('write-rejection', 'disk-write'), 0);
+  assert.equal(count('retry', 'disk-write'), 2);
+  assert.equal(count('retry', 'scope-sha'), 1);
+  assert.equal(count('retry', 'disk-read'), 6);
+  assert.equal(count('retry', 'photo-sha'), 8);
   assert.ok(h.httpCalls.every(call => call.method === 'GET'));
 });
 
@@ -1304,6 +1548,7 @@ test('[MOCK][UI-PREVIEW] CrewR4TaskWorkflowPanel hides all technical IDs/API cod
   assert.match(out.text, /Nhật ký thực hiện/);
   assert.doesNotMatch(out.buttonTitles, /Xem ảnh hồ sơ trên máy/);
   assert.equal(submittedPhotoReads, 0);
+  h.collectNodes().find(node => node.props.accessibilityLabel === 'Nhật ký').props.onPress();
 
   // 5. An accepted M10 is waiting for review. A local queued task still opens Sync.
   h.renderComponent(() => panelMod.CrewR4TaskWorkflowPanel({
@@ -1316,6 +1561,38 @@ test('[MOCK][UI-PREVIEW] CrewR4TaskWorkflowPanel hides all technical IDs/API cod
   assert.doesNotMatch(out.buttonTitles, /Xem hàng đợi|Nộp kết quả sửa chữa/);
   assert.ok(h.collectNodes().some(node => node.type === 'CrewTaskStatus' && node.props.label === 'Chờ duyệt kết quả'));
   assert.doesNotMatch(out.text, /Quá hạn/);
+
+  const completed = makeFlow({ kind: 'FIELD', state: 'COMPLETED', actions: [], taskCode: '5SEV9',
+    round: 1, verificationTargetCount: 1, assignedAt: '2026-12-18T10:51:00Z', endsAt: '2026-12-24T10:00:00Z' });
+  const renderCompleted = () => panelMod.CrewR4TaskWorkflowPanel({
+    projectId: PROJECT_ID, taskId: TASK_ID, flowOverride: completed,
+  });
+  h.renderComponent(renderCompleted);
+  out = assertNoTechLeak('COMPLETED-FIELD');
+  assert.match(out.text, /5SEV9.*Xác minh hiện trường.*Giao lúc.*17:51.*Hạn nộp.*17:00/);
+  assert.doesNotMatch(out.text, /1 điểm xác minh|Ngoại tuyến|Quá hạn/);
+  assert.ok(h.collectNodes().some(node => node.type === 'CrewTaskStatus' && node.props.label === 'Hoàn thành nhiệm vụ'));
+  assert.match(out.buttonTitles, /Xem ảnh hồ sơ trên máy/);
+  assert.doesNotMatch(out.buttonTitles, /Xác minh điểm|Gửi hồ sơ/);
+  assert.doesNotMatch(out.text, /Nhật ký thực hiện/);
+  const completedTimeline = h.collectNodes().find(node => node.type === 'Button' && node.props.title === 'Xem nhật ký');
+  assert.equal(completedTimeline?.props.variant, 'secondary');
+  completedTimeline.props.onPress();
+  h.renderComponent(renderCompleted);
+  assert.match(h.allText(), /Nhật ký thực hiện/);
+  h.collectNodes().find(node => node.type === 'Button' && node.props.title === 'Đóng nhật ký').props.onPress();
+
+  for (const [kind, label] of [['SURVEY', 'Khảo sát tuyến'], ['MEASURE', 'Đo kiểm hiện trường'], ['NORMAL', 'Sửa chữa theo kế hoạch']]) {
+    h.renderComponent(() => panelMod.CrewR4TaskWorkflowPanel({
+      projectId: PROJECT_ID, taskId: TASK_ID,
+      flowOverride: makeFlow({ kind, state: 'COMPLETED', actions: [], round: kind === 'NORMAL' ? 2 : 1, defectCount: 3 }),
+    }));
+    out = assertNoTechLeak(`COMPLETED-${kind}`);
+    assert.ok(out.text.includes(label));
+    assert.match(out.buttonTitles, /Xem nhật ký.*Xem ảnh hồ sơ trên máy/);
+    if (kind === 'NORMAL') assert.match(out.text, /Vòng 2 · 3 lỗi/);
+    else assert.doesNotMatch(out.text, /Vòng 1 · 3 lỗi/);
+  }
 
   h.renderComponent(() => panelMod.CrewR4TaskWorkflowPanel({
     projectId: PROJECT_ID, taskId: TASK_ID, presentation: 'sheet',
@@ -1856,19 +2133,14 @@ test('[MOCK][P0.3] A lost M07 response reconciles exact M08 round and batch rece
 
 test('[MOCK][P1] CrewHomeScreen renders compact progress, week calendar, 2 quick links, and opens unified detail sheet preserving state', async () => {
   const h = createCrewUiHarness(async (config) => {
-    if (config.url === '/me/crew-tasks') {
-      return ok(config, {
-        items: [
-          makeR4TaskSummary({ taskId: TASK_ID, state: 'OFFERED', endsAt: new Date().toISOString() }),
-        ],
-        nextCursor: null,
-      });
+    if (config.url === '/me/inspection-tasks') {
+      return ok(config, { items: [inspectionRow()], nextCursor: null, asOf: CP04B_AS_OF });
     }
-    if (config.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`) {
-      return ok(config, { ...makeR4TaskSummary({ state: 'OFFERED' }), defects: [] }, 200, '"AAAAAAAAAAE="');
+    if (config.url === `/projects/${PROJECT_ID}/field-inspection-tasks/${TASK_ID}`) {
+      return ok(config, inspectionDetail(), 200, '"AAAAAAAAAAE="');
     }
     throw new Error(`Unexpected ${config.url}`);
-  });
+  }, CREW_A, { liveReadQuery: true, cleanupUnusedHooks: true });
 
   const homeMod = h.loadTs('app/(crew)/home.tsx');
   h.renderComponent(homeMod.default);
@@ -1900,8 +2172,8 @@ test('[MOCK][P1] CrewHomeScreen renders compact progress, week calendar, 2 quick
     'Home must render unified CrewR4TaskWorkflowPanel sheet in Modal',
   );
   assert.ok(
-    h.httpCalls.some((c) => c.url === `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`),
-    'Opening unified sheet from Home must call M02',
+    h.httpCalls.some((c) => c.method === 'GET' && c.url === `/projects/${PROJECT_ID}/field-inspection-tasks/${TASK_ID}`),
+    'Opening unified sheet from Home must call API-080',
   );
 });
 test('[P0.1] An offered task without an ACCEPT action never exposes the accept command', () => {
@@ -1956,10 +2228,14 @@ test('[P0.3] The R4 camera opens with flash off and toggles it without adding ev
   assert.equal(camera().props.flashMode, 'off');
   const modal = () => h.collectNodes().find(node => node.type === 'Modal');
   assert.equal(h.collectNodes().filter(node => node.type === 'Modal').length, 1);
-  camera().props.leftControl.props.onPress();
+  camera().props.onFacingChange('front');
   h.renderComponent(render);
   assert.equal(camera().props.facing, 'front');
   assert.equal(camera().props.rightControl.props.disabled, true);
+  camera().props.onFacingChange('back');
+  h.renderComponent(render);
+  assert.equal(camera().props.facing, 'back');
+  assert.equal(camera().props.flashMode, 'off');
   modal().props.onRequestClose();
   h.renderComponent(render);
   assert.equal(camera(), undefined);
@@ -2184,6 +2460,143 @@ test('[MOCK][P0.3] FIELD confirms the selected BE point with the bound result id
   await h.flush();
   assert.equal(finalized, true);
 });
+test('[R4 submitted photos] groups real square thumbnails, opens the exact capture and drops late reads on scope change', async () => {
+  const h = createCrewUiHarness(() => assert.fail('Submitted photos are local'), CREW_A, { cleanupUnusedHooks: true });
+  const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+  const photos = [
+    { id: 'new-row', captureOriginId: 'shared-id', phase: 'after', round: 2 },
+    { id: 'old-row', captureOriginId: 'shared-id', phase: 'before', round: 1 },
+    { id: 'old-row', captureOriginId: 'missing-file', phase: 'before', round: 1 },
+    { id: 'new-row', captureOriginId: 'condition-file', phase: 'condition', round: 2 },
+  ];
+  const thumbnails = ['T0xE', 'Q09ORElUSU9O', 'TkVX'].map(base64 => `data:image/jpeg;base64,${base64}`);
+  const original = 'data:image/jpeg;base64,T1JJR0lOQUw=';
+  const reads = [];
+  let listReads = 0;
+  let completeOldPreview;
+  let holdPreview = false;
+  const flow = {
+    detail: makeR4TaskSummary({ kind: 'MEASURE', state: 'COMPLETED', actions: [] }),
+    loading: false, busy: false, workSessionScope: 'first-session', missingFileIds: [],
+    readSubmittedPhotos: async () => { listReads++; return photos; },
+    readSubmittedPhotoPreview: async (id, captureOriginId) => {
+      reads.push([id, captureOriginId]);
+      if (captureOriginId === 'missing-file') throw Error('Missing local bytes');
+      if (holdPreview) return new Promise(resolve => { completeOldPreview = resolve; });
+      return original;
+    },
+  };
+  h.renderComponent(() => panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, flowOverride: flow, presentation: 'sheet' }));
+  const byLabel = label => h.collectNodes().find(node => node.props.accessibilityLabel === label || node.props.title === label);
+  const gallery = () => h.collectNodes().find(node => node.props.testID === 'crew-submitted-photo-gallery');
+  const decoder = () => h.collectNodes().find(node => node.props.testID === 'crew-thumbnail-decoder');
+  const images = () => h.collectNodes().filter(node => node.props.testID === 'crew-submitted-thumbnail');
+  assert.equal(listReads, 0);
+  byLabel('Xem ảnh hồ sơ trên máy').props.onPress();
+  await h.flush();
+  assert.equal(listReads, 1);
+  assert.match(h.allText(), /Ảnh hồ sơ Vòng 1 Ảnh lúc ghi nhận.*Vòng 2 Ảnh điều kiện.*Ảnh sau sửa/);
+  assert.equal((h.allText().match(/Vòng 2/g) ?? []).length, 1);
+  assert.equal(reads.length, 0, 'No original is read before the grid and decoder are ready');
+  gallery().props.onLayout({ nativeEvent: { layout: { width: 334 } } });
+  const first = 'Xem ảnh lúc ghi nhận 1, vòng 1';
+  const missing = 'Xem ảnh lúc ghi nhận 2, vòng 1';
+  const after = 'Xem ảnh sau sửa 1, vòng 2';
+  await h.flush();
+  const style = Object.assign({}, ...byLabel(first).props.style({ pressed: false }).filter(Boolean));
+  assert.deepEqual([style.width, style.height], [106, 106]);
+  const scripts = [];
+  holdPreview = true;
+  decoder().props.ref.current = { injectJavaScript: script => scripts.push(script) };
+  decoder().props.onLoad();
+  await h.flush();
+  assert.deepEqual(reads, [['old-row', 'shared-id']]);
+  byLabel(first).props.onPress();
+  await h.flush();
+  assert.equal(reads.length, 1, 'A photo opened before the grid is ready joins its thumbnail vault read');
+  holdPreview = false;
+  completeOldPreview(original);
+  await h.flush();
+  assert.equal(byLabel('Ảnh lúc ghi nhận 1, vòng 1').props.source.uri, original);
+  assert.equal(scripts.length, 0, 'The decoder stops while the selected original is displayed');
+  byLabel('Đóng ảnh').props.onPress();
+  await h.flush();
+  for (let i = 0; i < 3; i++) {
+    await h.flush();
+    assert.equal(scripts.length, 1, 'Only one original is handed to the decoder at a time');
+    const request = Number(scripts.shift().match(/request: (\d+)/)[1]);
+    decoder().props.onMessage({ nativeEvent: { data: JSON.stringify({ request, uri: thumbnails[i] }) } });
+  }
+  await h.flush();
+  assert.deepEqual(reads, [
+    ['old-row', 'shared-id'], ['old-row', 'shared-id'], ['old-row', 'missing-file'],
+    ['new-row', 'condition-file'], ['new-row', 'shared-id'],
+  ]);
+  assert.deepEqual(images().map(node => node.props.source.uri), thumbnails);
+  assert.equal(byLabel(missing).props.accessibilityHint, 'Chưa hiển thị được ảnh thu nhỏ');
+  const previewThumbnail = () => h.collectNodes().find(node => node.props.testID === 'crew-submitted-preview-thumbnail');
+  holdPreview = true;
+  byLabel(first).props.onPress();
+  await h.flush();
+  assert.deepEqual(reads.at(-1), ['old-row', 'shared-id']);
+  assert.equal(previewThumbnail().props.source.uri, thumbnails[0]);
+  const finishFirst = completeOldPreview;
+  const beforeSwitch = reads.length;
+  byLabel(after).props.onPress();
+  await h.flush();
+  assert.equal(previewThumbnail().props.source.uri, thumbnails[2]);
+  assert.equal(reads.length, beforeSwitch, 'The new selection can show immediately without a parallel vault read');
+  finishFirst(original);
+  await h.flush();
+  assert.equal(byLabel('Ảnh lúc ghi nhận 1, vòng 1'), undefined);
+  assert.equal(byLabel('Ảnh sau sửa 1, vòng 2'), undefined);
+  assert.deepEqual(reads.at(-1), ['new-row', 'shared-id']);
+
+  byLabel('Đóng ảnh').props.onPress();
+  await h.flush();
+  const beforeReopen = reads.length;
+  byLabel(after).props.onPress();
+  await h.flush();
+  assert.equal(previewThumbnail().props.source.uri, thumbnails[2]);
+  assert.equal(reads.length, beforeReopen, 'Reopening joins the same unfinished read');
+  completeOldPreview(original);
+  holdPreview = false;
+  await h.flush();
+  const preview = byLabel('Ảnh sau sửa 1, vòng 2');
+  assert.equal(preview.props.source.uri, original);
+  assert.equal(preview.props.resizeMode, 'contain');
+  assert.equal(previewThumbnail().props.source.uri, thumbnails[2], 'Wait for the native image to load before removing the thumbnail');
+  preview.props.onLoad();
+  await h.flush();
+  assert.equal(previewThumbnail(), undefined);
+  preview.props.onError();
+  await h.flush();
+  assert.equal(previewThumbnail().props.source.uri, thumbnails[2]);
+  assert.match(h.allText(), /Chưa mở được ảnh gốc trên máy/);
+  byLabel('Đóng ảnh').props.onPress();
+  await h.flush();
+  assert.equal(byLabel('Ảnh sau sửa 1, vòng 2'), undefined);
+  byLabel(missing).props.onPress();
+  await h.flush();
+  assert.match(h.allText(), /Chưa đọc được ảnh đã lưu trên máy/);
+  assert.equal(images().length, 3, 'A missing original leaves other thumbnails available');
+  byLabel('Đóng ảnh').props.onPress();
+  await h.flush();
+  holdPreview = true;
+  byLabel(first).props.onPress();
+  await h.flush();
+  assert.deepEqual(reads.at(-1), ['old-row', 'shared-id']);
+  assert.ok(byLabel('Đóng ảnh'));
+  flow.workSessionScope = 'new-session';
+  await h.flush();
+  completeOldPreview(original);
+  await h.flush();
+  assert.equal(gallery(), undefined);
+  assert.equal(byLabel('Đóng ảnh'), undefined);
+  assert.equal(h.collectNodes().some(node => node.props.source?.uri === original), false);
+  assert.equal(images().length, 0);
+});
+
 test('[R4 FIELD] five pending photos use serial guarded thumbnails and full preview stays read-only', async () => {
   const h = createCrewUiHarness(() => assert.fail('Preview and draft are local'));
   const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
@@ -2492,10 +2905,14 @@ test('[R4 SURVEY] the original workspace opens one saved photo at a time and sep
   await press('Gửi ghi nhận');
   assert.equal(submitted.length, 1);
   assert.deepEqual(Array.from(submitted[0].entries[0].before, photo => photo.captureOriginId), ['photo-1', 'photo-2', 'photo-4', 'photo-5']);
-  submitted[0].onProgress({ phase: 'transferring', acknowledgedBytes: 2000, inFlightBytes: 750, totalBytes: 4000, totalPhotos: 4, activePhotos: [2] });
+  submitted[0].onProgress({ phase: 'transferring', acknowledgedBytes: 2000, inFlightBytes: 750, totalBytes: 4000, totalPhotos: 4, activePhotos: [2, 3],
+    photoProgress: { 'photo-2': { phase: 'transferring', percent: 75 }, 'photo-4': { phase: 'verifying' } } });
   await h.flush();
   assert.match(h.allText(), /Đang tải ảnh lên.*50%/);
   assert.match(h.allText(), /750 B đang truyền, chờ xác nhận/);
+  assert.equal(byLabel('Ảnh hiện trường 2')?.props.accessibilityValue?.text, 'Đang tải ảnh, 75%');
+  assert.equal(byLabel('Ảnh hiện trường 3')?.props.accessibilityValue?.text, 'Chờ xác nhận');
+  assert.equal(byLabel('Ảnh hiện trường 1')?.props.accessibilityValue, undefined);
   assert.equal(byLabel('Xem ảnh hiện trường').props.disabled, true);
   assert.equal(byLabel('Bỏ ảnh 1').props.disabled, true);
   assert.equal(submitted[0].skipFinalize, true);
@@ -2503,6 +2920,7 @@ test('[R4 SURVEY] the original workspace opens one saved photo at a time and sep
   finishSubmission();
   await h.flush();
   assert.match(h.allText(), /Đã gửi kết quả và đối soát tiến độ/);
+  assert.equal(byLabel('Ảnh hiện trường 2'), undefined);
   assert.doesNotMatch(h.allText(), /Hoàn thành nhiệm vụ|Đã hoàn thành|Đã kết thúc chuyến/);
   assert.equal(finishes, 0);
   await press('Lỗi trước');
@@ -2669,6 +3087,7 @@ test('[MOCK][P0.3] SURVEY and NORMAL keep successive new discoveries independent
     }
 
     const submitted = [];
+    let finishFirstSubmission;
     const flow = {
       detail: { ...task, defects: [] }, missingFileIds: [], progress: null, loading: false, busy: false, error: null, notice: null,
       bundleRecord: { offlineReady: true, round: 1, assignmentId: ASSIGN_A, bundle },
@@ -2683,7 +3102,12 @@ test('[MOCK][P0.3] SURVEY and NORMAL keep successive new discoveries independent
         repair = { ...repair, completedAt: '2026-12-14T09:10:00Z' };
         return draft(key);
       },
-      submitWorkResult: async (args) => { submitted.push(args); return true; },
+      submitWorkResult: (args) => {
+        submitted.push(args);
+        return submitted.length === 1
+          ? new Promise(resolve => { finishFirstSubmission = () => resolve(true); })
+          : Promise.resolve(true);
+      },
     };
     h.renderComponent(() => panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, flowOverride: flow, presentation: 'sheet' }));
     const button = (title) => h.collectNodes().find((node) => node.type === 'Button' && node.props.title === title);
@@ -2733,6 +3157,19 @@ test('[MOCK][P0.3] SURVEY and NORMAL keep successive new discoveries independent
     assert.equal(submitted[0].entries[0].measurements.volumeM3, '0.001800000');
     assert.equal(submitted[0].entries[0].after.every((photo) => !photo.capture), true);
     assert.equal(submitted[0].skipFinalize, true);
+    const { before, after } = submitted[0].entries[0];
+    submitted[0].onProgress({ phase: 'transferring', acknowledgedBytes: 0, inFlightBytes: 77, totalBytes: 600,
+      totalPhotos: 6, activePhotos: [2, 4], photoProgress: {
+        [before[1].captureOriginId]: { phase: 'transferring', percent: 34 },
+        [after[0].captureOriginId]: { phase: 'transferring', percent: 43 },
+      } });
+    await h.flush();
+    const photoLabelPrefix = kind === 'SURVEY' ? 'Ảnh' : 'Xem ảnh';
+    assert.equal(photoControl(photoLabelPrefix + ' trước sửa 2')?.props.accessibilityValue?.text, 'Đang tải ảnh, 34%');
+    assert.equal(photoControl(photoLabelPrefix + ' sau sửa 1')?.props.accessibilityValue?.text, 'Đang tải ảnh, 43%');
+    assert.equal(photoControl(photoLabelPrefix + ' trước sửa 1')?.props.accessibilityValue, undefined);
+    finishFirstSubmission();
+    await h.flush();
     button('Gửi ghi nhận').props.onPress();
     await h.flush();
     assert.equal(submitted[1].entries[0].kind, 'OBSERVATION');
@@ -2757,11 +3194,16 @@ test('[R4 MEASURE] uses the assigned defect and pinned measurements without reve
     } },
   }));
   let submitted;
+  let finishSubmission;
   const flow = {
     detail: task, missingFileIds: [], loading: false, busy: false,
     bundleRecord: { offlineReady: true, assignmentId: ASSIGN_A, round: 1, bundle },
     readWorkDraft: async () => ({ clientResultId: 'measurement-result', captures }),
-    submitWorkResult: async args => { submitted = args; return true; },
+    readWorkPhotoPreview: async () => 'data:image/jpeg;base64,YQ==',
+    submitWorkResult: args => new Promise(resolve => {
+      submitted = args;
+      finishSubmission = () => resolve(true);
+    }),
   };
   h.renderComponent(() => panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, flowOverride: flow, presentation: 'sheet' }));
   const button = title => h.collectNodes().find(node => node.type === 'Button' && node.props.title === title);
@@ -2784,18 +3226,28 @@ test('[R4 MEASURE] uses the assigned defect and pinned measurements without reve
   assert.equal(submitted.entries[0].kind, 'OBSERVATION');
   assert.equal(submitted.entries[0].defectId, ANCHOR_1);
   assert.equal(submitted.entries[0].measurements.areaM2, '2.125');
+  submitted.onProgress({ phase: 'transferring', acknowledgedBytes: 0, inFlightBytes: 25, totalBytes: 300,
+    totalPhotos: 3, activePhotos: [2], photoProgress: { 'measurement-2': { phase: 'transferring', percent: 25 } } });
+  await h.flush();
+  const measureTile = index => h.collectNodes().find(node => node.props.accessibilityLabel === `Xem ảnh hiện trường ${index}`);
+  assert.equal(measureTile(2)?.props.accessibilityValue?.text, 'Đang tải ảnh, 25%');
+  assert.equal(measureTile(1)?.props.accessibilityValue, undefined);
+  finishSubmission();
+  await h.flush();
+  assert.equal(measureTile(2)?.props.accessibilityValue, undefined);
 });
 
 test('[MOCK][M03] the Crew screen reconciles acceptance even if the device is unavailable for bundle recovery', async () => {
   const taskUrl = `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`;
   let state = 'OFFERED';
   let deviceChecks = 0;
+  const logs = [];
   const h = createCrewUiHarness(async (config) => {
     assert.equal(config.method, 'get');
     assert.equal(config.url, taskUrl);
     return ok(config, { ...makeR4TaskSummary({ state, endsAt: '2020-01-01T00:00:00Z',
       actions: state === 'OFFERED' ? ['ACCEPT'] : ['DOWNLOAD'] }), defects: [] });
-  }, CREW_A, { globals: { navigator: { onLine: true } } });
+  }, CREW_A, { globals: { navigator: { onLine: true }, __DEV__: false, console: { info: (...args) => logs.push(args) } } });
   const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx', {
     '../api/crewOfflineDevice': {
       inspectOfflineDevice: async () => {
@@ -2816,6 +3268,140 @@ test('[MOCK][M03] the Crew screen reconciles acceptance even if the device is un
   assert.equal(deviceChecks, 1);
   assert.ok(h.httpCalls.length >= 2);
   assert.ok(h.httpCalls.every(({ method, url }) => method === 'GET' && url === taskUrl));
+  assert.ok(!logs.some(([label]) => label === '[Crew accept timing]'), 'production never reports acceptance timing');
+});
+
+test('[M03 timing] summarizes one Crew acceptance for three serial references and reports failures without identifiers', async (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec('CREATE TABLE local_draft (id TEXT PRIMARY KEY, kind TEXT, payload TEXT, created_at TEXT, updated_at TEXT)');
+  const port = {
+    getFirstAsync: async (sql, ...args) => db.prepare(sql).get(...args) ?? null,
+    runAsync: async (sql, ...args) => db.prepare(sql).run(...args),
+  };
+  const sizes = [5177739, 4194304, 3145728];
+  const evidenceRefs = sizes.map((_, i) => ({ fileId: `70000000-0000-4000-8000-00000000009${i + 1}` }));
+  const ciphertext = sizes.map((size, i) => new Uint8Array(size).fill(i));
+  const taskUrl = `/projects/${PROJECT_ID}/crew-tasks/${TASK_ID}`;
+  const offer = makeR4TaskSummary();
+  const task = makeR4TaskSummary({ state: 'ACCEPTED', version: 'AAAAAAAAAAI=', actions: ['DOWNLOAD'] });
+  const bundle = { task, round: 1, evidenceRefs };
+  const logs = [];
+  const disk = new Map();
+  const timeline = [];
+  const bytesHash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
+  let accepted = false;
+  let failRead = true;
+  let inFlight = 0;
+  let peakInFlight = 0;
+  const h = createCrewUiHarness(async config => {
+    if (config.url === taskUrl) return ok(config, { ...(accepted ? task : offer), defects: [] });
+    if (config.url === taskUrl + '/bundle') return accepted
+      ? ok(config, bundle)
+      : ok(config, { task: offer, preparationToken: 'private-ticket', evidenceRefs }, 200, '"AAAAAAAAAAE="');
+    if (config.url === taskUrl + '/accept') {
+      const saved = JSON.parse(db.prepare("SELECT payload FROM local_draft WHERE kind = 'crew-r4-accept'").get().payload);
+      assert.equal(saved.dispatchStarted, true);
+      assert.deepEqual(saved.request, JSON.parse(config.data));
+      assert.deepEqual(saved.request.preparedFiles.map(file => file.sha256), ciphertext.map(bytesHash));
+      accepted = true;
+      return ok(config, { ...task, activationKey: 'private-activation-key' });
+    }
+    for (const [i, { fileId }] of evidenceRefs.entries()) {
+      const url = taskUrl + '/evidence/' + fileId;
+      const content = url + '/content?proof=private-proof';
+      if (config.url === url) {
+        if (!accepted) timeline.push(`meta:${i}`);
+        return ok(config, { contentUrl: '/api/v1' + content, checksumSha256: bytesHash(ciphertext[i]),
+          expiresAt: '2099-01-01T00:00:00Z', mediaType: 'image/jpeg' });
+      }
+      if (config.url === content) {
+        timeline.push(`content:${i}`);
+        peakInFlight = Math.max(peakInFlight, ++inFlight);
+        await new Promise(resolve => setImmediate(resolve));
+        inFlight--;
+        return { ...ok(config, ciphertext[i].buffer), headers: { 'X-Crew-Receipt': 'private-receipt' } };
+      }
+    }
+    assert.fail('Unexpected accept operation');
+  }, CREW_A, { globals: { __DEV__: true, performance, console: { info: (...args) => logs.push(args) } },
+    expoCryptoMock: { CryptoDigestAlgorithm: { SHA256: 'SHA-256' },
+      digest: async (_algorithm, bytes) => Uint8Array.from(crypto.createHash('sha256').update(bytes).digest()).buffer },
+  });
+  const { useCrewR4TaskFlow } = h.loadTs('src/hooks/useCrewR4TaskFlow.ts', {
+    '../api/crewOfflineDevice': {
+      inspectOfflineDevice: async () => ({ deviceId: DEVICE_ID, capability: { available: true, keysetStatus: 'READY' } }),
+      saveCrewR4BundleSource: async () => {},
+    },
+    '../api/crewOfflineJournal': { openOfflineJournal: async identity => ({
+      list: async () => [{ projectId: PROJECT_ID, identity, proof: { kind: 'enrollment' }, phase: 'RECONCILED',
+        receipt: { id: 'private-registration' } }],
+    }) },
+    '../api/crewOfflineWorkflow': {
+      requireOfflineNativeAcceptance: async () => {},
+      readOfflineResource: async () => ({ deviceId: DEVICE_ID, id: 'private-registration' }),
+      validateDevice: () => {},
+    },
+    '../api/crewTaskR4BundleStore': {
+      buildCrewR4AccountScope: () => 'private-scope',
+      openDefaultCrewR4SqlitePort: async () => port,
+      readCrewR4OfflineBundle: async () => null,
+      recordCrewR4BundleAuthority: async () => 'PERSISTED',
+      sha256BytesStrict: async bytes => bytesHash(bytes),
+      openCrewR4PreparationFiles: async () => ({
+        write: async (id, bytes) => {
+          timeline.push(`write:${evidenceRefs.findIndex(file => file.fileId === id)}`);
+          disk.set(id, bytes);
+        },
+        read: async id => {
+          if (failRead) throw Error('private-error-file-path');
+          return disk.get(id);
+        },
+      }),
+      decryptCrewR4PreparedEvidence: async bytes => bytes,
+      createDefaultCrewR4LocalFileWriter: () => () => assert.fail('Bundle writing is stubbed in this hook test'),
+      saveAndPrepareCrewR4Bundle: async (_port, _scope, _bundle, _etag, deps) => {
+        for (const { fileId } of evidenceRefs) {
+          const meta = await deps.fetchEvidenceMeta(PROJECT_ID, TASK_ID, fileId);
+          const bytes = await deps.readPreparedEvidence(fileId);
+          assert.equal(await deps.sha256Bytes(bytes), meta.checksumSha256);
+        }
+        return { offlineReady: true };
+      },
+    },
+  });
+  let flow;
+  h.renderComponent(() => { flow = useCrewR4TaskFlow(PROJECT_ID, TASK_ID); return null; });
+  await h.flush();
+  const samples = () => logs.filter(([label]) => label === '[Crew accept timing]').map(([, value]) => JSON.parse(value));
+  await flow.accept();
+  await h.flush();
+  assert.equal(samples().length, 1, 'one summary even when local verification aborts M03');
+  assert.equal(accepted, false);
+  assert.ok(samples()[0].steps.some(step => step.stage === 'cipherReadback' && step.failed),
+    JSON.stringify(samples()[0].steps));
+  assert.equal(samples()[0].counts.M03, undefined);
+  assert.equal(samples()[0].failedStage, 'acceptCommand');
+  assert.deepEqual(timeline, [0, 1, 2].flatMap(i => [`meta:${i}`, `content:${i}`, `write:${i}`]));
+
+  failRead = false;
+  await flow.accept();
+  await h.flush();
+  const [, retry] = samples();
+  assert.equal(samples().length, 2);
+  assert.equal(accepted, true);
+  assert.equal(peakInFlight, 1);
+  for (const stage of ['cipherReadback', 'cipherReadbackHash', 'M06AcceptedMetadata', 'activationRead', 'activationDecrypt']) {
+    assert.equal(retry.counts[stage], 3, stage);
+  }
+  for (const stage of ['M02Preflight', 'M03', 'M05Accepted', 'M02Readback']) assert.equal(retry.counts[stage], 1, stage);
+  assert.equal(retry.counts.M06Content, undefined, 'verified stored ciphertext avoids downloading again on retry');
+  assert.ok(retry.bundleReadyMs >= retry.acceptedMs && retry.totalMs >= retry.bundleReadyMs);
+  assert.deepEqual(samples()[0].steps.filter(step => step.stage === 'M06Content').map(({ file, bytes }) => [file, bytes]),
+    sizes.map((size, i) => [i + 1, size]));
+  assert.ok(samples().every(sample => sample.steps.every(step => Number.isFinite(step.elapsedMs) && step.elapsedMs >= 0)));
+  assert.doesNotMatch(JSON.stringify(samples()), /private-|https?:|\/projects\/|70000000|handoff/i);
+  if (process.env.ROADGUARD_FIELD_TIMING === '1') t.diagnostic(JSON.stringify({ peakInFlight, samples: samples() }));
 });
 
 test('[MOCK][P0.3] NORMAL can close from a reopened workspace only after pending rows sync', async (t) => {
@@ -3203,6 +3789,113 @@ test('[R4] Crew upload shows acknowledged bytes and separates verification from 
  assert.match(pending.message,/Tiếp tục kiểm tra/);
 });
 
+test('[R4 FIELD] each uploading thumbnail follows its capture across retry and session change', async () => {
+  const h = createCrewUiHarness(() => assert.fail('The UI test uses a local draft'));
+  const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+  const task = makeR4TaskSummary({ kind: 'FIELD', state: 'ACCEPTED', actions: ['WORK'] });
+  const draft = { clientResultId: 'result', submission: { entries: [] }, captures: ['a', 'b', 'c'].map(captureOriginId => ({
+    phase: 'before', evidence: { captureOriginId },
+  })) };
+  let update, finish;
+  const flow = {
+    detail: task, missingFileIds: [], busy: false, loading: false, workSessionScope: 'first-session',
+    bundleRecord: { offlineReady: true, round: 1, assignmentId: ASSIGN_A, bundle: {
+      task, round: 1, snapshotId: SNAPSHOT_1, route: { sections: [] }, evidenceRefs: [], verificationTargets: [{ pointId: 'point' }],
+    } },
+    readWorkDraft: async () => draft,
+    readWorkPhotoPreview: async () => null,
+    submitWorkResult: ({ onProgress }) => new Promise(resolve => { update = onProgress; finish = resolve; }),
+  };
+  h.renderComponent(() => panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, flowOverride: flow }));
+  const byLabel = label => h.collectNodes().find(node => node.props.title === label || node.props.accessibilityLabel === label);
+  const tile = i => byLabel(`Xem ảnh hiện trường ${i}`)?.props.accessibilityValue?.text;
+  const submit = async () => { byLabel('Gửi lại hồ sơ đã lưu').props.onPress(); await h.flush(); };
+  const aggregate = { phase: 'transferring', acknowledgedBytes: 0, totalBytes: 120, totalPhotos: 3, activePhotos: [1, 2] };
+  byLabel('Xác minh điểm').props.onPress();
+  await h.flush();
+  await submit();
+  const firstUpdate = update;
+  update({ ...aggregate, photoProgress: { b: { phase: 'transferring', percent: 45 }, a: { phase: 'transferring' } } });
+  await h.flush();
+  assert.deepEqual([tile(1), tile(2), tile(3)], ['Đang tải ảnh', 'Đang tải ảnh, 45%', undefined]);
+  assert.match(h.allText(), /Đang tải ảnh lên.*0%/);
+  update({ ...aggregate, photoProgress: { b: { phase: 'verifying' }, a: { phase: 'transferring', percent: 50 } } });
+  await h.flush();
+  assert.deepEqual([tile(1), tile(2)], ['Đang tải ảnh, 50%', 'Chờ xác nhận']);
+  update({ phase: 'submitting', transfer: { ...aggregate, photoProgress: { b: { phase: 'verifying' } } } });
+  await h.flush();
+  assert.deepEqual([tile(1), tile(2)], [undefined, undefined], 'M07 has separate progress from the photo transfer');
+  finish(false);
+  await h.flush();
+  assert.deepEqual([tile(1), tile(2)], [undefined, undefined]);
+
+  await submit();
+  firstUpdate({ ...aggregate, photoProgress: { a: { phase: 'transferring', percent: 99 } } });
+  await h.flush();
+  assert.equal(tile(1), undefined, 'Late callbacks from the previous attempt stay hidden');
+  update({ ...aggregate, photoProgress: { b: { phase: 'transferring', percent: 25 } } });
+  await h.flush();
+  assert.equal(tile(2), 'Đang tải ảnh, 25%');
+  flow.workSessionScope = 'second-session';
+  await h.flush();
+  assert.deepEqual([tile(1), tile(2), tile(3)], [undefined, undefined, undefined]);
+  finish(false);
+  await h.flush();
+});
+
+test('[R4 SURVEY] manual photo upload is explicit, scoped to one photo, and leaves the editor open', async () => {
+  const h = createCrewUiHarness(() => assert.fail('The UI test uses a local draft'));
+  const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
+  const task = makeR4TaskSummary({ kind: 'SURVEY', state: 'ACCEPTED', actions: ['WORK'] });
+  const captures = ['a', 'b'].map(captureOriginId => ({ phase: 'before', evidence: { captureOriginId } }));
+  const calls = [];
+  let job;
+  const flow = {
+    detail: task, missingFileIds: [], busy: false, loading: false, workSessionScope: 'crew-session-one',
+    bundleRecord: { offlineReady: true, round: 1, assignmentId: ASSIGN_A, bundle: {
+      task, round: 1, snapshotId: SNAPSHOT_1, route: { sections: [] }, evidenceRefs: [],
+    } },
+    readWorkDraft: async () => ({ captures }),
+    readWorkPhotoPreview: async () => 'data:image/jpeg;base64,YQ==',
+    removeWorkPhoto: async () => ({ captures }),
+    captureWorkPhoto: () => assert.fail('Upload must not open the camera'),
+    submitWorkResult: () => assert.fail('Upload must not submit the result'),
+    uploadWorkPhoto: (row, id, update) => {
+      calls.push([row, id]);
+      job = { ...Promise.withResolvers(), update };
+      return job.promise;
+    },
+  };
+  h.renderComponent(() => panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, flowOverride: flow }));
+  const byLabel = label => h.collectNodes().find(node => node.props.title === label || node.props.accessibilityLabel === label);
+  byLabel('Mở chuyến khảo sát').props.onPress();
+  await h.flush();
+  assert.deepEqual(calls, []);
+  const tap = byLabel('Tải ảnh hiện trường 2').props.onPress;
+  tap(); tap();
+  await h.flush();
+  assert.deepEqual(calls, [['survey:0', 'b']]);
+  assert.equal(byLabel('Thêm ảnh hiện trường (2/5)').props.disabled, false);
+  assert.equal(byLabel('Bỏ ảnh 1').props.disabled, false);
+  job.update({ photoProgress: { b: { phase: 'transferring', percent: 37 } } });
+  await h.flush();
+  assert.equal(byLabel('Xem ảnh hiện trường 2').props.accessibilityValue.text, 'Đang tải ảnh, 37%');
+  assert.equal(byLabel('Xem ảnh hiện trường 1').props.accessibilityValue, undefined);
+  job.reject(Error('network'));
+  await h.flush();
+  byLabel('Thử tải lại ảnh hiện trường 2').props.onPress();
+  await h.flush();
+  job.update({ photoProgress: { b: { phase: 'verifying' } } });
+  await h.flush();
+  assert.equal(byLabel('Xem ảnh hiện trường 2').props.accessibilityValue.text, 'Chờ xác nhận');
+  job.resolve();
+  await h.flush();
+  assert.ok(byLabel('Ảnh hiện trường 2 đã tải'));
+  flow.workSessionScope = 'crew-session-two';
+  await h.flush();
+  assert.equal(byLabel('Ảnh hiện trường 2 đã tải'), undefined);
+});
+
 test('[R4] A saved Crew submission has one spinner while retry, finish and secondary actions are disabled', async () => {
   const h = createCrewUiHarness(async () => { throw Error('no network'); });
   const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
@@ -3336,99 +4029,121 @@ function createTempSqlitePort(prefix) {
   };
 }
 
-test('[R4 Hoàn thành] lazy M02 pages reconcile local assignments and zero-findings history', async (t) => {
-  const { tmpDir, port, cleanup } = createTempSqlitePort('crew-r4-completed-');
-  t.after(cleanup);
-  const { scope } = await seedStoredOfflineBundle(tmpDir, port, CREW_A);
-  await port.runAsync("UPDATE local_draft SET updated_at = ? WHERE kind = 'crew_r4_bundle'", '2026-12-15T12:00:00Z');
-  const candidateId = n => `70000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
-  const [zero, submitted, forbidden, replaced, foreign, otherAccount] = [70, 71, 72, 73, 74, 75].map(candidateId);
-  const completed = (taskId, taskCode, fields = {}) => ({ ...makeR4TaskSummary({ taskId, taskCode, state: 'COMPLETED',
-    kind: 'FIELD', version: 'AAAAAAAAAAM=', actions: [], ...fields }), defects: [] });
+test('[CP04b] Completed tasks use API-037 paging, wire modes and scoped code or UUID search', async () => {
+  const zeroId = '70000000-0000-4000-8000-000000000070';
+  const completed = inspectionRow({ status: 'COMPLETED', acceptanceOutcome: 'ACCEPTED', taskCode: 'XWDCM', mode: 'NORMAL' });
+  const zero = inspectionRow({ status: 'COMPLETED', acceptanceOutcome: 'ACCEPTED', id: zeroId, assignmentId: ASSIGN_B, taskCode: 'ZER2A' });
+  const fast = inspectionRow({ status: 'COMPLETED', acceptanceOutcome: 'ACCEPTED', assignmentId: PROJECT_ID,
+    id: '70000000-0000-4000-8000-000000000071', taskCode: 'FTR2A', mode: 'CONDITIONAL_FT' });
   const online = { onLine: true };
+  const debounce = new Map();
   let resolveOld;
   let holdNext = false;
-  const shared = { sqlitePort: port, documentPath: tmpDir, globals: { navigator: online } };
   const h = createCrewUiHarness(config => {
-    if (config.url === '/me/crew-tasks') return ok(config, { items: [], nextCursor: null });
-    assert.match(config.url, new RegExp(`^/projects/${PROJECT_ID}/crew-tasks/`));
-    const taskId = config.url.split('/').at(-1);
+    assert.equal(config.method, 'get');
+    assert.equal(config.url, '/me/inspection-tasks', 'No per-task detail fanout');
+    const response = (items, nextCursor = null) => ok(config, { items, nextCursor, asOf: CP04B_AS_OF });
+    const { statusGroup, cursor, search, mode } = config.params;
     if (holdNext) {
       holdNext = false;
-      return new Promise(resolve => { resolveOld = () => resolve(ok(config, completed(taskId, 'XWDCM'))); });
+      return new Promise(resolve => { resolveOld = () => resolve(response([completed])); });
     }
-    if (taskId === forbidden) throw problem(config, 403, 'access_forbidden');
-    if (taskId === submitted) return ok(config, completed(taskId, 'WAIT1', { state: 'SUBMITTED' }));
-    if (taskId === replaced) return ok(config, completed(taskId, 'WRONG1', { assignmentId: ASSIGN_B }));
-    if (taskId === foreign) return ok(config, completed(taskId, 'WRONG2', { crewId: CREW_B }));
-    if (taskId === zero) return ok(config, completed(taskId, 'ZER2A', { kind: 'SURVEY' }));
-    assert.equal(taskId, TASK_ID);
-    return ok(config, completed(taskId, 'XWDCM'));
-  }, CREW_A, shared);
-  const store = h.loadTs('src/api/crewTaskR4BundleStore.ts');
-  // M02 already superseded the M05 snapshot on the device before this tab was opened.
-  await store.recordCrewR4BundleAuthority(async () => port, scope, PROJECT_ID, TASK_ID, completed(TASK_ID, 'XWDCM'));
-  const finishKey = (actor, task) => `crew-r4-finish:${JSON.stringify([`part-${actor}`, PROJECT_ID, task, ASSIGN_A, 1])}`;
-  const draftKey = task => JSON.stringify(['crew-r4-work', `part-${CREW_A}`, PROJECT_ID, task, ASSIGN_A, 1, SNAPSHOT_1, 'point:x']);
-  const save = (id, kind, payload, updatedAt) => port.runAsync('INSERT INTO local_draft VALUES (?, ?, ?, ?, ?)',
-    id, kind, JSON.stringify(payload), updatedAt, updatedAt);
-  for (const [index, task] of [submitted, forbidden, replaced, foreign].entries()) {
-    await save(draftKey(task), 'crew_r4_work', {}, `2026-12-1${9 - index}T12:00:00Z`);
-  }
-  await save(finishKey(CREW_A, zero), 'crew-r4-finish', { request: { zeroFindings: true, resultIds: [] } }, '2026-12-12T12:00:00Z');
-  await save(finishKey(CREW_B, otherAccount), 'crew-r4-finish', {}, '2026-12-20T12:00:00Z');
+    if (statusGroup === 'INCOMPLETE') return response([]);
+    assert.equal(statusGroup, 'COMPLETED');
+    if (mode) {
+      assert.equal(mode, 'CONDITIONAL_FT');
+      return response([fast]);
+    }
+    if (search) {
+      assert.equal(search, 'wdc');
+      assert.equal(cursor, undefined);
+      return response([completed]);
+    }
+    if (cursor) {
+      assert.equal(cursor, 'completed-page-2');
+      return response([zero, fast]);
+    }
+    return response([completed], 'completed-page-2');
+  }, CREW_A, { globals: {
+    navigator: online,
+    setTimeout(callback, delay) {
+      if (delay !== 350) return setTimeout(callback, delay).unref();
+      const id = Symbol();
+      debounce.set(id, callback);
+      return id;
+    },
+    clearTimeout(id) {
+      if (typeof id === 'symbol') debounce.delete(id);
+      else clearTimeout(id);
+    },
+  } });
+  const control = label => h.collectNodes().find(node => node.props.accessibilityLabel === label || node.props.title === label);
+  const typeSearch = async value => {
+    control('Tìm theo mã nhiệm vụ hoặc UUID').props.onChangeText(value);
+    await h.flush();
+    for (const run of debounce.values()) run();
+    await h.flush();
+  };
 
   h.renderComponent(h.loadTs('app/(crew)/tasks.tsx').default);
   await h.flush();
-  const control = label => h.collectNodes().find(node => node.props.accessibilityLabel === label || node.props.title === label);
-  const readbacks = () => h.httpCalls.filter(call => call.url !== '/me/crew-tasks');
-  assert.equal(readbacks().length, 0);
+  assert.deepEqual(h.httpCalls.map(call => call.params.statusGroup), ['INCOMPLETE']);
   control('Hoàn thành').props.onPress();
   await h.flush();
-  assert.equal(readbacks().length, 4, 'History checks a bounded first page only after selecting the tab');
-  assert.doesNotMatch(h.allText(), /WAIT1|WRONG1|WRONG2/);
-  assert.ok(control('Tải thêm'), 'Pagination remains available after an empty verified page');
+  assert.match(h.allText(), /XWDCM|Sửa chữa theo kế hoạch/);
+  assert.equal(h.httpCalls.at(-1).params.statusGroup, 'COMPLETED');
   control('Tải thêm').props.onPress();
   await h.flush();
-  assert.equal(readbacks().length, 6, 'Only one M02 per scoped candidate');
-  assert.match(h.allText(), /XWDCM/);
   assert.match(h.allText(), /ZER2A/);
-  assert.ok(readbacks().every(call => call.method === 'GET' && !call.url.endsWith(otherAccount)));
+  assert.match(h.allText(), /Chưa xác định loại công việc/);
+  assert.match(h.allText(), /Sửa chữa nhanh có điều kiện/);
+  assert.equal(h.httpCalls.at(-1).params.cursor, 'completed-page-2');
 
-  control('Nhập đúng mã nhiệm vụ hoặc UUID').props.onChangeText('xwdcm');
+  control('Bộ lọc').props.onPress();
   await h.flush();
-  await new Promise(resolve => setTimeout(resolve, 370));
+  control('Sửa chữa nhanh có điều kiện').props.onPress();
   await h.flush();
+  assert.equal(h.httpCalls.at(-1).params.mode, 'CONDITIONAL_FT');
+  assert.equal(h.httpCalls.at(-1).params.cursor, undefined);
+  assert.doesNotMatch(h.allText(), /XWDCM|ZER2A/);
+  control('Xóa lọc').props.onPress();
+  await h.flush();
+  control('Hoàn tất').props.onPress();
+  await h.flush();
+
+  await typeSearch('wdc');
   assert.match(h.allText(), /XWDCM/);
   assert.doesNotMatch(h.allText(), /ZER2A/);
-  assert.equal(readbacks().length, 6, 'Search filters the same verified pages');
+  assert.equal(h.httpCalls.at(-1).params.search, 'wdc');
 
-  control('Nhập đúng mã nhiệm vụ hoặc UUID').props.onChangeText(zero.replaceAll('-', '').toUpperCase());
-  await h.flush();
-  await new Promise(resolve => setTimeout(resolve, 370));
+  await typeSearch(zeroId.replaceAll('-', '').toUpperCase());
+  assert.doesNotMatch(h.allText(), /XWDCM|ZER2A/);
+  assert.equal(h.httpCalls.at(-1).params.search, undefined, 'API-037 searches TaskCode only');
+  assert.ok(control('Tải thêm'), 'An empty UUID match on page one leaves later pages reachable');
+  control('Tải thêm').props.onPress();
   await h.flush();
   assert.match(h.allText(), /ZER2A/);
-  assert.doesNotMatch(h.allText(), /XWDCM/);
-  assert.equal(readbacks().length, 6);
+  assert.doesNotMatch(h.allText(), /XWDCM|FTR2A/);
 
+  const reads = h.httpCalls.length;
   online.onLine = false;
   control('Tải lại nhiệm vụ').props.onPress();
   await h.flush();
-  assert.ok(h.collectNodes().some(node => node.type === 'EmptyState' && /Cần kết nối mạng/.test(node.props.message)));
+  assert.match(control('Lỗi tải danh sách nhiệm vụ').props.message, /Cần kết nối mạng/);
   assert.doesNotMatch(h.allText(), /XWDCM|ZER2A/);
-  assert.equal(readbacks().length, 6, 'Offline refresh makes no M02 request and exposes no unverified card');
+  assert.equal(h.httpCalls.length, reads);
+
   online.onLine = true;
-  control('Nhập đúng mã nhiệm vụ hoặc UUID').props.onChangeText('');
-  await h.flush();
   holdNext = true;
   control('Tải lại nhiệm vụ').props.onPress();
-  await h.flush(3);
+  await h.flush();
   assert.equal(typeof resolveOld, 'function');
-  h.changeSession(CREW_A, 'history-session-2');
+  h.changeSession(CREW_B, 'other-actor');
+  h.changeSession(CREW_A, 'sid-1');
   resolveOld();
   await h.flush();
   assert.doesNotMatch(h.allText(), /XWDCM|ZER2A/);
-  assert.equal(readbacks().length, 14, 'The new session checks its own bounded first page');
+  assert.ok(control('Lỗi tải danh sách nhiệm vụ'));
 });
 
 test('[XWDCM] First FIELD capture and draft retry confirm only the bound source after a session change', async (t) => {
@@ -3673,6 +4388,7 @@ test('[CP04][PM11] Incident cards honor M08 actions and a new attempt cannot use
   const task = makeR4TaskSummary({ state: 'ACCEPTED', kind: 'SURVEY', actions: ['WORK'], round: 1 });
   const bundle = { task, round: 1, snapshotId: SNAPSHOT_1, route: { sections: [] }, evidenceRefs: [] };
   let completeRead;
+  let reportTransfer, failTransfer;
   const incident = {
     incidentId: 'incident-1', clientResultId: 'original-1', code: 'UNRECOGNIZED_CODE', state: 'OPEN', actions: [],
     requestedAt: '2026-12-17T00:00:00Z', point: { latitude: 10.9, longitude: 106.4 },
@@ -3686,7 +4402,10 @@ test('[CP04][PM11] Incident cards honor M08 actions and a new attempt cannot use
     readConditionDraft: (active) => active.verificationAttemptId === 'attempt-1'
       ? new Promise(resolve => { completeRead = () => resolve({ captureIds: ['one', 'two', 'three'], locked: false }); })
       : Promise.resolve({ captureIds: [], locked: false }),
-    submitConditionPhotos: async () => {}, captureConditionPhoto: async () => {},
+    submitConditionPhotos: (_, onProgress) => new Promise((_, reject) => {
+      reportTransfer = onProgress;
+      failTransfer = reject;
+    }), captureConditionPhoto: async () => {},
   };
   const panel = h.loadTs('src/components/crew/CrewR4TaskWorkflowPanel.tsx');
   h.renderComponent(() => panel.CrewR4TaskWorkflowPanel({ projectId: PROJECT_ID, taskId: TASK_ID, flowOverride: flow }));
@@ -3717,6 +4436,28 @@ test('[CP04][PM11] Incident cards honor M08 actions and a new attempt cannot use
   await h.flush();
   assert.ok(!h.collectNodes().some(node => node.type === 'ViewFinder'));
   assert.ok(button('Mở bộ ảnh hiện trạng'));
+  button('Mở bộ ảnh hiện trạng').props.onPress();
+  await h.flush();
+  completeRead();
+  await h.flush();
+  button('Gửi ảnh hiện trạng').props.onPress();
+  await h.flush();
+  const transfer = { phase: 'transferring', acknowledgedBytes: 30, inFlightBytes: 12, totalBytes: 90, totalPhotos: 3, activePhotos: [1, 3],
+    photoProgress: { one: { phase: 'verifying' }, three: { phase: 'transferring', percent: 40 } } };
+  reportTransfer(transfer);
+  await h.flush();
+  const conditionTile = index => h.collectNodes().find(node => node.props.accessibilityLabel === `Ảnh hiện trạng ${index}`);
+  assert.equal(conditionTile(1)?.props.accessibilityValue?.text, 'Chờ xác nhận');
+  assert.equal(conditionTile(3)?.props.accessibilityValue?.text, 'Đang tải ảnh, 40%');
+  assert.equal(conditionTile(2)?.props.accessibilityValue, undefined);
+  failTransfer(Error('Network Error'));
+  await h.flush();
+  assert.equal(conditionTile(1), undefined, 'Stopped transfer hides the tiles before draft readback completes');
+  reportTransfer(transfer);
+  await h.flush();
+  assert.equal(conditionTile(3), undefined, 'Settled attempt cannot republish stale progress');
+  completeRead();
+  await h.flush();
   await show({ state: 'VERIFY_REQUIRED', verificationAttemptId: 'attempt-2', actions: ['SUBMIT_VERIFICATION'] });
   assert.equal(button('Gửi ảnh hiện trạng'), undefined);
   button('Mở bộ ảnh hiện trạng').props.onPress();

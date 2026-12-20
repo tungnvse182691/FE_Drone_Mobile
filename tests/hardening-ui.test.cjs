@@ -3,15 +3,15 @@ const assert=require('node:assert/strict'),fs=require('node:fs');
 const {screen}=require('./helpers/roadfe-screen.cjs');
 const text=s=>JSON.stringify(s.nodes().map(n=>n.props.children));
 test('HARDEN02 mounted Drone home has unknown safety, keeps real list fetch',async()=>{
- let reads=0,legacyReads=0;const s=screen('app/(drone)/home.tsx',{modules:{
-  '../../src/api/droneB6Api':{listDroneMissionsM15:async()=>{reads++;return {items:[],nextCursor:null};}},
-  '../../src/api/droneApi':{listOperatorSurveyTasksReal:async()=>{legacyReads++;return {items:[]};}},
-  '../../src/api/operator-task-view':{operatorTaskDisplayCode:id=>id,operatorTaskStatusLabel:()=>''},
+ const reads=[];
+ const s=screen('app/(drone)/home.tsx',{modules:{
   '../../src/components/AppHeader':{AppHeader:'AppHeader'},'../../src/components/Card':{Card:'Card'},
-  '../../src/components/drone/OperatorTaskRow':{OperatorTaskRow:'OperatorTaskRow',OperatorTaskSkeleton:'OperatorTaskSkeleton'},
-  '../../src/components/Chip':{Chip:'Chip'},'../../src/components/EmptyState':{EmptyState:'EmptyState'},
+  '../../src/components/EmptyState':{EmptyState:'EmptyState'},
   '../../src/components/AnimatedPressable':{AnimatedPressable:'AnimatedPressable'},
- }});s.h.login('DRONE_OPERATOR','11111111-1111-4111-8111-111111111111');s.render();await s.flush();assert.equal(reads,1);assert.equal(legacyReads,0);
+ }});
+ s.h.login('DRONE_OPERATOR','11111111-1111-4111-8111-111111111111');
+ s.h.client.get=async url=>{reads.push(url);return {data:{items:[],nextCursor:null,asOf:new Date().toISOString()}};};
+ s.render();await s.flush();assert.deepEqual(reads,['/me/survey-tasks']);
  assert.doesNotMatch(text(s),/Sẵn sàng bay|Thời tiết: An toàn bay|Thiết bị: Sẵn sàng/);
  assert.match(text(s),/Chưa có chuyến đến hạn/);s.unmount();
 });
@@ -25,9 +25,11 @@ for(const route of ['progress','complete'])test('HARDEN02 '+route+' uses one gua
 });
 test('HARDEN02 live task labels never load seed or invented HH prefix',()=>{
  const {harness}=require('./helpers/roadfe-screen.cjs'),h=harness();
- const view=h.load('src/api/operator-task-view.ts');
- assert.doesNotMatch(fs.readFileSync('src/api/operator-task-view.ts','utf8'),/import.*mock/);
- assert.equal(view.operatorTaskDisplayCode('12345678-aaaa-bbbb-cccc-123456789abc'),'12345678');
+ const view=h.load('src/api/droneApi.ts');
+ const source=fs.readFileSync('app/(drone)/requests.tsx','utf8');
+ assert.doesNotMatch(source,/import.*mock|HH-|seedTask/);
+ assert.equal(view.operatorSurveyStatusLabel('FUTURE'),'Chưa xác định');
+ assert.equal(view.operatorSurveyStatusLabel('SUBMITTED'),'Đã nộp');
 });
 test('HARDEN02 bootstrap has no dormant mock transport',()=>{
  assert.doesNotMatch(fs.readFileSync('src/hooks/useRepairBootstrap.ts','utf8'),/from ['"].*mock|mockCrewRepairTransport|USE_MOCK_CREW_REPAIR/);

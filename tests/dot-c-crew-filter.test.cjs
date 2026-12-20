@@ -1,32 +1,63 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {screen,harness}=require('./helpers/roadfe-screen.cjs');
 const actor='00000000-0000-4000-8000-000000000001',projectId='00000000-0000-4000-8000-000000000002';
-const kindLabels={SURVEY:'Khảo sát tuyến',MEASURE:'Đo kiểm hiện trường',FIELD:'Xác minh hiện trường',NORMAL:'Sửa chữa theo kế hoạch'};
+const kindLabels={MEASURE_ONLY:'Chỉ đo kiểm',NORMAL:'Sửa chữa theo kế hoạch',CONDITIONAL_FT:'Sửa chữa nhanh có điều kiện'};
+const legacyKindLabels={SURVEY:'Khảo sát tuyến',MEASURE:'Đo kiểm hiện trường',FIELD:'Xác minh hiện trường',NORMAL:'Sửa chữa theo kế hoạch'};
 const componentMocks=Object.fromEntries(['AppHeader','Card','EmptyState','FAB'].map(name=>['../../src/components/'+name,{[name]:name}]));
-function fixture(modes,cache,motion=true,dimensions,listTasks=async()=>({items:[],nextCursor:null})){
+function fixture(modes,motion=true,dimensions,listTasks=async()=>({items:[],nextCursor:null})){
  const copied=[], queries=[];
  const timers=new Set();
  let currentActor=actor,session='s1';
- const apiHarness=harness({modules:{axios:require('axios')}});
+ const apiHarness=harness({modules:{axios:require('axios'),'./client':{apiClient:{get:async(url,{params})=>{
+  assert.equal(url,'/me/inspection-tasks');
+  return {data:await listTasks(params)};
+ }}}}});
  const api=apiHarness.load('src/api/crewApi.ts');
  const {classifyCrewR4Error}=apiHarness.load('src/api/crewTaskR4Api.ts');
- const rows=(modes??[['COMPLETED','MEASURE'],['COMPLETED','FIELD'],['COMPLETED','FUTURE'],['SUBMITTED','MEASURE'],['OFFERED','FIELD']])
+ const rows=(modes??[['COMPLETED','MEASURE_ONLY'],['COMPLETED','NORMAL'],['COMPLETED',null],['SUBMITTED','MEASURE_ONLY'],['OFFERED','CONDITIONAL_FT']])
   .map(([state,kind],i)=>({taskId:'00000000-0000-4000-8000-00000000001'+i,assignmentId:'00000000-0000-4000-8000-00000000002'+i,projectId,crewId:actor,kind,state,version:'v1',endsAt:null}));
  const query={data:{pages:[{items:rows,asOf:'2026-11-23T02:30:00Z'}]},isPending:false,isFetching:false,isError:false,hasNextPage:true,refetch(){},fetchNextPage(){}};
+ const wire=row=>{
+  const history=row.state==='DECLINED';
+  return {...row,id:row.taskId,mode:history?null:row.kind??null,defectIds:[],
+   assignmentStatus:history?'REJECTED':'ACTIVE',
+   acceptanceOutcome:history?'REJECTED':row.state==='OFFERED'?'PENDING':row.acceptedAt||row.state==='ACCEPTED'?'ACCEPTED':'UNKNOWN',
+   isHistory:history,status:history?null:row.state==='OFFERED'?'NEWASSIGNED':row.state,version:history?'':row.version};
+ };
+ const matches=(row,filter)=>{
+  const incomplete=['NEWASSIGNED','ACCEPTED','INPROGRESS','IN_PROGRESS','SUBMITTED','SUPPLEMENTREQUIRED'].includes(row.status);
+  if((filter.acceptance==='REJECTED')!==row.isHistory)return false;
+  if (filter.statusGroup==='INCOMPLETE'&&!incomplete || filter.statusGroup==='COMPLETED'&&row.status!=='COMPLETED'
+      || filter.statusGroup==='OTHER'&&(incomplete||row.status==='COMPLETED')) return false;
+  if (filter.mode&&filter.mode!==row.mode || filter.status&&filter.status!==row.status
+      || filter.acceptance&&filter.acceptance!==row.acceptanceOutcome) return false;
+  if (!filter.search) return true;
+  const term=filter.search.toLowerCase().replaceAll('-','');
+  return /^[0-9a-f]{32}$/.test(term) ? row.id.replaceAll('-','')===term : row.taskCode?.toLowerCase().includes(term);
+ };
+ const useInbox=options=>{
+  queries.push(options);
+  if(query.isError||!options.enabled)return query;
+  const filter=options.queryKey.at(-1);
+  try {
+   const pages=query.data.pages.map(page=>({...page,tasks:api.collectCrewAssignments([
+    {items:page.items.map(wire).filter(row=>matches(row,filter))},
+   ],currentActor)}));
+   return {...query,data:{pages}};
+  } catch(error) {
+   return {...query,data:undefined,isError:true,error};
+  }
+ };
  const listeners=new Map();
  const s=screen('app/(crew)/tasks.tsx',{timers:{setTimeout:fn=>{timers.add(fn);return fn;},clearTimeout:fn=>timers.delete(fn)},moduleFactories:{'react-native':({modules})=>({...modules['react-native'],...(dimensions?{useWindowDimensions:()=>dimensions}:{}),Keyboard:{...modules['react-native'].Keyboard,dismiss(){}},Clipboard:{setString(value){copied.push(value);}},AccessibilityInfo:{announceForAccessibility(){},isReduceMotionEnabled:()=>Promise.resolve(motion),addEventListener:(name,fn)=>{listeners.set(name,fn);return {remove:()=>listeners.delete(name)};}}})},modules:{
   '../../src/components/crew/CrewHomeTaskPressable':{CrewHomeTaskPressable:'Pressable'},
-  '@tanstack/react-query':{useQueryClient:()=>({resetQueries(){},getQueryData(key){
-    if(!cache||key[0]==='crew-task')return undefined;
-    assert.deepEqual(Array.from(key),['crew-r4-inbox','["'+actor+'","s1"]','fixture-env']);
-    return {pages:[{items:cache(rows),asOf:'2026-11-23T02:30:00Z'}]};
-  }}),useInfiniteQuery:options=>{queries.push(options);return query;}},
+  '@tanstack/react-query':{useQueryClient:()=>({resetQueries(){}}),useInfiniteQuery:useInbox},
   'expo-router':{useRouter:()=>({push(){throw Error('unexpected navigation');}}),useFocusEffect(){},usePathname:()=>'/tasks'},
   '../../src/api/authApi':{passwordSessionIdentity:t=>t?JSON.stringify([currentActor,session]):null},
   '../../src/api/client':{apiClient:{defaults:{baseURL:'fixture-env'}}},
   '../../src/api/crewApi':api,
-  '../../src/components/crew/CrewR4TaskWorkflowPanel':{CrewR4TaskWorkflowPanel:'CrewR4TaskWorkflowPanel'},
-  '../../src/api/crewTaskR4Api':{listMyCrewTasksR4:listTasks,classifyCrewR4Error},
+  '../../src/components/crew/CrewR4TaskWorkflowPanel':{CrewInspectionTaskReadPanel:'CrewInspectionTaskReadPanel'},
+  '../../src/api/crewTaskR4Api':{classifyCrewR4Error},
   ...componentMocks
  }});s.h.login('REPAIR_CREW',actor);
  const baseNodes=s.nodes;
@@ -40,11 +71,11 @@ function fixture(modes,cache,motion=true,dimensions,listTasks=async()=>({items:[
  const ids=()=>s.nodes().filter(n=>n.type==='View'&&rows.some(r=>r.assignmentId===n.props.key))
   .map(n=>rows.find(r=>r.assignmentId===n.props.key).taskId);
  const switchAccount=id=>{currentActor=id;session='s2';s.h.login('REPAIR_CREW',id);};
- s.render();return {s,query,rows,tap,ids,copied,listeners,queries,timers,switchAccount};
+ s.render();return {s,query,rows,tap,ids,copied,listeners,queries,timers,switchAccount,wire};
 }
 
 test('Sheet slides only after OS permits motion, follows changes and removes subscription',async()=>{
- const f=fixture(undefined,undefined,false);f.tap('Bộ lọc');
+ const f=fixture(undefined,false);f.tap('Bộ lọc');
  const modal=()=>f.s.nodes().find(n=>n.type==='Modal');
  assert.equal(modal().props.animationType,'none');
  await Promise.resolve();f.s.render();assert.equal(modal().props.animationType,'slide');
@@ -52,15 +83,18 @@ test('Sheet slides only after OS permits motion, follows changes and removes sub
  f.s.unmount();assert.equal(f.listeners.size,0);
 });
 
-test('Loaded tab counts use the session inbox key and exclude duplicate or foreign assignments',()=>{
- const f=fixture(undefined,rows=>[...rows,rows[0],{...rows[0],assignmentId:'00000000-0000-4000-8000-000000000099',crewId:'foreign'}]);
+test('Loaded tab counts use the active API-037 scope and deduplicate assignments',()=>{
+ const f=fixture();
  try {
   const tab=name=>f.s.nodes().find(n=>n.props.accessibilityRole==='tab'&&n.props.accessibilityLabel===name);
-  assert.equal(tab('Hoàn thành').props.accessibilityValue.text,'3 nhiệm vụ');
+  f.query.hasNextPage=false;f.rows.push(f.rows[3]);f.s.render();
+  assert.equal(tab('Hoàn thành').props.accessibilityValue.text,'Chưa có số lượng');
   assert.equal(tab('Đang mở').props.accessibilityValue.text,'2 nhiệm vụ');
-  f.tap(kindLabels.MEASURE);
+  f.tap('Hoàn thành');
+  assert.equal(tab('Hoàn thành').props.accessibilityValue.text,'3 nhiệm vụ');
+  assert.equal(tab('Đang mở').props.accessibilityValue.text,'Chưa có số lượng');
+  f.tap(kindLabels.MEASURE_ONLY);
   assert.equal(tab('Hoàn thành').props.accessibilityValue.text,'1 nhiệm vụ');
-  assert.equal(tab('Đang mở').props.accessibilityValue.text,'1 nhiệm vụ');
   assert.match(JSON.stringify(f.s.nodes()),/Tải lúc 09:30/);
   assert.equal(f.s.nodes().find(n=>n.props.accessibilityLabel==='Thống kê trong các nhiệm vụ đã tải'),undefined);
  } finally {f.s.unmount();}
@@ -70,7 +104,7 @@ test('Task tabs retain selection and scoped counts down to 320 dp at large text'
  const cases=[[411,1,false],[360,1.15,false],[320,1.3,true],[390,1.3,false],[430,1,false]];
  const style=node=>Object.assign({},...[node.props.style].flat(Infinity).filter(Boolean));
  for(const [width,fontScale,stacked] of cases){
-  const f=fixture(undefined,rows=>rows,true,{width,fontScale});
+  const f=fixture(undefined,true,{width,fontScale});
   const tabs=()=>f.s.nodes().filter(n=>n.props.accessibilityRole==='tab');
   try {
    const list=f.s.nodes().find(n=>n.props.accessibilityRole==='tablist');
@@ -88,35 +122,39 @@ test('Task tabs retain selection and scoped counts down to 320 dp at large text'
  }
 });
 
-test('Current M01 work kinds filter independently in open and completed tabs',()=>{
+test('API-037 modes filter independently in open and completed tabs',()=>{
  const kinds=Object.keys(kindLabels);
  const f=fixture([...kinds.map(kind=>['OFFERED',kind]),...kinds.map(kind=>['COMPLETED',kind]),['COMPLETED','FUTURE']]);
  try {
   f.tap('Bộ lọc');
-  assert.doesNotMatch(JSON.stringify(f.s.nodes()),/Chỉ đo kiểm|Sửa chữa nhanh có điều kiện/);
+  assert.doesNotMatch(JSON.stringify(f.s.nodes()),/Khảo sát tuyến|Xác minh hiện trường/);
   for (const [index, kind] of kinds.entries()) {
    f.tap(kindLabels[kind]);assert.deepEqual(f.ids(),[f.rows[index].taskId]);
    f.tap('Hoàn thành');assert.deepEqual(f.ids(),[f.rows[index+kinds.length].taskId]);
    assert.equal(f.s.nodes().find(n=>n.props.accessibilityLabel===kindLabels[kind]).props.accessibilityState.selected,true);
    f.tap('Đang mở');
   }
-  f.tap('Tất cả');assert.equal(f.ids().length,4);f.tap('Hoàn thành');assert.equal(f.ids().length,5);
+  f.tap('Tất cả');assert.equal(f.ids().length,3);f.tap('Hoàn thành');assert.equal(f.ids().length,4);
  } finally {f.s.unmount();}
 });
-test('C4 completed uses same kind filters, retains selection and unfiltered loaded counts',()=>{
- const f=fixture(undefined,rows=>rows);assert.equal(f.ids().length,2);f.tap(kindLabels.MEASURE);assert.deepEqual(f.ids(),[f.rows[3].taskId]);f.tap('Hoàn thành');
- assert.equal(f.s.nodes().find(n=>n.props.accessibilityLabel===kindLabels.MEASURE).props.accessibilityState.selected,true);
+test('Completed retains the mode selection and the count resets with the filter',()=>{
+ const f=fixture();f.query.hasNextPage=false;assert.equal(f.ids().length,2);f.tap(kindLabels.MEASURE_ONLY);assert.deepEqual(f.ids(),[f.rows[3].taskId]);f.tap('Hoàn thành');
+ assert.equal(f.s.nodes().find(n=>n.props.accessibilityLabel===kindLabels.MEASURE_ONLY).props.accessibilityState.selected,true);
  assert.deepEqual(f.ids(),[f.rows[0].taskId]);
  assert.ok(!f.s.nodes().some(n=>n.type==='Text'&&n.props.children.includes('Đo kiểm và xem xét sửa chữa')));
  f.tap('Tất cả');assert.equal(f.ids().length,3);f.tap('Đang mở');assert.equal(f.ids().length,2);f.tap('Hoàn thành');assert.equal(f.ids().length,3);
  assert.equal(f.s.nodes().find(n=>n.props.accessibilityLabel==='Hoàn thành').props.accessibilityValue.text,'3 nhiệm vụ');
  f.s.unmount();
 });
-test('C4 filtered empty state, cached transient error and foreign-owner protection remain',()=>{
- const f=fixture();f.tap('Hoàn thành');f.tap(kindLabels.MEASURE);f.query.data.pages[0].items.shift();f.s.render();
- assert.ok(f.s.nodes().some(n=>n.props.title==='Không có công việc trong bộ lọc này'));
- f.query.isError=true;f.query.error={response:{status:503}};f.tap('Tất cả');assert.equal(f.ids().length,2);
- f.query.data.pages[0].items.forEach(row=>{row.crewId='foreign';});f.s.render();assert.equal(f.ids().length,0);assert.match(JSON.stringify(f.s.nodes()),/không khớp/);assert.equal(f.s.h.calls.length,0);f.s.unmount();
+test('Completed empty state, temporary error and a foreign list response remain distinct',()=>{
+ const f=fixture();f.tap('Hoàn thành');f.tap(kindLabels.MEASURE_ONLY);f.query.data.pages[0].items.shift();f.s.render();
+ assert.ok(f.s.nodes().some(n=>n.props.title==='Chưa thấy công việc đã hoàn thành'));
+ f.query.isError=true;f.query.error={response:{status:503}};f.tap('Tất cả');assert.equal(f.ids().length,0);
+ f.query.isError=false;
+ f.query.data.pages[0].items.forEach(row=>{row.crewId='foreign';});f.s.render();
+ assert.equal(f.ids().length,0);
+ assert.ok(f.s.nodes().some(n=>n.props.title==='Lỗi tải danh sách nhiệm vụ'));
+ assert.equal(f.s.h.calls.length,0);f.s.unmount();
 });
 
 test('Selected acceptance uses warm primary; unselected chips retain readable neutral text',()=>{
@@ -139,42 +177,43 @@ test('Summary replaces disclosure while refresh, warnings and pagination remain 
  assert.ok(!f.s.nodes().some(n=>n.props.accessibilityLabel==='Dữ liệu danh sách nhiệm vụ'));
  assert.ok(!f.s.nodes().some(n=>n.props.accessibilityLabel==='Thống kê trong các nhiệm vụ đã tải'));
  f.query.isError=true;f.query.error={response:{status:503}};f.s.render();
- assert.match(JSON.stringify(f.s.nodes()),/Đang xem bản đã tải/);
+ assert.match(JSON.stringify(f.s.nodes()),/Lỗi tải danh sách nhiệm vụ/);
  assert.equal(f.s.nodes().some(n=>n.type==='Button'&&n.props.title==='Tải thêm'),false);f.s.unmount();
 });
 
-test('Kind selection survives loading another M01 page with the same cursor query',()=>{
- const f=fixture([['OFFERED','SURVEY'],['OFFERED','FIELD'],['OFFERED','NORMAL']]);
- const [survey,field,normal]=f.rows;
- const firstPage={items:[survey],nextCursor:'page-2'};
- const secondPage={items:[field,normal],nextCursor:'page-2'};
+test('Mode selection survives loading another API-037 page with the same cursor query',()=>{
+ const f=fixture([['OFFERED','MEASURE_ONLY'],['OFFERED','CONDITIONAL_FT'],['OFFERED','NORMAL']]);
+ const [measure,fast,normal]=f.rows;
+ const firstPage={items:[measure],nextCursor:'page-2'};
+ const secondPage={items:[fast,normal],nextCursor:'page-2'};
  f.query.data.pages=[firstPage];
  let fetches=0;
- const m01=()=>f.queries.findLast(query=>query.queryKey[0]==='crew-r4-inbox');
- const key=Array.from(m01().queryKey);
+ const inbox=()=>f.queries.at(-1);
  f.query.fetchNextPage=()=>{
   fetches++;
-  assert.equal(m01().getNextPageParam(firstPage,[firstPage],undefined,[undefined]),'page-2');
+  assert.equal(inbox().getNextPageParam(firstPage,[firstPage],null,[null]),'page-2');
   f.query.data.pages.push(secondPage);
-  assert.equal(m01().getNextPageParam(secondPage,[firstPage,secondPage],'page-2',[undefined,'page-2']),undefined);
+  assert.equal(inbox().getNextPageParam(secondPage,[firstPage,secondPage],'page-2',[null,'page-2']),undefined);
  };
  try {
-  f.tap(kindLabels.FIELD);f.tap('Hoàn tất');
+  f.tap(kindLabels.CONDITIONAL_FT);f.tap('Hoàn tất');
+  const key=Array.from(inbox().queryKey);
   assert.deepEqual(f.ids(),[]);
   f.s.press('Tải thêm');f.s.render();
   assert.equal(fetches,1);
-  assert.deepEqual(f.ids(),[field.taskId]);
-  assert.deepEqual(Array.from(m01().queryKey),key);
+  assert.deepEqual(f.ids(),[fast.taskId]);
+  assert.deepEqual(Array.from(inbox().queryKey),key);
   f.tap('Bộ lọc');
-  assert.equal(f.s.nodes().find(n=>n.props.accessibilityLabel===kindLabels.FIELD).props.accessibilityState.selected,true);
-  f.tap('Xóa lọc');assert.deepEqual(f.ids(),[survey.taskId,field.taskId,normal.taskId]);
+  assert.equal(f.s.nodes().find(n=>n.props.accessibilityLabel===kindLabels.CONDITIONAL_FT).props.accessibilityState.selected,true);
+  f.tap('Xóa lọc');assert.deepEqual(f.ids(),[measure.taskId,fast.taskId,normal.taskId]);
  } finally {f.s.unmount();}
 });
 
 test('Receiving sheet shares the four kinds and filters offered rows without dispatching acceptance',()=>{
- const f=fixture(Object.keys(kindLabels).map(kind=>['OFFERED',kind]));
+ const f=fixture(Object.keys(legacyKindLabels).map(kind=>['OFFERED',kind]));
  const adapter=f.s.h.load('src/hooks/useCrewR4TaskFlow.ts').crewTaskFromR4Summary;
  const selected=[];
+ f.rows[0].taskCode='FIELD-QA-001';
  const props={tasks:f.rows.map(adapter),hasMore:true,loading:false,unavailable:false,onSelect:task=>selected.push(task),onClose(){}};
  const s=screen('app/(crew)/tasks.tsx',{exportName:'CrewReceivingChoices',props,modules:{
   ...componentMocks,'../../src/components/crew/CrewHomeTaskPressable':{CrewHomeTaskPressable:'Pressable'},
@@ -183,7 +222,8 @@ test('Receiving sheet shares the four kinds and filters offered rows without dis
  const offered=()=>s.nodes().filter(n=>n.props.accessibilityLabel?.startsWith('Xem phân công '));
  try {
   s.render();assert.equal(offered().length,4);
-  for(const label of Object.values(kindLabels)) {
+  assert.ok(s.nodes().some(n=>n.props.children==='FIELD-QA-001'));
+  for(const label of Object.values(legacyKindLabels)) {
    choice(label).props.onPress();s.render();
    assert.equal(choice(label).props.accessibilityState.selected,true);
    assert.deepEqual(offered().map(n=>n.props.accessibilityLabel),['Xem phân công '+label]);
@@ -194,11 +234,11 @@ test('Receiving sheet shares the four kinds and filters offered rows without dis
  } finally {s.unmount();f.s.unmount();}
 });
 
-test('Rejected history keeps tabs and both filter groups; clear and close do not navigate',()=>{
+test('Rejected history keeps tabs and hides current-task modes; clear and close do not navigate',()=>{
  const f=fixture();f.tap('Đã từ chối');
  assert.match(JSON.stringify(f.s.nodes()),/Lịch sử phân công đã từ chối/);
- for(const label of ['Đang mở','Hoàn thành','Khác',kindLabels.MEASURE,'Tất cả tiếp nhận'])assert.ok(f.s.nodes().some(n=>n.props.accessibilityLabel===label));
- f.tap(kindLabels.MEASURE);assert.equal(f.s.nodes().find(n=>n.props.accessibilityLabel===kindLabels.MEASURE).props.accessibilityState.selected,true);
+ for(const label of ['Đang mở','Hoàn thành','Khác','Tất cả tiếp nhận'])assert.ok(f.s.nodes().some(n=>n.props.accessibilityLabel===label));
+ assert.ok(!f.s.nodes().some(n=>n.props.accessibilityLabel===kindLabels.MEASURE_ONLY));
  f.tap('Xóa lọc');
  for(const label of ['Tất cả','Tất cả tiếp nhận'])assert.equal(f.s.nodes().find(n=>n.props.accessibilityLabel===label).props.accessibilityState.selected,true);
  f.tap('Hoàn tất');assert.equal(f.s.nodes().some(n=>n.type==='Modal'),false);
@@ -213,32 +253,33 @@ test('Initial loading shows row skeletons; refresh keeps loaded rows',()=>{
  assert.ok(!JSON.stringify(f.s.nodes()).includes('Không có công việc trong bộ lọc này'));f.s.unmount();
 });
 
-test('CP10 copies only the PM13 taskCode and keeps the task UUID for navigation',()=>{
- const f=fixture([['ACCEPTED','MEASURE'],['ACCEPTED','NORMAL'],['ACCEPTED','FIELD']]);
+test('CP10 copies the stored taskCode and keeps the task UUID for navigation',()=>{
+ const f=fixture([['ACCEPTED','MEASURE_ONLY'],['ACCEPTED','NORMAL'],['ACCEPTED',null]]);
  f.rows[0].taskCode='46HZQ';
  f.rows[2].taskCode='FIELD-0123456789';
  f.s.render();
  const copies=f.s.nodes().filter(n=>n.props.accessibilityLabel?.startsWith('Sao chép mã nhiệm vụ'));
- assert.deepEqual(copies.map(n=>n.props.accessibilityLabel),['Sao chép mã nhiệm vụ 46HZQ']);
- copies[0].props.onPress();assert.deepEqual(f.copied,['46HZQ']);
- assert.ok(!f.s.nodes().some(n=>n.type==='CrewR4TaskWorkflowPanel'));
+ assert.deepEqual(copies.map(n=>n.props.accessibilityLabel),['Sao chép mã nhiệm vụ 46HZQ','Sao chép mã nhiệm vụ FIELD-0123456789']);
+ copies[0].props.onPress();copies[1].props.onPress();assert.deepEqual(f.copied,['46HZQ','FIELD-0123456789']);
+ assert.ok(!f.s.nodes().some(n=>n.type==='CrewInspectionTaskReadPanel'));
  const open=f.s.nodes().find(n=>n.props.accessibilityLabel==='Mở nhiệm vụ Đo kiểm hiện trường');
  open.props.onPress();f.s.render();
- const detail=f.s.nodes().find(n=>n.type==='CrewR4TaskWorkflowPanel');
+ const detail=f.s.nodes().find(n=>n.type==='CrewInspectionTaskReadPanel');
  assert.equal(detail.props.taskId,f.rows[0].taskId);
  assert.equal(detail.props.projectId,projectId);
+ assert.equal(detail.props.assignmentId,f.rows[0].assignmentId);
  assert.equal(f.s.h.calls.length,0);f.s.unmount();
 });
 
-test('CP10 keeps server compact-UUID results and their cursor, scoped to the current search',async()=>{
+test('API-037 compact-UUID lookup keeps the opaque cursor and only matches the task identity',async()=>{
  const reads=[];
- const f=fixture([['ACCEPTED','MEASURE'],['ACCEPTED','FIELD']],undefined,true,undefined,async params=>{
+ const f=fixture([['ACCEPTED','MEASURE_ONLY'],['ACCEPTED','NORMAL']],true,undefined,async params=>{
   reads.push(params);
-  return {items:[f.rows[1]],nextCursor:null};
+  return {items:[f.wire(f.rows[1])],nextCursor:null};
  });
  try {
   const input=()=>f.s.nodes().find(n=>n.type==='TextInput');
-  assert.equal(input().props.placeholder,'Nhập đúng mã nhiệm vụ hoặc UUID');
+  assert.equal(input().props.placeholder,'Tìm theo mã nhiệm vụ hoặc UUID');
   assert.equal(input().props.accessibilityLabel,input().props.placeholder);
   const oldMore=f.s.nodes().find(n=>n.type==='Button'&&n.props.title==='Tải thêm');
   let moreCalls=0;f.query.fetchNextPage=()=>{moreCalls++;};
@@ -250,17 +291,17 @@ test('CP10 keeps server compact-UUID results and their cursor, scoped to the cur
   f.query.data.pages=[{items:[f.rows[1]],nextCursor:'match-page-2'}];
   f.s.render();
   const options=f.queries.at(-1);
-  assert.equal(options.queryKey.at(-1),search);
+  assert.equal(options.queryKey.at(-1).search,search);
   assert.deepEqual(f.ids(),[f.rows[1].taskId]);
   const cursor=options.getNextPageParam(f.query.data.pages[0],[],undefined,[undefined]);
   await options.queryFn({pageParam:cursor,signal:new AbortController().signal});
-  assert.deepEqual(JSON.parse(JSON.stringify(reads)),[{cursor:'match-page-2',search}]);
+  assert.deepEqual(JSON.parse(JSON.stringify(reads)),[{cursor:'match-page-2',statusGroup:'INCOMPLETE',limit:50}]);
  } finally {f.s.unmount();}
 });
 
-test('CP10 discards a pending debounce and late M01 response after changing accounts',async()=>{
+test('API-037 discards a pending debounce and late response after changing accounts',async()=>{
  let resolve;
- const f=fixture(undefined,undefined,true,undefined,()=>new Promise(done=>{resolve=done;}));
+ const f=fixture(undefined,true,undefined,()=>new Promise(done=>{resolve=done;}));
  try {
   const first=f.queries.at(-1).queryFn({signal:new AbortController().signal});
   const input=()=>f.s.nodes().find(n=>n.type==='TextInput');
@@ -268,31 +309,33 @@ test('CP10 discards a pending debounce and late M01 response after changing acco
   const staleTimers=[...f.timers];
   f.switchAccount('00000000-0000-4000-8000-000000000099');
   f.s.render();staleTimers.forEach(timer=>timer());
-  resolve({items:f.rows,nextCursor:'foreign-page'});
+  resolve({items:f.rows.map(f.wire),nextCursor:'foreign-page'});
   await assert.rejects(first,/crew_inbox_session_changed/);
   f.s.render();assert.equal(input().props.value,'');
   assert.equal(f.queries.at(-1).enabled,true);
-  assert.equal(f.queries.at(-1).queryKey.includes('46HZQ'),false);
+  assert.equal(f.queries.at(-1).queryKey.at(-1).search,undefined);
   assert.deepEqual(f.ids(),[]);
  } finally {f.s.unmount();}
 });
 
-test('Task cards show one status badge and distinguish assignment time from acceptance time',()=>{
+test('Task cards show one status badge and use the recorded acceptance or rejection time',()=>{
  const f=fixture([['ACCEPTED','NORMAL'],['DECLINED','NORMAL']]);
  const text=()=>f.s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.flat(Infinity).join(''));
  try {
-  f.rows.forEach(row=>{row.assignedAt='2026-11-23T02:30:00Z';row.endsAt='invalid';});
+  f.rows[0].acceptedAt='2026-11-23T02:30:00Z';
+  f.rows[1].rejectedAt='2026-11-23T03:30:00Z';
   f.s.render();
   assert.equal(text().filter(label=>label==='Sửa chữa theo kế hoạch').length,1);
   const badge=()=>f.s.nodes().find(n=>n.type==='CrewTaskStatus').props;
   assert.equal(badge().label,'Đã nhận nhiệm vụ');
   assert.equal(badge().status,'ACCEPTED');
-  assert.ok(text().includes('Giao · 09:30 23/11/2026'));
-  assert.ok(!text().some(label=>label.includes('Chưa có thời gian hợp lệ')||label.includes('Đã nhận')));
-  f.tap('Khác');
+  assert.ok(text().includes('Đã nhận · 09:30 23/11/2026'));
+  assert.ok(!text().some(label=>label.includes('Chưa có thời gian hợp lệ')));
+  f.tap('Đã từ chối');
   assert.equal(badge().label,'Phân công đã từ chối');
   assert.equal(badge().status,'REJECTED');
   assert.ok(text().includes('Lịch sử từ chối. Không mở hồ sơ hiện hành.'));
+  assert.ok(text().includes('Đã từ chối · 10:30 23/11/2026'));
   assert.ok(!text().some(label=>label.includes('Chưa có thời gian hợp lệ')));
  } finally {f.s.unmount();}
 });
@@ -311,18 +354,20 @@ test('Home-style card keeps rejected history disabled while the original code re
 });
 
 
-test('Supplement filters the loaded M01 assignments with a stable pagination key',()=>{
+test('Supplement binds a distinct API-037 cursor to the selected filter',()=>{
  const f=fixture([['SUPPLEMENTREQUIRED','NORMAL'],['IN_PROGRESS','NORMAL'],['COMPLETED','NORMAL']]);
  try {
   f.tap('Bộ lọc');f.tap('Cần bổ sung');
-  const lastM01 = () => f.queries.findLast(queryOptions => queryOptions.queryKey[0] === 'crew-r4-inbox');
-  const options=lastM01();
-  assert.deepEqual(Array.from(options.queryKey),['crew-r4-inbox','["'+actor+'","s1"]','fixture-env']);
-  assert.equal(options.initialPageParam,undefined);
+  const inbox=()=>f.queries.at(-1);
+  const options=inbox();
+  assert.equal(options.queryKey[0],'crew-inbox');
+  assert.equal(options.queryKey[1],JSON.stringify([JSON.stringify([actor,'s1']),'fixture-env']));
+  assert.equal(options.queryKey.at(-1).status,'SUPPLEMENTREQUIRED');
+  assert.equal(options.initialPageParam,null);
   assert.deepEqual(f.ids(),[f.rows[0].taskId]);
   f.tap('Tất cả tiếp nhận');
   assert.deepEqual(f.ids(),[f.rows[0].taskId,f.rows[1].taskId]);
-  assert.deepEqual(options.queryKey,lastM01().queryKey);
+  assert.notDeepEqual(options.queryKey,inbox().queryKey);
   f.tap('Cần bổ sung');f.tap('Xóa lọc');
   assert.deepEqual(f.ids(),[f.rows[0].taskId,f.rows[1].taskId]);
  } finally {f.s.unmount();}
@@ -347,6 +392,8 @@ test('Supplement and rejected filters choose the right tab and do not persist in
   f.tap('Cần bổ sung');assert.equal(selected('Đã từ chối'),false);
   f.tap('Đã nhận');assert.equal(selected('Cần bổ sung'),false);
   assert.deepEqual(f.ids(),[f.rows[4].taskId]);
+  f.rows[0].acceptedAt='2026-11-23T02:30:00Z';f.s.render();
+  assert.deepEqual(f.ids(),[f.rows[0].taskId,f.rows[4].taskId]);
  } finally {f.s.unmount();}
 });
 

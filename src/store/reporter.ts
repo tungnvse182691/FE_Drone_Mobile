@@ -204,6 +204,7 @@ interface SubmissionOptions {
 }
 
 interface SupplementReview {
+  voluntary?: boolean;
   draftId: string;
   reportId: string;
   requestId?: string;
@@ -354,17 +355,21 @@ export const useReporterStore = create<ReporterSessionState>()(
           assertCurrent();
           // Conservative append-only readback: any matching evidence may belong to
           // this command. Do not mint a second command when that lineage is ambiguous.
-          if (found.report.id !== old.targetReportId || found.report.routingStatus !== 'UNASSIGNED' || !found.etag ||
+          const voluntary = review?.voluntary && !old.supplementRequestId && !requestId;
+          if (found.report.id !== old.targetReportId ||
+              (found.report.routingStatus !== 'UNASSIGNED' && !(voluntary && found.report.routingStatus === 'ASSIGNED')) || !found.etag ||
               !Array.isArray(found.report.evidence) ||
               (provenRejection && (!old.request?.evidence?.length || old.request.evidence.some(expected =>
                 found.report.evidence.some(actual => actual.fileId === expected.fileId && actual.fileVersion === expected.fileVersion)))))
             throw { code: 'draft_locked' };
           const version = strongUploadETag(found.etag);
           if (provenRejection && version === strongUploadETag(old.ifMatch ?? '')) throw { code: 'draft_locked' };
-          const progress = await getReporterProgressReal(old.targetReportId);
-          assertCurrent();
-          if (progress.reportId !== old.targetReportId || progress.supplementRequest?.requestId !== requestId)
-            throw { code: 'draft_locked' };
+          if (!voluntary) {
+            const progress = await getReporterProgressReal(old.targetReportId);
+            assertCurrent();
+            if (progress.reportId !== old.targetReportId || progress.supplementRequest?.requestId !== requestId)
+              throw { code: 'draft_locked' };
+          }
           const db = await draftDb();
           assertCurrent();
           await saveDraft(db, `reporter-history-v1:${context.partition}:${old.id}`, 'reporter_pending_v1',

@@ -236,7 +236,26 @@ test('P0-04 RED/GREEN: reporterApi.submitReportReal rejects invalid evidence[0] 
 // P1-01: Một yêu cầu W09 chỉ xuất hiện một lần + URL tối thiểu + M13 error guard
 // ===========================================================================
 
-test('P1-01 RED/GREEN: report-detail.tsx passes ONLY minimal IDs (reportId, supplementRequestId) without free-text message/reasonCode and no duplicate supplement CTA', async () => {
+test('Own report voluntary supplement opens without the legacy progress endpoint', async () => {
+  for (const routingStatus of ['UNASSIGNED', 'ASSIGNED']) {
+    const reportId = '89e9b452-1111-4111-8111-123456789abc';
+    let reads = 0;
+    const s = screen('app/(reporter)/report-supplement.tsx', {
+      params: { reportId, intent: 'voluntary' },
+      api: {
+        getOwnReportReal: async () => ({ report: {id: reportId, routingStatus, evidence: [], supplements: [], publicUpdates: []}, etag: '"v1"' }),
+        getReporterProgressReal: async () => { reads++; throw {status: 404}; },
+      },
+    });
+    s.h.login(); s.render(); await s.flush();
+    assert.equal(reads, 0);
+    assert.ok(s.nodes().some(n => n.props.title === 'Gửi bổ sung'));
+    assert.ok(!s.nodes().some(n => ['supplement-dispatched-notice','m13-supplement-error'].includes(n.props.testID)));
+    s.unmount();
+  }
+});
+
+test('P1-01 RED/GREEN: report-detail.tsx passes only reportId and voluntary intent without free-text message/reasonCode and no duplicate supplement CTA', async () => {
   const reportId = '89e9b452-1111-4111-8111-123456789abc';
   const reqId = 'w09-req-001';
   const secretFreeText = 'Vui lòng chụp lại rõ ổ gà ở Km02+100 sát mép trái';
@@ -281,22 +300,18 @@ test('P1-01 RED/GREEN: report-detail.tsx passes ONLY minimal IDs (reportId, supp
   s.h.login();
   s.render();
 
-  // W09 banner visible immediately even when total === 0 (before W45)
-  const banners = s.nodes().filter((n) => n.props?.testID === 'w09-supplement-banner');
-  assert.equal(banners.length, 1, 'exactly 1 W09 banner on report-detail');
-
-  // Must NOT render duplicate bottom "Bổ sung thông tin" CTA when W09 CTA is already shown
+  assert.ok(!s.nodes().some(n => n.props.testID === 'w09-supplement-banner'));
   const supplementButtons = s.nodes().filter(
     (n) => n.type === 'Button' && /Bổ sung/.test(String(n.props?.title ?? '')),
   );
   assert.equal(supplementButtons.length, 1, 'no duplicate supplement CTA button on report-detail when W09 is active');
 
-  // Press W09 CTA -> inspect route params
-  await s.press('Bổ sung theo yêu cầu');
+  await s.press('Bổ sung thông tin');
   assert.equal(s.nav.length, 1);
   const navParams = s.nav[0].params;
+  assert.deepEqual(Object.keys(navParams).sort(), ['intent', 'reportId']);
   assert.equal(navParams.reportId, reportId);
-  assert.equal(navParams.supplementRequestId, reqId);
+  assert.equal(navParams.intent, 'voluntary');
   assert.equal('message' in navParams, false, 'URL params MUST NOT include free-text message');
   assert.equal('reasonCode' in navParams, false, 'URL params MUST NOT include reasonCode');
 
@@ -335,30 +350,20 @@ test('Đợt 06 detail uses only its own publicStatus and separates W09 and volu
   assert.ok(hasText('Chưa xác định'));
   assert.ok(!s.nodes().some(node => node.props.testID === 'm13-progress-card'));
   assert.ok(!hasText('Đã sửa xong'));
-  assert.ok(!hasButton('Bổ sung thông tin'));
-  report.routingStatus = 'UNASSIGNED';
-  s.render();
-  assert.ok(hasText('Chưa xác định'));
   assert.ok(hasButton('Bổ sung thông tin'));
-  report.routingStatus = 'ASSIGNED';
-  progress = { ...progress, publicStatus: 'PROCESSING' };
+  report.routingStatus = 'UNASSIGNED';
+  report.publicStatus = 'PROCESSING';
   s.render();
   assert.ok(hasText('Đang xử lý'));
-  assert.ok(!hasButton('Bổ sung thông tin'));
-
-  const request = { requestId: 'request-1', reasonCode: 'UNCLEAR_PHOTO', message: 'Cần ảnh rõ hơn' };
-  progress = { reportId: 'another-report', publicStatus: 'REPAIRED', afterPhotoIds: [afterId], supplementRequest: request };
+  assert.ok(hasButton('Bổ sung thông tin'));
+  progress = { reportId: 'another-report', publicStatus: 'REPAIRED', afterPhotoIds: [afterId],
+    supplementRequest: { requestId: 'request-1', reasonCode: 'UNCLEAR_PHOTO' } };
   s.render();
-  assert.ok(hasText('Chưa xác định'));
+  assert.ok(hasText('Đang xử lý'));
   assert.ok(!hasButton('Bổ sung theo yêu cầu'));
   assert.ok(!hasAfterPreview());
-  progress = { ...progress, reportId, publicStatus: 'PROCESSING' };
+  report.afterPhotoIds = [afterId];
   s.render();
-  assert.ok(hasText('Đang xử lý'));
-  assert.ok(!hasButton('Bổ sung theo yêu cầu'));
-  report.routingStatus = 'UNASSIGNED';
-  s.render();
-  assert.ok(hasButton('Bổ sung theo yêu cầu'));
   assert.ok(hasAfterPreview());
   s.unmount();
 });
@@ -739,6 +744,9 @@ test('P1 Reporter Home RED/GREEN: renders real progress overview, Supplement sho
     publicUpdates: [],
   };
 
+  repSupp.publicStatus = 'PROCESSING';
+  repProg.publicStatus = 'ACCEPTED';
+  repDone.publicStatus = 'REPAIRED';
   const progressMap = {
     [repSupp.id]: {
       reportId: repSupp.id,
@@ -820,16 +828,11 @@ test('P1 Reporter Home RED/GREEN: renders real progress overview, Supplement sho
   assert.match(fullText, /Đang xử lý/, 'Overview must include Đang xử lý counter');
   assert.match(fullText, /Hoàn tất/, 'Overview must include Hoàn tất counter');
 
-  // 2) Lối tắt Bổ sung opens the single needing-supplement report directly with minimal IDs
-  const suppShortcut = s.nodes().find((n) => n.props?.testID === 'reporter-action-supplement');
-  assert.ok(suppShortcut, 'Home must render reporter-action-supplement shortcut');
-  assert.notEqual(suppShortcut.props.disabled, true, 'Supplement shortcut must be enabled when 1 report needs supplement');
-  await s.tap('reporter-action-supplement');
-  assert.equal(s.nav.length, 1);
-  assert.equal(s.nav[0].pathname, '/(reporter)/report-supplement');
-  assert.equal(s.nav[0].params.reportId, repSupp.id);
-  assert.equal(s.nav[0].params.supplementRequestId, 'w09-home-1');
-  assert.equal('message' in s.nav[0].params, false, 'Must not pass free-text message in URL');
+  // Legacy progress cannot create a W09 request on this server.
+  const suppShortcut = s.nodes().find(n => n.props.testID === 'reporter-action-supplement');
+  assert.equal(suppShortcut.props.disabled, true);
+  assert.equal(suppShortcut.props.onPress, undefined);
+  assert.equal(s.nav.length, 0);
 
   // Each card hands its evidence to the shared thumbnail independently.
   const thumbnails = s.nodes().filter(n => n.type === 'ReporterReportThumbnail');
@@ -855,7 +858,7 @@ test('P1 Reporter Home RED/GREEN: renders real progress overview, Supplement sho
   s.unmount();
 });
 
-test('P1 Reporter Home RED/GREEN: Supplement shortcut opens filtered track list when multiple reports need supplement, and stays disabled with honest 0/0 when empty', async () => {
+test('P1 Reporter Home RED/GREEN: Supplement shortcut rejects unverified legacy requests, and stays disabled with honest 0/0 when empty', async () => {
   const makeReport = (id, desc) => ({
     id,
     description: desc,
@@ -908,10 +911,8 @@ test('P1 Reporter Home RED/GREEN: Supplement shortcut opens filtered track list 
   s.render();
   await s.flush();
 
-  await s.tap('reporter-action-supplement');
-  assert.equal(s.nav.length, 1);
-  assert.equal(s.nav[0].pathname, '/(reporter)/track');
-  assert.equal(s.nav[0].params.filter, 'supplement');
+  assert.equal(s.nodes().find(n => n.props.testID === 'reporter-action-supplement').props.disabled, true);
+  assert.equal(s.nav.length, 0);
   s.unmount();
 
   // Empty reports case -> honest 0/0, supplement shortcut disabled
@@ -1030,7 +1031,7 @@ test('Reporter Home shows unknown totals when only legacy counts or another repo
   progress.set(second.id, { reportId: first.id, publicStatus: 'REPAIRED' });
   s.render();
   await s.flush();
-  assert.match(textOf(s), /Chưa tải được tiến độ của một số phản ánh/);
+  assert.match(textOf(s), /Chưa xác định trạng thái của một số phản ánh/);
   assert.doesNotMatch(textOf(s), /Đã sửa xong/);
 
   progress.set(second.id, { reportId: second.id, completed: 0, total: 0, items: [], complete: false });
@@ -1039,7 +1040,7 @@ test('Reporter Home shows unknown totals when only legacy counts or another repo
   assert.match(textOf(s), /Chưa xác định trạng thái của một số phản ánh/);
   assert.doesNotMatch(textOf(s), /\d\/2 đã hoàn tất|Đã sửa xong/);
   assert.equal(s.nodes().find(n => n.props?.testID === 'reporter-stat-completed').props.accessibilityLabel, 'Hoàn tất: chưa xác định');
-  assert.equal(s.nodes().find(n => n.props?.testID === 'reporter-stat-supplement').props.accessibilityLabel, 'Cần bổ sung: 1');
+  assert.equal(s.nodes().find(n => n.props?.testID === 'reporter-stat-supplement').props.accessibilityLabel, 'Cần bổ sung: chưa xác định');
   s.unmount();
 });
 
@@ -1076,7 +1077,7 @@ test('Đợt 06 detail offers only the current report after-photo', async () => 
   s.unmount();
 });
 
-test('Home refresh checks for new and resolved supplement requests when report IDs are unchanged', async () => {
+test('Home refresh ignores legacy requests without read authority', async () => {
   const { s, reports: [report], progress, requestSupplement } = reporterProgressListScreen('home');
   s.render();
   await s.flush();
@@ -1087,10 +1088,8 @@ test('Home refresh checks for new and resolved supplement requests when report I
   requestSupplement(report.id);
   await refresh();
   await s.flush();
-  assert.equal(s.nodes().find(n => n.props?.testID === 'reporter-action-supplement').props.disabled, false);
-  await s.tap('reporter-action-supplement');
-  assert.equal(s.nav.at(-1).params.reportId, report.id);
-
+  assert.equal(s.nodes().find(n => n.props?.testID === 'reporter-action-supplement').props.disabled, true);
+  assert.equal(s.nav.length, 0);
   progress.set(report.id, noRequest);
   await refresh();
   await s.flush();
@@ -1098,16 +1097,14 @@ test('Home refresh checks for new and resolved supplement requests when report I
   s.unmount();
 });
 
-test('Track supplement filter shows a request from the second page and opens that report by ID', async () => {
+test('Track does not invent a request from legacy progress on the second page', async () => {
   const { s, reports, requestSupplement } = reporterProgressListScreen('track', { count: 21, filter: 'supplement' });
   requestSupplement(reports[20].id);
   s.render();
   await s.flush();
-  assert.match(textOf(s), /Vết nứt mặt đường 21/);
-  const rows = s.nodes().filter(n => n.type === 'AnimatedPressable');
-  assert.equal(rows.length, 1);
-  rows[0].props.onPress();
-  assert.equal(s.nav.at(-1).params.reportId, reports[20].id);
+  assert.match(textOf(s), /Chưa xác định yêu cầu bổ sung/);
+  assert.doesNotMatch(textOf(s), /Vết nứt mặt đường 21/);
+  assert.equal(s.nodes().filter(n => n.type === 'AnimatedPressable').length, 0);
   s.unmount();
 });
 
@@ -1138,12 +1135,11 @@ test('Home displays unavailable progress and withholds full-account totals when 
   progress.delete(report.id);
   s.render();
   await s.flush();
-  assert.match(textOf(s), /Chưa tải được tiến độ/);
+  assert.match(textOf(s), /Xem tất cả phản ánh để tải thêm tiến độ/);
   assert.doesNotMatch(textOf(s), /0\/1|Chưa có yêu cầu bổ sung/);
   const shortcut = s.nodes().find(n => n.props?.testID === 'reporter-action-supplement');
-  assert.equal(shortcut.props.disabled, false);
-  await s.tap('reporter-action-supplement');
-  assert.equal(s.nav.at(-1).params.filter, 'supplement');
+  assert.equal(shortcut.props.disabled, true);
+  assert.equal(shortcut.props.onPress, undefined);
   s.unmount();
 });
 

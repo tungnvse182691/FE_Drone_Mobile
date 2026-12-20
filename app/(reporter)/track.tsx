@@ -18,7 +18,6 @@ import {
   reporterReportsOptions,
   reportItemsFromPages,
   canShowReportPages,
-  getReporterProgressReal,
   type OwnReportDto,
 } from '../../src/api/reporterApi';
 import { passwordSessionIdentity } from '../../src/api/authApi';
@@ -27,8 +26,7 @@ import { Button } from '../../src/components/reporter/Button';
 import { useAuthStore } from '../../src/store/auth';
 import { REPORTER_REPORT, REPORTER_REPORT_DETAIL } from '../../src/constants/routes';
 import { startNewReporterForm } from '../../src/store/uploads';
-import { deriveHomeReportProgress, isReportCompleted, isReportInProgress, reportNeedsSupplement } from '../../src/api/reporterProgress';
-import { useReporterListProgress } from '../../src/hooks/useReporterListProgress';
+import { publishedRepairProgress, deriveHomeReportProgress, isReportCompleted, isReportInProgress } from '../../src/api/reporterProgress';
 
 const progressColors = { warning: colors.attention, success: colors.positive, info: colors.informative, secondary: colors.secondary, neutral: colors.secondary };
 
@@ -105,31 +103,24 @@ export default function ReporterTrackScreen() {
     [enabled, searchPending, query.isError, query.isFetchNextPageError, query.error, query.data?.pages],
   );
 
-  const { byId: progressById, pending: progressPending, failed: progressFailed, reload } =
-    useReporterListProgress(enabled ? scope : null, reports, getReporterProgressReal);
   const inCurrentQuery = useCallback(() => {
     const currentSearch = latestSearch.current.scope === scope ? latestSearch.current.value.trim() : '';
     return inCurrentSession() && currentSearch === debouncedSearch;
   }, [debouncedSearch, inCurrentSession, scope]);
   const load = useCallback(() => {
     if (!enabled || !inCurrentQuery()) return;
-    reload();
     void refetch();
-  }, [enabled, inCurrentQuery, reload, refetch]);
+  }, [enabled, inCurrentQuery, refetch]);
   useFocusEffect(load);
 
-  const supplementCount = reports.filter(report => reportNeedsSupplement(progressById[report.id])).length;
   const visibleReports = useMemo(() => {
     return reports.filter(report => {
       if (activeFilter === 'all') return true;
-      const m13 = progressById[report.id] ?? null;
-      const done = isReportCompleted(report, m13);
-      const needsSupplement = reportNeedsSupplement(m13);
-      if (activeFilter === 'completed') return done;
-      if (activeFilter === 'supplement') return needsSupplement;
-      return isReportInProgress(report, m13);
+      if (activeFilter === 'completed') return isReportCompleted(report);
+      if (activeFilter === 'supplement') return false;
+      return isReportInProgress(report);
     });
-  }, [reports, activeFilter, progressById]);
+  }, [reports, activeFilter]);
 
   const [viewableIds, setViewableIds] = useState<ReadonlySet<string>>(() => new Set());
   const onViewableItemsChanged = useCallback(({ viewableItems }: { viewableItems: { item: OwnReportDto }[] }) => {
@@ -138,14 +129,14 @@ export default function ReporterTrackScreen() {
 
   const loading = enabled && query.isFetching && !query.isFetchingNextPage;
   const error = query.isError && enabled && !searchPending ? (canShowReportPages(query) ? 'Không tải thêm được. Đang hiển thị phản ánh đã tải; thử tải thêm hoặc làm mới.' : LOAD_ERROR) : null;
-  const progressNotice = progressPending ? 'Đang đọc cập nhật phản ánh…'
-    : progressFailed ? 'Chưa đọc được cập nhật của một số phản ánh. Hãy làm mới để thử lại.'
-    : null;
+  const progressNotice = activeFilter === 'supplement' ? 'Chưa xác định yêu cầu bổ sung.'
+    : (activeFilter === 'completed' || activeFilter === 'in_progress') && reports.some(report => !deriveHomeReportProgress(report).publicStatus)
+      ? 'Chưa xác định trạng thái của một số phản ánh.' : null;
 
   const renderReport = ({ item: report }: { item: OwnReportDto }) => {
     const reportCode = readPm13Code(report.reportCode);
-    const m13 = progressById[report.id];
-    const progress = deriveHomeReportProgress(report, m13);
+    const progress = deriveHomeReportProgress(report);
+    const repair = report.publicStatus == null ? publishedRepairProgress(report.repairProgress) : null;
     return (
       <AnimatedPressable
         style={styles.reportTouch}
@@ -172,7 +163,7 @@ export default function ReporterTrackScreen() {
             </Text>
             <View testID="repair-progress" style={styles.progressRow}>
               <MaterialIcons name={progress.tone === 'success' ? 'check-circle' : progress.tone === 'warning' ? 'warning-amber' : 'info-outline'} size={14} color={progressColors[progress.tone]} />
-              <Text style={[typography.caption, { color: progressColors[progress.tone], flexShrink: 1 }]}>{progress.label}</Text>
+              <Text style={[typography.caption, { color: progressColors[progress.tone], flexShrink: 1 }]}>{progress.label}{repair ? ' · Sửa chữa: ' + repair.label : ''}</Text>
             </View>
             {progress.needsSupplement ? (
               <Text style={[typography.caption, { color: colors.attention }]}>Cần bổ sung thông tin</Text>
@@ -203,20 +194,6 @@ export default function ReporterTrackScreen() {
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={(
           <View style={styles.listHeader}>
-            {enabled && supplementCount > 0 ? (
-              <Pressable accessibilityRole="button" testID="reporter-supplement-inbox"
-                onPress={() => { setSearch(''); setActiveFilter('supplement'); }} style={styles.inbox}>
-                <View style={styles.inboxIcon}>
-                  <MaterialIcons name="assignment-late" size={22} color={colors.primary} />
-                </View>
-                <View style={styles.inboxCopy}>
-                  <Text style={[typography.labelLg, styles.description]}>Cần bổ sung thông tin</Text>
-                  <Text style={[typography.caption, styles.metaText]}>{supplementCount} phản ánh đang chờ bạn bổ sung</Text>
-                </View>
-                <MaterialIcons name="chevron-right" size={20} color={colors.primary} />
-              </Pressable>
-            ) : null}
-
             {enabled ? <View style={styles.searchRow}>
               <View style={styles.searchBox}>
                 <MaterialIcons name="search" size={21} color={colors.secondary} />

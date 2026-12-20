@@ -1,3 +1,4 @@
+import { operatorCachedNotice, readOperatorSnapshot } from '../../src/api/operatorOfflineCache';
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
 import { useVietnamMidnightRefresh } from '../../src/hooks/useVietnamMidnightRefresh';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -14,8 +15,9 @@ import { operatorAppearance } from '../../src/components/drone/appearance';
 import { DroneMissionArt } from '../../src/components/drone/DroneR4Art';
 import { DroneSheet } from '../../src/components/drone/DroneSheet';
 import { scheduleDeadline } from '../../src/utils/scheduleDeadline';
-import { listOperatorSurveyTasksReal, operatorSurveyStatusLabel, type OperatorSurveyTask } from '../../src/api/droneApi';
+import { validateSurveyTask, listOperatorSurveyTasksReal, operatorSurveyStatusLabel, type OperatorSurveyTask } from '../../src/api/droneApi';
 import { useAuthStore } from '../../src/store/auth';
+import { displayCode } from '../../src/utils/display-code';
 
 const openGroup = { key: 'open', label: 'Đang mở' } as const;
 const otherMissionGroups = [
@@ -72,134 +74,158 @@ function dueLabel(mission: OperatorSurveyTask): string {
 }
 
 type ScopedSearch = { scope: string | null; value: string };
-type MissionPage = { key: string; items: OperatorSurveyTask[]; nextCursor: string | null };
+type MissionPage = { cachedAt: string | null; key: string; items: OperatorSurveyTask[]; nextCursor: string | null };
 
 export default function DroneRequestsScreen() {
   const router = useRouter();
   const { filter } = useLocalSearchParams<{ filter?: string }>();
   const { width, fontScale } = useWindowDimensions();
   const compact = width < 355 || fontScale >= 1.35;
-  const b6Scope = useOperatorReadScope('survey-v2-tasks');
+  const surveyScope = useOperatorReadScope('survey-v2-tasks');
   const actorId = useAuthStore(state => state.user?.id ?? '');
-  const [b6Page, setB6Page] = useState<MissionPage | null>(null);
-  const [b6Loading, setB6Loading] = useState(true);
-  const [b6Failure, setB6Failure] = useState<{ key: string; message: string } | null>(null);
+  const [surveyPage, setSurveyPage] = useState<MissionPage | null>(null);
+  const [surveyLoading, setSurveyLoading] = useState(true);
+  const [surveyFailure, setSurveyFailure] = useState<{ key: string; message: string } | null>(null);
   const [searchInput, setSearchInput] = useState<ScopedSearch>({ scope: null, value: '' });
   const [committedSearch, setCommittedSearch] = useState<ScopedSearch>({ scope: null, value: '' });
-  const [b6LoadingMore, setB6LoadingMore] = useState(false);
+  const [surveyLoadingMore, setSurveyLoadingMore] = useState(false);
   const defaultGroup = filter === 'submitted' ? 'submitted' : 'open';
-  const [b6Group, setB6Group] = useState<MissionFilter>(defaultGroup);
-  const [b6FilterOpen, setB6FilterOpen] = useState(false);
+  const [surveyGroup, setSurveyGroup] = useState<MissionFilter>(defaultGroup);
+  const [surveyFilterOpen, setSurveyFilterOpen] = useState(false);
   const [waitingOpen, setWaitingOpen] = useState(false);
-  const b6Serial = useRef(0);
+  const surveySerial = useRef(0);
+  const cursors = useRef(new Set<string>());
   const listRequest = useRef<AbortController | null>(null);
   const latestSearch = useRef<ScopedSearch>({ scope: null, value: '' });
-  const b6Search = searchInput.scope === b6Scope.key ? searchInput.value : '';
-  const b6DebouncedSearch = committedSearch.scope === b6Scope.key ? committedSearch.value : '';
-  const trimmedSearch = b6Search.trim();
-  const searchPending = trimmedSearch !== b6DebouncedSearch;
-  const waitingFilter = b6Group === 'waiting';
+  const surveySearch = searchInput.scope === surveyScope.key ? searchInput.value : '';
+  const surveyDebouncedSearch = committedSearch.scope === surveyScope.key ? committedSearch.value : '';
+  const trimmedSearch = surveySearch.trim();
+  const searchPending = trimmedSearch !== surveyDebouncedSearch;
+  const waitingFilter = surveyGroup === 'waiting';
   const statusGroup = waitingFilter ? 'WAITING' : undefined;
-  const b6QueryKey = JSON.stringify([b6Scope.key, b6DebouncedSearch, statusGroup]);
-  const currentPage = !searchPending && b6Page?.key === b6QueryKey ? b6Page : null;
-  const b6Error = !searchPending && b6Failure?.key === b6QueryKey ? b6Failure.message : null;
+  const surveyQueryKey = JSON.stringify([surveyScope.key, surveyDebouncedSearch, statusGroup]);
+  const currentPage = !searchPending && surveyPage?.key === surveyQueryKey ? surveyPage : null;
+  const surveyError = !searchPending && surveyFailure?.key === surveyQueryKey ? surveyFailure.message : null;
 
   const updateSearch = (value: string) => {
-    const inScope = b6Scope.capture();
+    const inScope = surveyScope.capture();
     if (!inScope()) return;
-    latestSearch.current = { scope: b6Scope.key, value };
+    latestSearch.current = { scope: surveyScope.key, value };
     setSearchInput(latestSearch.current);
-    if (!value.trim()) setCommittedSearch({ scope: b6Scope.key, value: '' });
+    if (!value.trim()) setCommittedSearch({ scope: surveyScope.key, value: '' });
   };
 
   useEffect(() => {
-    setSearchInput(prev => prev.scope === b6Scope.key ? prev : { scope: b6Scope.key, value: '' });
-    setCommittedSearch(prev => prev.scope === b6Scope.key ? prev : { scope: b6Scope.key, value: '' });
-  }, [b6Scope.key]);
+    setSearchInput(prev => prev.scope === surveyScope.key ? prev : { scope: surveyScope.key, value: '' });
+    setCommittedSearch(prev => prev.scope === surveyScope.key ? prev : { scope: surveyScope.key, value: '' });
+  }, [surveyScope.key]);
 
-  useEffect(() => { setB6Group(defaultGroup); }, [defaultGroup]);
+  useEffect(() => { setSurveyGroup(defaultGroup); }, [defaultGroup]);
 
   useEffect(() => {
-    const inScope = b6Scope.capture();
+    const inScope = surveyScope.capture();
     if (!searchPending || !trimmedSearch || !inScope()) return;
     const timer = setTimeout(() => {
-      if (inScope() && latestSearch.current.scope === b6Scope.key && latestSearch.current.value.trim() === trimmedSearch) {
-        setCommittedSearch({ scope: b6Scope.key, value: trimmedSearch });
+      if (inScope() && latestSearch.current.scope === surveyScope.key && latestSearch.current.value.trim() === trimmedSearch) {
+        setCommittedSearch({ scope: surveyScope.key, value: trimmedSearch });
       }
     }, 300);
     return () => clearTimeout(timer);
-  }, [b6Scope.capture, b6Scope.key, searchPending, trimmedSearch]);
+  }, [surveyScope.capture, surveyScope.key, searchPending, trimmedSearch]);
 
-  const loadB6Missions = useCallback(async (appendCursor?: string | null) => {
-    const inScope = b6Scope.capture();
+  const loadSurveyMissions = useCallback(async (appendCursor?: string | null) => {
+    const inScope = surveyScope.capture();
     if (!inScope()) return;
-    const search = latestSearch.current.scope === b6Scope.key ? latestSearch.current.value.trim() : '';
-    if (appendCursor && search !== b6DebouncedSearch) return;
-    const request = ++b6Serial.current;
+    const search = latestSearch.current.scope === surveyScope.key ? latestSearch.current.value.trim() : '';
+    if (appendCursor && (search !== surveyDebouncedSearch || listRequest.current)) return;
+    const request = ++surveySerial.current;
     listRequest.current?.abort();
     const controller = new AbortController();
     listRequest.current = controller;
-    const isCurrent = () => inScope() && request === b6Serial.current && !controller.signal.aborted;
-    if (appendCursor) setB6LoadingMore(true);
-    else setB6Loading(true);
-    setB6Failure(null);
+    const isCurrent = () => inScope() && request === surveySerial.current && !controller.signal.aborted;
+    if (appendCursor) setSurveyLoadingMore(true);
+    else setSurveyLoading(true);
+    setSurveyFailure(null);
     try {
-      const page = await listOperatorSurveyTasksReal({ actorId, isCurrent }, {
-        cursor: appendCursor, limit: 50, search: b6DebouncedSearch, statusGroup, signal: controller.signal,
+      const read = () => listOperatorSurveyTasksReal({ actorId, isCurrent }, {
+        cursor: appendCursor, limit: 50, search: surveyDebouncedSearch, statusGroup, signal: controller.signal,
       });
       if (!isCurrent()) return;
-      setB6Page((prev) => {
+      const page = await readOperatorSnapshot(appendCursor
+        ? 'survey-list:more' : 'survey-list:' + (statusGroup ?? 'all'), read, isCurrent);
+      if (!isCurrent()) return;
+      if (!appendCursor) cursors.current.clear();
+      if (page.nextCursor && cursors.current.has(page.nextCursor)) {
+        setSurveyPage(prev => prev?.key === surveyQueryKey ? { ...prev, nextCursor: null } : prev);
+        setSurveyFailure({ key: surveyQueryKey, message: 'Không tải thêm được chuyến bay. Vui lòng làm mới danh sách.' });
+        return;
+      }
+      if (page.nextCursor) cursors.current.add(page.nextCursor);
+      const query = surveyDebouncedSearch.toLocaleLowerCase('vi-VN');
+      const items = page.cachedAt ? page.items
+        .filter(item => !query || item.id.toLowerCase().includes(query) ||
+          item.projectName?.toLocaleLowerCase('vi-VN').includes(query))
+        .map(item => ({ ...item, operatorId: actorId })) : page.items;
+      for (const item of items) validateSurveyTask(item, actorId);
+      setSurveyPage((prev) => {
         const missions = new Map<string, OperatorSurveyTask>();
-        if (appendCursor && prev?.key === b6QueryKey) {
+        if (appendCursor && prev?.key === surveyQueryKey) {
           for (const item of prev.items) missions.set(surveyTaskKey(item), item);
         }
-        for (const mission of page.items) {
+        for (const mission of items) {
           missions.set(surveyTaskKey(mission), mission);
         }
-        return { key: b6QueryKey, items: [...missions.values()],
-          nextCursor: page.nextCursor === appendCursor ? null : page.nextCursor };
+        return { key: surveyQueryKey, cachedAt: page.cachedAt, items: [...missions.values()],
+          nextCursor: page.cachedAt ? null : page.nextCursor };
       });
     } catch (error) {
       if (!isCurrent()) return;
-      const status = (error as { response?: { status?: number } })?.response?.status;
-      if (!appendCursor || status === 401 || status === 403) setB6Page(null);
-      setB6Failure({ key: b6QueryKey, message: appendCursor
-        ? 'Không tải thêm được chuyến bay. Vui lòng thử lại.'
-        : 'Không tải được danh sách chuyến bay. Vui lòng kiểm tra kết nối và thử lại.' });
+      const failure = error as { response?: { status?: number }; code?: string; request?: unknown };
+      const status = failure?.response?.status;
+      const disconnected = !failure?.response && (failure?.request ||
+        ['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT'].includes(failure?.code ?? ''));
+      const denied = status === 401 || status === 403;
+      if ((!appendCursor && !disconnected) || denied || status === 400 || status === 404) setSurveyPage(null);
+      const message = denied ? 'Không còn quyền đọc danh sách chuyến bay. Vui lòng kiểm tra lại phiên đăng nhập.'
+        : status === 400 ? 'Bộ lọc hoặc trang đã hết hiệu lực. Vui lòng tải lại danh sách.'
+        : appendCursor ? 'Không tải thêm được chuyến bay. Vui lòng thử lại.'
+        : 'Không tải được danh sách chuyến bay. Vui lòng kiểm tra kết nối và thử lại.';
+      setSurveyFailure({ key: surveyQueryKey, message });
     } finally {
+      if (listRequest.current === controller) listRequest.current = null;
       if (isCurrent()) {
-        setB6Loading(false);
-        setB6LoadingMore(false);
+        setSurveyLoading(false);
+        setSurveyLoadingMore(false);
       }
     }
-  }, [actorId, b6Scope.capture, b6Scope.key, b6QueryKey, b6DebouncedSearch, statusGroup]);
+  }, [actorId, surveyScope.capture, surveyScope.key, surveyQueryKey, surveyDebouncedSearch, statusGroup]);
 
   useFocusEffect(
     useCallback(() => {
-      void loadB6Missions();
-      return () => { b6Serial.current++; listRequest.current?.abort(); };
-    }, [loadB6Missions]),
+      void loadSurveyMissions();
+      return () => { surveySerial.current++; listRequest.current?.abort(); };
+    }, [loadSurveyMissions]),
   );
 
-  useVietnamMidnightRefresh(Boolean(b6Scope.key), () => {
-    void loadB6Missions();
+  useVietnamMidnightRefresh(Boolean(surveyScope.key), () => {
+    void loadSurveyMissions();
   });
 
   const scopedMissions = currentPage?.items ?? [];
-  const b6NextCursor = currentPage?.nextCursor;
+  const surveyNextCursor = currentPage?.nextCursor;
   const deadline = scopedMissions.reduce((next, mission) => missionGroup(mission) === 'open' && !isOverdue(mission)
     ? Math.min(next, dueTime(mission)) : next, Infinity);
-  useFocusEffect(useCallback(() => scheduleDeadline(deadline, () => void loadB6Missions()), [deadline, loadB6Missions]));
+  useFocusEffect(useCallback(() => scheduleDeadline(deadline, () => void loadSurveyMissions()), [deadline, loadSurveyMissions]));
 
   const waiting = scopedMissions.filter(mission => isOffered(mission.status)).sort((a, b) => dueTime(a) - dueTime(b));
-  const activeTab = waitingFilter || b6Group === 'overdue' ? 'open' : b6Group;
-  const groupLabel = missionFilters.find(group => group.key === b6Group)?.label;
+  const activeTab = waitingFilter || surveyGroup === 'overdue' ? 'open' : surveyGroup;
+  const groupLabel = missionFilters.find(group => group.key === surveyGroup)?.label;
   const shownMissions = waitingFilter
     ? waiting
-    : scopedMissions.filter(mission => b6Group === 'overdue' ? isOverdue(mission) : missionGroup(mission) === b6Group);
+    : scopedMissions.filter(mission => surveyGroup === 'overdue' ? isOverdue(mission) : missionGroup(mission) === surveyGroup);
   const groupHeading = `${groupLabel} · ${shownMissions.length}`;
   const openMission = (task: OperatorSurveyTask) => {
-    if (!b6Scope.capture()()) return;
+    if (!surveyScope.capture()()) return;
     router.push({
       pathname: '/(drone)/request-detail',
       params: { projectId: task.projectId, surveyTaskId: task.id },
@@ -209,90 +235,93 @@ export default function DroneRequestsScreen() {
   return (
     <ProviderInsetScreens>
       <SafeAreaScreen appearance="operator" scroll header={<AppHeader title="Khảo sát Drone" subtitle="" variant="operatorCompact" />}>
-        <View style={styles.b6Container}>
+        <View style={styles.surveyContainer}>
           {waiting.length > 0 && (
             <AnimatedPressable testID="b6-survey-waiting" accessibilityRole="button" onPress={() => setWaitingOpen(true)} style={styles.receiveCard}>
               <View style={styles.receiveIcon}><MaterialIcons name="inbox" size={21} color={colors.accentText} /></View>
-              <View style={styles.b6Copy}>
-                <Text style={styles.b6Title}>{`${waiting.length} chuyến chờ nhận`}</Text>
-                <Text style={styles.b6Caption}>{dueLabel(waiting[0])}</Text>
+              <View style={styles.surveyCopy}>
+                <Text style={styles.surveyTitle}>{`${waiting.length} chuyến chờ nhận`}</Text>
+                <Text style={styles.surveyCaption}>{dueLabel(waiting[0])}</Text>
               </View>
               <MaterialIcons name="chevron-right" size={21} color={colors.accentText} />
             </AnimatedPressable>
           )}
-          <View style={styles.b6Toolbar}>
+          <View style={styles.surveyToolbar}>
             <View style={styles.searchBox}>
               <MaterialIcons name="search" size={20} color={colors.secondary} />
-              <TextInput testID="b6-survey-search" value={b6Search} onChangeText={updateSearch}
+              <TextInput testID="b6-survey-search" value={surveySearch} onChangeText={updateSearch}
                 accessibilityLabel="Tìm theo tên dự án hoặc ID nhiệm vụ" placeholder="Tên dự án hoặc ID nhiệm vụ" placeholderTextColor={colors.secondary}
-                autoCapitalize="none" autoCorrect={false} maxLength={100} style={styles.b6Search} />
+                autoCapitalize="none" autoCorrect={false} maxLength={100} style={styles.surveySearch} />
             </View>
             <AnimatedPressable
               testID="b6-missions-refresh"
               android_ripple={{ color: operatorAppearance.pressed }}
               accessibilityRole="button"
               accessibilityLabel="Làm mới danh sách chuyến bay"
-              disabled={b6Loading || searchPending}
+              disabled={surveyLoading || searchPending}
               style={styles.iconButton}
-              onPress={() => void loadB6Missions()}
+              onPress={() => void loadSurveyMissions()}
             >
-              {b6Loading && scopedMissions.length > 0 ? (
+              {surveyLoading && scopedMissions.length > 0 ? (
                 <ActivityIndicator size="small" color={colors.brandGold} accessibilityLabel="Đang tải chuyến bay" />
               ) : (
                 <MaterialIcons name="refresh" size={24} color={colors.secondary} />
               )}
             </AnimatedPressable>
             <AnimatedPressable testID="b6-survey-filter" accessibilityRole="button" accessibilityLabel="Bộ lọc"
-              accessibilityState={{ expanded: b6FilterOpen }} onPress={() => setB6FilterOpen(true)} style={styles.iconButton}>
+              accessibilityState={{ expanded: surveyFilterOpen }} onPress={() => setSurveyFilterOpen(true)} style={styles.iconButton}>
               <MaterialIcons name="tune" size={22} color={colors.neutral} />
             </AnimatedPressable>
           </View>
-          <View style={[styles.b6Tabs, compact && styles.b6TabsWrap]}>
+          <View style={[styles.surveyTabs, compact && styles.surveyTabsWrap]}>
             {missionGroups.map(group => {
               const selected = activeTab === group.key;
               return (
                 <AnimatedPressable key={group.key} accessibilityRole="tab" accessibilityState={{ selected }} aria-selected={selected}
-                  onPress={() => setB6Group(group.key)} style={[styles.b6Tab, selected && styles.b6TabActive]}>
-                  <Text style={[styles.b6TabText, selected && styles.b6TabTextActive]}>{group.label}</Text>
+                  onPress={() => setSurveyGroup(group.key)} style={[styles.surveyTab, selected && styles.surveyTabActive]}>
+                  <Text style={[styles.surveyTabText, selected && styles.surveyTabTextActive]}>{group.label}</Text>
                 </AnimatedPressable>
               );
             })}
           </View>
 
-          {b6Error ? (
-            <View style={styles.b6ErrorBox}>
-              <Text accessibilityRole="alert" style={styles.errorText}>{b6Error}</Text>
+          {currentPage?.cachedAt && (
+            <Text style={typography.caption}>{operatorCachedNotice(currentPage.cachedAt)}</Text>
+          )}
+          {surveyError ? (
+            <View style={styles.surveyErrorBox}>
+              <Text accessibilityRole="alert" style={styles.errorText}>{surveyError}</Text>
               {!currentPage ? <AnimatedPressable
                 testID="b6-missions-retry"
                 accessibilityRole="button"
                 accessibilityLabel="Thử lại tải chuyến bay"
-                onPress={() => void loadB6Missions()}
-                style={styles.b6RetryButton}
+                onPress={() => void loadSurveyMissions()}
+                style={styles.surveyRetryButton}
               >
-                <Text style={styles.b6RetryLabel}>Thử lại</Text>
+                <Text style={styles.surveyRetryLabel}>Thử lại</Text>
               </AnimatedPressable> : null}
             </View>
           ) : null}
-          {searchPending || (!currentPage && !b6Error) ? (
+          {searchPending || (!currentPage && !surveyError) ? (
             <OperatorTaskSkeleton />
-          ) : b6Error && !currentPage ? null : !waitingFilter && scopedMissions.length === 0 && !b6DebouncedSearch && !b6NextCursor ? (
+          ) : surveyError && !currentPage ? null : !waitingFilter && scopedMissions.length === 0 && !surveyDebouncedSearch && !surveyNextCursor ? (
             <EmptyState
               icon="flight-takeoff"
               title="Chưa có chuyến bay"
               message="Hiện tại chưa có chuyến bay tuyến dài nào được giao."
               actionLabel="Tải lại"
-              onAction={() => void loadB6Missions()}
+              onAction={() => void loadSurveyMissions()}
             />
           ) : shownMissions.length === 0 ? (
-            <EmptyState icon="search-off" title={waitingFilter ? groupHeading : 'Không có chuyến bay phù hợp'} message={b6NextCursor
+            <EmptyState icon="search-off" title={waitingFilter ? groupHeading : 'Không có chuyến bay phù hợp'} message={surveyNextCursor
               ? 'Chưa có chuyến bay phù hợp trong các trang đã tải.'
-              : b6DebouncedSearch && scopedMissions.length === 0
+              : surveyDebouncedSearch && scopedMissions.length === 0
                 ? 'Kiểm tra tên dự án hoặc ID nhiệm vụ đã nhập.'
                 : waitingFilter ? 'Chưa có chuyến bay chờ tiếp nhận.' : 'Thử bộ lọc trạng thái khác.'} />
           ) : (
             <View style={styles.listContainer}>
-              <View style={styles.b6Group}>
-                <Text accessibilityRole="header" style={[styles.b6Title, b6Group === 'overdue' && styles.b6Overdue]}>{groupHeading}</Text>
+              <View style={styles.surveyGroup}>
+                <Text accessibilityRole="header" style={[styles.surveyTitle, surveyGroup === 'overdue' && styles.surveyOverdue]}>{groupHeading}</Text>
                 {shownMissions.map(mission => {
                 const compositeKey = surveyTaskKey(mission);
                 const stateLabel = operatorSurveyStatusLabel(mission.status);
@@ -308,16 +337,17 @@ export default function DroneRequestsScreen() {
                     accessibilityRole="button"
                     accessibilityLabel={`Chuyến bay ${title}, ${stateLabel}`}
                     onPress={() => openMission(mission)}
-                    style={styles.b6Card}
+                    style={styles.surveyCard}
                   >
                     {!compact && <DroneMissionArt needsCoverage={overdue} />}
-                    <View style={styles.b6Copy}>
-                      <View style={[styles.b6StateBadge, accepted && !overdue && styles.b6AcceptedBadge]}>
+                    <View style={styles.surveyCopy}>
+                      <View style={[styles.surveyStateBadge, accepted && !overdue && styles.surveyAcceptedBadge]}>
                         {stateIcon && <MaterialIcons name={stateIcon} size={14} color={stateColor} accessible={false} />}
-                        <Text style={[styles.b6StateText, { color: stateColor }]}>{stateLabel}</Text>
+                        <Text style={[styles.surveyStateText, { color: stateColor }]}>{stateLabel}</Text>
                       </View>
-                      <Text style={styles.b6Title}>{title}</Text>
-                      <Text style={styles.b6Caption}>{dueLabel(mission)}</Text>
+                      <Text style={styles.surveyTitle}>{title}</Text>
+                      <Text style={styles.surveyCaption}>Mã nhiệm vụ · {displayCode(mission.id)}</Text>
+                      <Text style={styles.surveyCaption}>{dueLabel(mission)}</Text>
                     </View>
                   </AnimatedPressable>
                 );
@@ -325,27 +355,27 @@ export default function DroneRequestsScreen() {
               </View>
             </View>
           )}
-          {b6NextCursor ? (
+          {surveyNextCursor ? (
             <AnimatedPressable
               testID="b6-survey-load-more"
               accessibilityRole="button"
-              disabled={b6Loading || b6LoadingMore}
-              onPress={() => void loadB6Missions(b6NextCursor)}
+              disabled={surveyLoading || surveyLoadingMore}
+              onPress={() => void loadSurveyMissions(surveyNextCursor)}
               style={styles.receiveCard}
             >
               <Text style={styles.optionLabel}>
-                {b6LoadingMore ? 'Đang tải thêm chuyến bay…' : 'Tải thêm chuyến bay'}
+                {surveyLoadingMore ? 'Đang tải thêm chuyến bay…' : 'Tải thêm chuyến bay'}
               </Text>
             </AnimatedPressable>
           ) : null}
-          {b6FilterOpen && (
-            <DroneSheet title="Lọc chuyến bay" testID="b6-survey-filter-sheet" onClose={() => setB6FilterOpen(false)}>
+          {surveyFilterOpen && (
+            <DroneSheet title="Lọc chuyến bay" testID="b6-survey-filter-sheet" onClose={() => setSurveyFilterOpen(false)}>
               {missionFilters.map(group => (
-                <AnimatedPressable key={group.key} accessibilityRole="radio" accessibilityState={{ checked: b6Group === group.key }}
-                  onPress={() => { setB6Group(group.key); setB6FilterOpen(false); }}
-                  style={[styles.filterOption, b6Group === group.key && styles.filterOptionSelected]}>
+                <AnimatedPressable key={group.key} accessibilityRole="radio" accessibilityState={{ checked: surveyGroup === group.key }}
+                  onPress={() => { setSurveyGroup(group.key); setSurveyFilterOpen(false); }}
+                  style={[styles.filterOption, surveyGroup === group.key && styles.filterOptionSelected]}>
                   <Text style={styles.optionLabel}>{group.label}</Text>
-                  <MaterialIcons name={b6Group === group.key ? 'radio-button-checked' : 'radio-button-unchecked'} size={20} color={colors.accentText} accessible={false} />
+                  <MaterialIcons name={surveyGroup === group.key ? 'radio-button-checked' : 'radio-button-unchecked'} size={20} color={colors.accentText} accessible={false} />
                 </AnimatedPressable>
               ))}
             </DroneSheet>
@@ -355,9 +385,10 @@ export default function DroneRequestsScreen() {
               {waiting.map(mission => (
                 <AnimatedPressable key={surveyTaskKey(mission)} accessibilityRole="button"
                   onPress={() => { setWaitingOpen(false); openMission(mission); }} style={styles.receiveCard}>
-                  <View style={styles.b6Copy}>
-                    <Text style={styles.b6Title}>{mission.projectName?.trim() || 'Chuyến bay khảo sát'}</Text>
-                    <Text style={styles.b6Caption}>{dueLabel(mission)}</Text>
+                  <View style={styles.surveyCopy}>
+                    <Text style={styles.surveyTitle}>{mission.projectName?.trim() || 'Chuyến bay khảo sát'}</Text>
+                    <Text style={styles.surveyCaption}>Mã nhiệm vụ · {displayCode(mission.id)}</Text>
+                    <Text style={styles.surveyCaption}>{dueLabel(mission)}</Text>
                   </View>
                   <MaterialIcons name="chevron-right" size={21} color={colors.accentText} />
                 </AnimatedPressable>
@@ -424,30 +455,30 @@ const styles = StyleSheet.create({
   errorCard: { ...operatorAppearance.card, padding: 12, marginBottom: 12 },
   errorText: { ...typography.bodyMd, color: colors.secondary },
   listContainer: { gap: 12, paddingBottom: 24 },
-  b6TabActive: { backgroundColor: colors.primary, borderColor: colors.primary },
-  b6TabTextActive: { color: colors.onPrimary },
-  b6Container: { gap: 12 },
-  b6Toolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  b6ErrorBox: { ...operatorAppearance.card, padding: 14, gap: 10 },
-  b6RetryButton: { alignSelf: 'flex-start', minHeight: 48, paddingHorizontal: 16, justifyContent: 'center', borderRadius: 10, backgroundColor: colors.accentSoft },
-  b6RetryLabel: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: colors.primaryDark },
+  surveyTabActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  surveyTabTextActive: { color: colors.onPrimary },
+  surveyContainer: { gap: 12 },
+  surveyToolbar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  surveyErrorBox: { ...operatorAppearance.card, padding: 14, gap: 10 },
+  surveyRetryButton: { alignSelf: 'flex-start', minHeight: 48, paddingHorizontal: 16, justifyContent: 'center', borderRadius: 10, backgroundColor: colors.accentSoft },
+  surveyRetryLabel: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: colors.primaryDark },
   receiveCard: { ...operatorAppearance.card, minHeight: 68, alignItems: 'center', flexDirection: 'row', padding: 12, borderRadius: 20, gap: 10 },
   receiveIcon: { width: 46, height: 46, borderRadius: 14, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
   searchBox: { flex: 1, minWidth: 0, backgroundColor: colors.surface, minHeight: 48, borderWidth: 1,
     borderColor: colors.border, borderRadius: 16, alignItems: 'center', flexDirection: 'row', paddingHorizontal: 10, gap: 6 },
-  b6Search: { ...typography.bodyMd, flex: 1, minWidth: 0, minHeight: 48, color: colors.neutral },
-  b6Tabs: { ...operatorAppearance.card, flexDirection: 'row', padding: 3, gap: 4 },
-  b6TabsWrap: { flexWrap: 'wrap' },
-  b6Tab: { flexGrow: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8, borderRadius: 16 },
-  b6TabText: { ...typography.labelSm, color: colors.neutral, textAlign: 'center' },
-  b6Group: { gap: 10 },
-  b6Card: { ...operatorAppearance.card, alignItems: 'center', flexDirection: 'row', padding: 12, borderRadius: 20, gap: 12 },
-  b6Copy: { flex: 1, minWidth: 0, gap: 4 },
-  b6Title: { ...typography.labelLg, color: colors.neutral },
-  b6Caption: { ...typography.caption, color: colors.secondary },
-  b6StateBadge: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.accentSoft,
+  surveySearch: { ...typography.bodyMd, flex: 1, minWidth: 0, minHeight: 48, color: colors.neutral },
+  surveyTabs: { ...operatorAppearance.card, flexDirection: 'row', padding: 3, gap: 4 },
+  surveyTabsWrap: { flexWrap: 'wrap' },
+  surveyTab: { flexGrow: 1, minHeight: 48, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8, borderRadius: 16 },
+  surveyTabText: { ...typography.labelSm, color: colors.neutral, textAlign: 'center' },
+  surveyGroup: { gap: 10 },
+  surveyCard: { ...operatorAppearance.card, alignItems: 'center', flexDirection: 'row', padding: 12, borderRadius: 20, gap: 12 },
+  surveyCopy: { flex: 1, minWidth: 0, gap: 4 },
+  surveyTitle: { ...typography.labelLg, color: colors.neutral },
+  surveyCaption: { ...typography.caption, color: colors.secondary },
+  surveyStateBadge: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.accentSoft,
     borderRadius: 9, paddingHorizontal: 7, paddingVertical: 2, overflow: 'hidden' },
-  b6AcceptedBadge: { backgroundColor: colors.surface, borderColor: colors.informative, borderWidth: 1, paddingVertical: 1 },
-  b6StateText: { ...typography.caption, flexShrink: 1 },
-  b6Overdue: { color: colors.negative },
+  surveyAcceptedBadge: { backgroundColor: colors.surface, borderColor: colors.informative, borderWidth: 1, paddingVertical: 1 },
+  surveyStateText: { ...typography.caption, flexShrink: 1 },
+  surveyOverdue: { color: colors.negative },
 });

@@ -1,3 +1,4 @@
+import { rememberSurveyWork } from './operatorOfflineCache';
 import { apiClient } from './client';
 import type { listOperatorSurveyTasksReal } from './droneApi';
 
@@ -113,12 +114,25 @@ export async function readSurveyDatasetCoverage(scope: SurveyResource, datasetId
 }
 
 export async function readSurveyWorkPackage(scope: SurveyResource) {
-  const work = await read<WorkPackage>(scope, `/survey-tasks/${scope.taskId}/work-package`);
+  const current = () => scope.isCurrent() && !scope.signal.aborted;
+  const work = await read<WorkPackage>(scope, `/survey-tasks/${scope.taskId}/work-package`).catch(async error => {
+    if ([401, 403, 404].includes(error?.response?.status) && current()) {
+      await rememberSurveyWork(scope.actorId, scope.projectId, scope.taskId, null, current).catch(() => {});
+    }
+    throw error;
+  });
   if (work?.schemaVersion !== 'anh01.survey-work.v1' || !sameId(work.task?.id, scope.taskId) ||
       !sameId(work.task.projectId, scope.projectId) || !sameId(work.task.operatorId, scope.actorId) ||
       !work.scopeVersion || work.scopeVersion !== work.task.version ||
       !Array.isArray(work.task.scope) || !work.task.scope.every(validBand) ||
       !Array.isArray(work.geometryRefs) || !work.geometryRefs.every(validRef)) throw new Error('survey_work_scope');
+  for (const ref of work.geometryRefs) {
+    const assigned = new Set(work.task.scope.filter(band => geometryKey(band) === geometryKey(ref))
+      .flatMap(band => band.segmentIds.map(id => id.toLowerCase())));
+    if (ref.segmentIds.some(id => !assigned.has(id.toLowerCase()))) throw new Error('survey_geometry_scope');
+  }
+  await rememberSurveyWork(scope.actorId, scope.projectId, scope.taskId, projectSurveyWork(work), current).catch(() => {});
+  assertScope(scope);
   return work;
 }
 
@@ -127,14 +141,23 @@ function validPoint(point: unknown): point is Point {
     Math.abs(point[0]) <= 180 && Math.abs(point[1]) <= 90;
 }
 
+/** Display-only fields from an already authorized work package. */
+export function projectSurveyWork(work: WorkPackage) {
+  const point = work.accessPoint?.point;
+  const coordinate = point ? [point.longitude, point.latitude] : null;
+  return {
+    projectId: work.task.projectId, taskId: work.task.id,
+    bands: [...new Set(work.task.scope.map(band => band.targetBand))],
+    segmentCount: work.geometryRefs.reduce((count, ref) => count + ref.segmentIds.length, 0),
+    access: validPoint(coordinate) ? coordinate : null,
+  };
+}
+
 export async function readSurveyMap(scope: SurveyResource) {
   const work = await readSurveyWorkPackage(scope);
   // Restrict drawings to the intersection of the work package refs and assigned scope.
   const segments = [];
   for (const ref of work.geometryRefs) {
-    const assigned = new Set(work.task.scope.filter(band => geometryKey(band) === geometryKey(ref))
-      .flatMap(band => band.segmentIds.map(id => id.toLowerCase())));
-    if (ref.segmentIds.some(id => !assigned.has(id.toLowerCase()))) throw new Error('survey_geometry_scope');
     const geometry = await read<GeometryPackage>(scope, `/projects/${scope.projectId}/geometry-package`, {
       routeVersionId: ref.routeVersionId, segmentSetId: ref.segmentSetId,
     });
@@ -152,11 +175,10 @@ export async function readSurveyMap(scope: SurveyResource) {
       }
     }
   }
-  const point = work.accessPoint?.point;
-  const coordinate = point ? [point.longitude, point.latitude] : null;
+  const display = projectSurveyWork(work);
   return {
     segments,
-    accessPoint: validPoint(coordinate) ? coordinate : null,
-    missingGeometry: segments.length < work.geometryRefs.reduce((count, ref) => count + ref.segmentIds.length, 0),
+    accessPoint: display.access,
+    missingGeometry: segments.length < display.segmentCount,
   };
 }

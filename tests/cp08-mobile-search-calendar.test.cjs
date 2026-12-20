@@ -8,10 +8,10 @@ const missionId = 'f22c7056-511b-428e-a5d0-2d1883b0f552';
 const projectId = '6aa0c5d5-bc32-5ba5-b5db-366760cad63f';
 const shortCode = 'K7M3P';
 const otherId = 'a33d8167-622c-439f-b6e1-3e2994c1a663';
-const mission = { missionId, projectId, missionCode: shortCode, state: 'ACCEPTED', legs: [] };
+const task = { id: missionId, projectId, operatorId: projectId, projectName: 'Khảo sát Bình Chánh', status: 'ACCEPTED' };
 const byId = (s, id) => s.nodes().find(node => node.props?.testID === id);
 const input = (s) => s.nodes().find(node => node.type === 'TextInput');
-const row = (s, id = missionId) => byId(s, `b6-mission-${projectId}-${id}`);
+const row = (s, id = missionId) => byId(s, `survey-task-${projectId}-${id}`);
 const text = (s) => s.nodes().filter(node => node.type === 'Text')
   .map(node => node.props.children.flat().filter(value => typeof value !== 'object').join('')).join('\n');
 
@@ -35,7 +35,7 @@ function clock(instant = '2026-12-20T16:59:58Z') {
   };
 }
 
-function operator(file, time, listDroneMissionsM15, params = {}) {
+function operator(file, time, list, params = {}) {
   const { vietnamDayKey } = harness().load('src/hooks/useVietnamMidnightRefresh.ts');
   const s = screen(`app/(drone)/${file}.tsx`, {
     params,
@@ -45,11 +45,7 @@ function operator(file, time, listDroneMissionsM15, params = {}) {
       '../../src/components/Card': { Card: 'Card' },
       '../../src/components/EmptyState': { EmptyState: 'EmptyState' },
       '../../src/components/drone/OperatorTaskRow': { OperatorTaskSkeleton: 'OperatorTaskSkeleton' },
-      '../../src/api/droneB6Api': {
-        listDroneMissionsM15,
-        getDroneMissionDetailM16: async () => assert.fail('Mission lists must only read M15'),
-        getDroneMissionCoverageM19: async () => assert.fail('Mission lists must only read M15'),
-      },
+      '../../src/components/AnimatedPressable': { AnimatedPressable: 'AnimatedPressable' },
     },
     moduleFactories: {
       '../../src/hooks/useVietnamMidnightRefresh': () => ({
@@ -59,74 +55,75 @@ function operator(file, time, listDroneMissionsM15, params = {}) {
     },
   });
   s.h.login('DRONE_OPERATOR', projectId);
+  s.h.client.get = async (url, { params }) => {
+    assert.equal(url, '/me/survey-tasks');
+    return { data: { asOf: new time.timers.Date().toISOString(), ...await list(params.cursor, params.limit, params.search) } };
+  };
   return s;
 }
 
-test('M15 and M16 plan mode retains exact legs and groups position slots without losing children', async () => {
-  const leg = (legId, fromM, toM, stripId, parentLegId) => ({ legId, fromM, toM, stripId, parentLegId });
-  const legs = [leg('center', 3000, 4000, 'CENTER'), leg('right', 0, 3000, 'RIGHT_LANE'),
-    leg('orphan', 10, 20, 'LEFT_LANE', 'missing'), leg('redo', 50, 70, 'LEFT_LANE', 'left'),
-    leg('left', 0, 3000, 'LEFT_LANE')];
-  const wire = { ...mission, planMode: 'MISSION_POSITIONS', legs };
+test('Survey list and detail preserve project, task and supplement identity and reject substituted resources', async () => {
   const h = harness();
-  h.client.get = async (path) => ({ data: path === '/me/drone-missions' ? { items: [wire] } : wire, headers: {} });
-  const api = h.load('src/api/droneB6Api.ts');
-  const geometry = h.load('src/api/droneB6Geometry.ts');
-  const list = await api.listDroneMissionsM15();
-  const detail = await api.getDroneMissionDetailM16(projectId, missionId);
-  assert.equal(list.items[0].planMode, 'MISSION_POSITIONS');
-  assert.equal(detail.data.planMode, 'MISSION_POSITIONS');
-  const groupedIds = mode => JSON.stringify(geometry.groupDroneB6Legs(detail.data.legs, mode)
-    .map(group => group.map(({ legId }) => legId)));
-  assert.equal(groupedIds(detail.data.planMode), JSON.stringify([['left', 'redo', 'right'], ['center'], ['orphan']]));
-  for (const fallback of [undefined, null, 'FUTURE_MODE']) {
-    assert.equal(groupedIds(fallback), JSON.stringify(legs.map(({ legId }) => [legId])));
+  const api = h.load('src/api/droneApi.ts');
+  const authority = { actorId: projectId, isCurrent: () => true };
+  let detail = { ...task, supplementTaskId: otherId };
+  h.client.get = async path => {
+    if (path === '/me/survey-tasks') return { data: { items: [task], nextCursor: null, asOf: '2026-12-20T16:59:58Z' } };
+    assert.equal(path, '/survey-tasks/' + task.id);
+    return { data: detail, headers: {} };
+  };
+  const [listed] = (await api.listOperatorSurveyTasksReal(authority, { limit: 50 })).items;
+  const load = () => api.getOperatorSurveyTaskDetailReal(authority, listed.projectId, listed.id);
+  assert.equal((await load()).data.supplementTaskId, otherId);
+  for (const mismatch of [{ id: otherId }, { projectId: otherId }, { operatorId: otherId }, { supplementTaskId: task.id }]) {
+    detail = { ...task, ...mismatch };
+    await assert.rejects(load(), /survey_task_scope_invalid/);
   }
 });
 
 test('Operator Home labels deadlines in Vietnam time and follows rollover only in the default week', async (t) => {
   const time = clock();
   const s = operator('home', time, async () => ({ items: [
-    { ...mission, dueAt: '2026-12-20T17:15:00Z', firstSubmittedAt: '2026-12-20T16:30:00Z' },
-    { ...mission, missionId: otherId, dueAt: '2026-12-20T15:30:00Z', isLate: true },
+    { ...task, dueAt: '2026-12-20T17:15:00Z', status: 'SUBMITTED' },
+    { ...task, id: otherId, dueAt: '2026-12-20T15:30:00Z' },
   ], nextCursor: null }));
   t.after(() => s.unmount());
   s.render();
   await s.flush();
-  assert.equal(byId(s, 'b6-cal-day-0').props.accessibilityLabel, 'T2 ngày 14');
+  assert.equal(byId(s, 'survey-cal-day-0').props.accessibilityLabel, 'T2 ngày 14');
   assert.doesNotMatch(text(s), /00:15/);
   assert.doesNotMatch(text(s), /độ phủ|nộp bù/i);
-  assert.equal(byId(s, 'b6-scope-gap').props.accessibilityLabel, 'Quá hạn: 1');
-  await s.tap('b6-quick-supplement');
+  assert.equal(byId(s, 'survey-scope-gap').props.accessibilityLabel, 'Quá hạn: 1');
+  await s.tap('survey-quick-supplement');
   assert.equal(JSON.stringify(s.nav.at(-1)), JSON.stringify({ pathname: '/(drone)/requests', params: { filter: 'submitted' } }));
   time.setTime('2026-12-20T17:00:01Z');
   s.refreshDay();
   await s.flush();
-  assert.equal(byId(s, 'b6-cal-day-0').props.accessibilityLabel, 'T2 ngày 21');
-  assert.equal(byId(s, 'b6-cal-day-0').props.accessibilityState.selected, true);
+  assert.equal(byId(s, 'survey-cal-day-0').props.accessibilityLabel, 'T2 ngày 21');
+  assert.equal(byId(s, 'survey-cal-day-0').props.accessibilityState.selected, true);
   assert.match(text(s), /00:15/);
-  assert.ok(s.nodes().some(node => node.props?.accessibilityLabel === '1/1 chuyến đến hạn đã nộp clip'));
-  await s.tap('b6-cal-prev');
+  assert.ok(s.nodes().some(node => node.props?.accessibilityLabel === '1/1 chuyến đến hạn đã nộp dữ liệu'));
+  await s.tap('survey-cal-prev');
   await s.flush();
   time.setTime('2026-12-27T17:00:01Z');
   s.refreshDay();
   await s.flush();
-  assert.equal(byId(s, 'b6-cal-day-0').props.accessibilityLabel, 'T2 ngày 14');
-  await s.tap('b6-cal-today');
+  assert.equal(byId(s, 'survey-cal-day-0').props.accessibilityLabel, 'T2 ngày 14');
+  await s.tap('survey-cal-today');
   await s.flush();
-  assert.equal(byId(s, 'b6-cal-day-0').props.accessibilityLabel, 'T2 ngày 28');
+  assert.equal(byId(s, 'survey-cal-day-0').props.accessibilityLabel, 'T2 ngày 28');
 });
 
-test('Operator search trusts exact M15 UUID and code hits and offers the next page through a local status filter', async (t) => {
+test('Operator search trusts exact Survey task ID and project name hits and offers the next page through a local status filter', async (t) => {
   const time = clock();
   const calls = [];
   let failPage = true;
   const s = operator('requests', time, async (cursor, _limit, search) => {
     calls.push([cursor, search]);
-    if (search === missionId || search === shortCode) return { items: [mission], nextCursor: null };
+    if (search === missionId || search === task.projectName) return { items: [task], nextCursor: null };
     if (cursor === 'opaque' && failPage) throw new Error('fixture network error');
-    if (cursor === 'opaque') return { items: [mission], nextCursor: null };
-    return { items: [{ ...mission, missionId: otherId, firstSubmittedAt: '2026-12-20T16:30:00Z' }], nextCursor: 'opaque' };
+    if (cursor === 'opaque') return { items: [task], nextCursor: null };
+    return { items: [{ ...task, id: otherId, status: 'SUBMITTED' }], nextCursor: 'opaque' };
   });
   t.after(() => s.unmount());
   s.render();
@@ -140,15 +137,15 @@ test('Operator search trusts exact M15 UUID and code hits and offers the next pa
   await s.flush();
   assert.deepEqual(calls.slice(1, 3), [['opaque', undefined], ['opaque', undefined]]);
   assert.ok(row(s));
-  assert.match(input(s).props.placeholder, /mã chuyến.*UUID/i);
-  for (const value of [missionId, shortCode]) {
+  assert.match(input(s).props.placeholder, /Tên dự án.*ID nhiệm vụ/i);
+  for (const value of [missionId, task.projectName]) {
     input(s).props.onChangeText(` ${value} `);
     s.render();
     assert.ok(!row(s), 'hide previous query results while debouncing');
     time.runDelay(300);
     await s.flush();
     assert.ok(row(s), 'render an exact server match');
-    assert.deepEqual(calls.at(-1), [null, value]);
+    assert.deepEqual(calls.at(-1), [undefined, value]);
   }
   input(s).props.onChangeText(otherId);
   s.render();
@@ -161,17 +158,17 @@ test('Operator search trusts exact M15 UUID and code hits and offers the next pa
   assert.doesNotMatch(text(s), /đạt độ phủ/i);
 });
 
-test('Operator review shortcut lands in submitted missions using M15 firstSubmittedAt', async (t) => {
+test('Operator review shortcut lands in submitted Survey tasks using server status', async (t) => {
   const time = clock();
-  const s = operator('requests', time, async () => ({ items: [mission, {
-    ...mission, missionId: otherId, firstSubmittedAt: '2026-12-20T16:30:00Z',
+  const s = operator('requests', time, async () => ({ items: [task, {
+    ...task, id: otherId, status: 'SUBMITTED',
   }], nextCursor: null }), { filter: 'submitted' });
   t.after(() => s.unmount());
   s.render();
   await s.flush();
   assert.ok(row(s, otherId));
   assert.ok(!row(s));
-  assert.match(text(s), /Đã nộp clip/);
+  assert.match(text(s), /Đã nộp/);
   assert.doesNotMatch(text(s), /độ phủ|nộp bù/i);
 });
 

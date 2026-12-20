@@ -78,7 +78,8 @@ function screenHarness(){
     if(name==='@tanstack/react-query')return {useQuery:config=>{configs.push(config);return {data:{report:source},isError:false,refetch:async()=>calls.push('refetch')};}};
     if(name.endsWith('/store/auth'))return {useAuthStore:fn=>fn(state)};
     if(name.endsWith('/api/authApi'))return {passwordSessionIdentity:token=>token};
-    if(name.endsWith('/api/report-display-code'))return {reporterReportCode:id=>id};
+    if(name.endsWith('/api/report-display-code') || name.endsWith('/utils/display-code'))
+      return require('./helpers/roadfe-screen.cjs').harness().load(name.replace('../../','')+'.ts');
     if(name.endsWith('/api/uploads'))return {isReporterSession:s=>s.status==='AUTHENTICATED'};
     if(name.endsWith('/api/reporterApi'))return {downloadPublicationEvidenceReal:async(...args)=>{calls.push(args);return respond(...args);}};
     if(name.endsWith('/utils/crewEvidencePreviewTrace'))return {createCrewEvidencePreviewTrace:()=>undefined};

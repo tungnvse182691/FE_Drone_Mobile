@@ -87,6 +87,54 @@ test('the pinned PRE_MEASUREMENT point fixture is an online FIELD parent', () =>
   assert.equal(api.isFieldPointParent({ ...task, purpose: 'PostRepair' }), false);
 });
 
+test('operational measurements require matching source, assignment and start, never repair authority', () => {
+  const f = fixture();
+  f.dependencies['./crewInspectionTaskRead'] = {};
+  const api = f.open('crewFieldPointParent');
+  const task = { purpose: 'PostRepair', mode: 'MEASURE_ONLY', requiredMeasurementType: 4,
+    assignmentId: f.uuid(8), firstStartOriginId: f.uuid(9), sourceKind: 'REPORTER' };
+  for (const source of [{}, { sourceKind: 'SURVEY', surveyId: f.uuid(4) },
+    { sourceKind: 'FIELD_OBSERVATION', fieldDiscoveryId: f.uuid(5), purpose: 'Verification' }]) {
+    const detail = { ...task, ...source };
+    assert.equal(api.isFieldPointParent(detail), true);
+    assert.equal(api.isTaskMeasurement(detail), true);
+    for (const change of [{ mode: 'NORMAL' }, { mode: 'CONDITIONAL_FT' }, { repairContext: {} },
+      { sourceKind: 'OTHER' }, { requiredMeasurementType: 7 }])
+      assert.equal(api.isFieldPointParent({ ...detail, ...change }), false);
+    for (const change of [{ assignmentId: f.uuid(1) }, { firstStartOriginId: f.uuid(2) }])
+      assert.throws(() => api.assertMeasurementBinding(detail, { ...detail, ...change }), /assignment_changed/);
+  }
+  for (const change of [{ sourceKind: 'SURVEY' }, { sourceKind: 'FIELD_OBSERVATION' },
+    { fieldDiscoveryId: f.uuid(3) }, { surveyId: f.uuid(3) }])
+    assert.equal(api.isFieldPointParent({ ...task, ...change }), false);
+});
+
+test('measurement keeps pending intent isolated across restarts, reassignments and receipt mismatches', async () => {
+  const f = fixture();
+  const task = { ...f.scope, id: f.scope.taskId, purpose: 'PostRepair', sourceKind: 'FIELD_OBSERVATION',
+    fieldDiscoveryId: f.uuid(5), firstStartOriginId: f.uuid(6), requiredMeasurementType: 2, mode: 'MEASURE_ONLY' };
+  let saved = null, current = task;
+  f.dependencies['./crewInspectionTaskRead'] = { readAssignedCrewInspectionTask: async () => ({ data: current }) };
+  f.dependencies['./crewFieldPointParent'] = f.open('crewFieldPointParent');
+  f.dependencies['./crewFieldDraft'] = {
+    openFieldRuntime: async () => ({ read: async () => structuredClone(saved), write: async row => { saved = structuredClone(row); }, api: {} }),
+    loadFieldDraft: async (_, runtime) => await runtime.read() ?? { captures: [], measurements: [] },
+  };
+  const open = detail => f.open('crewTaskMeasurement').openTaskMeasurement(f.owner, detail);
+  const session = await open(task);
+  const command = { key: f.uuid(7), assignmentId: task.assignmentId, ifMatch: f.version, phase: 'pending',
+    body: { startOriginId: task.firstStartOriginId, captureType: 'MEASUREMENT' } };
+  await session.runtime.write({ ...session.draft, command });
+  assert.deepEqual((await open(task)).draft.command, command);
+  current = { ...task, assignmentId: f.uuid(8) };
+  await assert.rejects(open(current), /assignment_changed/);
+  await assert.rejects(session.fresh(), /assignment_changed/);
+  current = { ...task, status: 'Submitted', latestSubmissionId: f.uuid(9) };
+  await assert.rejects(session.runtime.write({ ...saved, command: { ...command, phase: 'confirmed', responseId: f.uuid(10) } }), /readback_mismatch/);
+  assert.deepEqual(saved.command, command);
+  await assert.rejects(session.runtime.write({ ...saved, repairClaim: {} }), /assignment_changed/);
+});
+
 test('point source recovery rejects another actor’s history and keeps exact replay intent', async () => {
   const f = fixture();
   const api = f.open();
@@ -482,9 +530,12 @@ test('GPS-denied photo survives restart, reuses create and complete intent, and 
 
 test('normal detail has a guarded FIELD mount and the explicit recovery link selects the legacy reader', () => {
   const panel = fs.readFileSync(path.join(__dirname, '../src/components/crew/CrewInspectionTaskReadPanel.tsx'), 'utf8');
+  const sheet = fs.readFileSync(path.join(__dirname, '../src/components/crew/CrewR4TaskWorkflowPanel.tsx'), 'utf8');
   const route = fs.readFileSync(path.join(__dirname, '../app/(crew)/wo-detail.tsx'), 'utf8');
   assert.match(panel, /fieldScope = detail && isFieldPointParent\(detail\) && isCrewResourceId\(detail.assignmentId\)/);
   assert.match(panel, /owner && detail && fieldScope \? <CrewFieldPointWorkflow/);
+  assert.match(sheet, /fieldScope = detail && isFieldPointParent\(detail\) && isCrewResourceId\(detail.assignmentId\)/);
+  assert.match(sheet, /owner && detail && fieldScope \? <CrewFieldPointWorkflow/);
   assert.match(panel, /failure.status === 403 \? <CrewFieldParentRejectionRecovery/);
   assert.match(route, /if \(recoveryScope\)[\s\S]*<CrewR4TaskWorkflowPanel[\s\S]*return <CrewInspectionTaskReadPanel/);
 });
@@ -508,6 +559,7 @@ test('FIELD screen offers assignment recovery instead of a new accept and keeps 
     '../../design-tokens': { warmColors: {}, spacing: {}, warmTypography: {} },
     '../../api/crewApi': f.dependencies['./crewApi'],
     '../../api/crewFieldPointOnline': f.open(),
+    './CrewTaskMeasurement': { CrewTaskMeasurement: 'Measurement' },
     '../../api/crewFieldDiscovery': { discoveryParentOpen: status => status === 'InProgress', discoveryError: () => 'Lỗi tải' },
   };
   const mod = { exports: {} };
@@ -526,4 +578,16 @@ test('FIELD screen offers assignment recovery instead of a new accept and keeps 
   const unavailableList = render({ status: 'InProgress', firstStartOriginId: f.uuid(19) });
   assert.ok(unavailableList.includes('Kiểm tra điểm vừa ghi'));
   assert.ok(!unavailableList.includes('Ghi nhận điểm mới'));
+  for (const source of [{ purpose: 'PostRepair', sourceKind: 'REPORTER' },
+    { purpose: 'Verification', sourceKind: 'FIELD_OBSERVATION', fieldDiscoveryId: f.uuid(7) }]) {
+    const task = { ...source, mode: 'MEASURE_ONLY', requiredMeasurementType: 1, status: 'InProgress', firstStartOriginId: f.uuid(19) };
+    const tree = () => CrewFieldPointWorkflow({ owner: f.owner, scope: f.scope, task });
+    const measurement = tree().children.find(child => child?.type === 'Measurement');
+    assert.equal(measurement.props.task, task);
+    assert.equal(measurement.props.scope, undefined);
+    assert.ok(!render(task).includes('Ghi nhận điểm mới'));
+    parentPending = 'start';
+    assert.ok(!tree().children.some(child => child?.type === 'Measurement'));
+    parentPending = undefined;
+  }
 });

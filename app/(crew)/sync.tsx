@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View, useColorScheme } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { CrewContentTransition, CrewPressable as Pressable } from '../../src/components/crew/CrewMotion';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -76,13 +76,14 @@ export default function CrewSyncScreen({ section = 'overview' }: { section?: Cre
 }
 function CrewSyncContent({ identity, section = 'overview' }: { identity: QueueIdentity; section?: CrewSyncSection }) {
   const router = useRouter();
-  const dark = useColorScheme?.() === 'dark';
   const [legacyError, setLegacyError] = useState<string | null>(null);
   const [db, setDb] = useState<SQLite.SQLiteDatabase | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [outboxRows, setOutboxRows] = useState<OutboxItem[]>([]);
   const [signedRows, setSignedRows] = useState<OfflineJournalRecord[]>([]);
+  const [signedRowsAvailable, setSignedRowsAvailable] = useState(false);
   const [storedTasks, setStoredTasks] = useState<CrewSyncTask[]>([]);
+  const [storedTasksAvailable, setStoredTasksAvailable] = useState(false);
   const [panelRefreshSignal, setPanelRefreshSignal] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const refreshInFlight = useRef(false);
@@ -130,7 +131,9 @@ function CrewSyncContent({ identity, section = 'overview' }: { identity: QueueId
     if (active()) {
       if (outbox.status === 'fulfilled' && outbox.value) setOutboxRows(outbox.value);
       if (signed.status === 'fulfilled') setSignedRows(signed.value);
+      setSignedRowsAvailable(signed.status === 'fulfilled');
       if (stored.status === 'fulfilled') setStoredTasks(stored.value);
+      setStoredTasksAvailable(stored.status === 'fulfilled');
       setLegacyError([outbox, signed, stored].some(result => result.status === 'rejected')
         ? 'Chưa đọc được toàn bộ hồ sơ. Dữ liệu vẫn được giữ trên máy.' : null);
       setLoaded(true);
@@ -173,92 +176,76 @@ function CrewSyncContent({ identity, section = 'overview' }: { identity: QueueId
     return { pendingCount: pending, rejectedCount: rejected, acceptedCount: accepted };
   }, [validTasks]);
 
-  const overviewTone = legacyError || rejectedCount > 0 ? 'danger' : !loaded || pendingCount > 0 ? 'pending' : 'success';
-  const emblemBg = overviewTone === 'danger'
-    ? (dark ? '#3d1c22' : '#fdecef')
-    : overviewTone === 'success'
-      ? (dark ? '#173322' : '#eaf7ee')
-      : colors.accentSubtle;
-  const emblemColor = overviewTone === 'danger'
-    ? colors.negative
-    : overviewTone === 'success'
-      ? colors.positive
-      : colors.accentText;
+  const metricsAvailable = storedTasksAvailable && validTasks.every(({ rows }) => rows !== null);
+  const reading = !loaded && !legacyError;
+  const overviewError = !!legacyError || (loaded && !metricsAvailable);
   const emblemIcon: React.ComponentProps<typeof MaterialIcons>['name'] =
-    overviewTone === 'danger' ? 'error-outline' : pendingCount > 0 ? 'cloud-upload' : 'cloud-done';
-  const overviewHeading = !loaded && !legacyError
+    overviewError || rejectedCount > 0 ? 'error-outline' : pendingCount > 0 ? 'cloud-upload' : 'cloud-done';
+  const overviewHeading = reading
     ? 'Đang đọc hàng đợi…'
-    : legacyError
+    : overviewError
       ? 'Chưa đọc đủ dữ liệu'
       : rejectedCount > 0
         ? 'Có hồ sơ cần kiểm tra'
         : pendingCount > 0
           ? 'Có hồ sơ chờ xử lý'
           : 'Hàng đợi trống';
-  const overviewNote = !loaded && !legacyError
+  const overviewNote = reading
     ? 'Đang đọc gói nhiệm vụ và hồ sơ đã lưu trên thiết bị.'
-    : legacyError
+    : overviewError
       ? 'Dữ liệu trên thiết bị vẫn được giữ nguyên. Bấm Tải lại để đọc lại.'
       : rejectedCount > 0
         ? 'Có kết quả bị máy chủ từ chối. Mở nhiệm vụ bên dưới để xem lý do và xử lý.'
         : pendingCount > 0
           ? 'Hồ sơ được lưu trên thiết bị. Mở nhiệm vụ bên dưới để gửi hoặc đối soát biên nhận.'
-          : 'Chưa có hồ sơ R4 đang chờ gửi. Mở Công việc để nhận và xử lý nhiệm vụ.';
+          : 'Không có hồ sơ đang chờ hoặc cần xử lý.';
 
   return (
     <SafeAreaScreen appearance="crew" scroll header={<AppHeader title={SECTION_TITLES[section]} subtitle={section === 'overview' ? 'Hàng đợi trên thiết bị' : ''} showBack={section !== 'overview'} fallbackRoute={CREW_SYNC} />}>
       <CrewContentTransition ready>
+        <View style={styles.titleRow}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Tải lại trạng thái đồng bộ"
+            accessibilityState={{ busy: refreshing, disabled: refreshing }} disabled={refreshing} style={styles.refresh} onPress={refresh}>
+            {refreshing ? <ActivityIndicator size="small" color={colors.brandGold} /> : <MaterialIcons name="refresh" size={20} color={colors.brandGold} />}
+            <Text style={styles.label}>{refreshing ? 'Đang đọc…' : 'Tải lại'}</Text>
+          </Pressable>
+        </View>
         {section === 'overview' ? (
-          <Card style={styles.overviewCard}>
-            <View style={styles.overviewTop}>
-              <View style={[styles.syncEmblem, { backgroundColor: emblemBg }]}>
-                {!loaded && !legacyError ? (
+          <View style={styles.overview}>
+            <View style={styles.summaryTop}>
+              <View style={styles.syncEmblem}>
+                {reading ? (
                   <ActivityIndicator color={colors.accentText} />
                 ) : (
-                  <MaterialIcons name={emblemIcon} size={32} color={emblemColor} />
+                  <MaterialIcons name={emblemIcon} size={28} color={overviewError ? colors.negative : colors.accentText} />
                 )}
               </View>
-              <View style={styles.overviewBody}>
-                <Text accessibilityLiveRegion="polite" accessibilityRole="header" style={styles.overviewTitle}>
-                  {overviewHeading}
-                </Text>
-                <Text style={styles.caption}>{overviewNote}</Text>
-              </View>
-              <Pressable accessibilityRole="button" accessibilityLabel="Tải lại trạng thái đồng bộ"
-                accessibilityState={{ busy: refreshing, disabled: refreshing }} disabled={refreshing} style={styles.refresh} onPress={refresh}>
-                {refreshing ? <ActivityIndicator size="small" color={colors.brandGold} /> : <MaterialIcons name="refresh" size={20} color={colors.brandGold} />}
-                <Text style={styles.label}>{refreshing ? 'Đang đọc…' : 'Tải lại'}</Text>
-              </Pressable>
+              <Text accessibilityLiveRegion="polite" accessibilityRole="header" style={styles.summaryTitle}>
+                {overviewHeading}
+              </Text>
             </View>
-            <View style={styles.metricRow}>
-              <View style={styles.metricCell}>
-                <Text style={styles.metricValue}>{loaded ? pendingCount : '—'}</Text>
-                <Text style={styles.caption}>Đang chờ</Text>
+            <Text style={styles.caption}>{overviewNote}</Text>
+            <View style={styles.summaryBottom}>
+              <View style={styles.metric}>
+                <Text style={styles.metricValue}>{metricsAvailable ? pendingCount : '–'}</Text>
+                <Text style={styles.caption}>Đang chờ xử lý</Text>
               </View>
-              <View style={styles.metricCell}>
-                <Text style={[styles.metricValue, rejectedCount > 0 && styles.metricError]}>{loaded ? rejectedCount : '—'}</Text>
+              <View style={styles.metric}>
+                <Text style={[styles.metricValue, metricsAvailable && rejectedCount > 0 && styles.metricError]}>{metricsAvailable ? rejectedCount : '–'}</Text>
                 <Text style={styles.caption}>Cần xử lý</Text>
               </View>
-              <View style={styles.metricCell}>
-                <Text style={styles.metricValue}>{loaded ? acceptedCount : '—'}</Text>
+              <View style={styles.metric}>
+                <Text style={styles.metricValue}>{metricsAvailable ? acceptedCount : '–'}</Text>
                 <Text style={styles.caption}>Đã nhận</Text>
               </View>
             </View>
-          </Card>
-        ) : (
-          <View style={styles.titleRow}>
-            <Pressable accessibilityRole="button" accessibilityLabel="Tải lại trạng thái đồng bộ"
-              accessibilityState={{ busy: refreshing, disabled: refreshing }} disabled={refreshing} style={styles.refresh} onPress={refresh}>
-              {refreshing ? <ActivityIndicator size="small" color={colors.brandGold} /> : <MaterialIcons name="refresh" size={20} color={colors.brandGold} />}
-              <Text style={styles.label}>{refreshing ? 'Đang đọc…' : 'Tải lại'}</Text>
-            </Pressable>
           </View>
-        )}
+        ) : null}
 
         {['overview', 'queue', 'downloads'].includes(section) ? <Card style={styles.support}>
-          <Text style={styles.sectionTitle}>Nhiệm vụ R4 đã lưu</Text>
-          <Text style={styles.caption}>Mở nhiệm vụ để kiểm tra tệp và đối soát tiến độ đồng bộ.</Text>
-          {!loaded && !legacyError ? (
+          <Text style={styles.sectionTitle}>Nhiệm vụ đã lưu</Text>
+          <Text style={styles.caption}>Mở nhiệm vụ để xem tệp và hồ sơ trên máy.</Text>
+          {reading ? (
             <View style={styles.loadingRow}>
               <ActivityIndicator size="small" color={colors.brandGold} />
               <Text style={styles.caption}>Đang đọc gói nhiệm vụ trên thiết bị…</Text>
@@ -290,7 +277,7 @@ function CrewSyncContent({ identity, section = 'overview' }: { identity: QueueId
                 const recoveryScope = JSON.stringify([bundle.task.assignmentId, bundle.snapshotId, bundle.round, rowKey]);
                 router.push({ pathname: CREW_WO_DETAIL, params: { projectId: task.projectId, id: task.id, recoveryScope } });
               }}>
-                <MaterialIcons name="description" size={20} color={colors.secondary} />
+                <View style={styles.supportIcon}><MaterialIcons name="description" size={22} color={colors.accentText} /></View>
                 <View style={styles.rowBody}>
                   <Text style={styles.label}>{draftRowLabel(rowKey, index)}</Text>
                   <Text style={styles.caption}>{status} · Vòng {bundle.round}</Text>
@@ -300,16 +287,18 @@ function CrewSyncContent({ identity, section = 'overview' }: { identity: QueueId
             })}
             </View>;
           })}
-          {loaded && !validTasks.length ? <Text style={styles.caption}>Chưa có gói nhiệm vụ R4 trên thiết bị.</Text> : null}
+          {storedTasksAvailable && !validTasks.length ? <Text style={styles.caption}>Chưa có nhiệm vụ lưu trên thiết bị.</Text> : null}
         </Card> : null}
         {section === 'overview' || section === 'drafts' ? <CrewLocalDraftPanel identity={identity} refreshSignal={panelRefreshSignal} overview={section === 'overview'} /> : null}
         {section === 'device' ? <Card style={styles.support}>
           <Text style={styles.sectionTitle}>Nhật ký đã lưu</Text>
-          <Text style={styles.caption}>Đăng ký thiết bị và ký hồ sơ trong chi tiết nhiệm vụ R4.</Text>
-          <Text style={styles.caption}>{signedRows.length} mục nhật ký trên thiết bị</Text>
+          <Text style={styles.caption}>Đăng ký thiết bị và ký hồ sơ trong chi tiết nhiệm vụ.</Text>
+          {reading ? <Text style={styles.caption}>Đang đọc nhật ký…</Text> : null}
+          {signedRowsAvailable ? <Text style={styles.caption}>{signedRows.length} mục nhật ký trên thiết bị</Text> : null}
         </Card> : null}
         {section === 'legacy' || (section === 'overview' && (outboxRows.length > 0 || signedRows.length > 0)) ? <Card style={styles.support}>
           <Text style={styles.sectionTitle}>Hỗ trợ và khôi phục</Text>
+          {section === 'legacy' && reading ? <Text style={styles.caption}>Đang đọc lịch sử trên thiết bị…</Text> : null}
           {outboxRows.length > 0 || signedRows.length > 0 ? <>
             {section === 'overview' ? <Pressable accessibilityRole="button" accessibilityLabel="Hồ sơ cũ cần đối soát"
               style={styles.supportRow} onPress={() => { if (active()) router.push({pathname: CREW_SYNC_DETAILS, params: {section: 'legacy'}}); }}>
@@ -332,7 +321,7 @@ function CrewSyncContent({ identity, section = 'overview' }: { identity: QueueId
                   row.phase === 'PREPARED' ? 'Đã chuẩn bị trên máy' : crewQueueStateLabel(row.phase)}</Text>
               </View>)}
             </View> : null}
-          </> : section === 'legacy' && !legacyError ? <Text style={styles.caption}>Chưa có hồ sơ cũ cần đối soát.</Text> : null}
+          </> : section === 'legacy' && loaded && !legacyError ? <Text style={styles.caption}>Chưa có hồ sơ cũ cần đối soát.</Text> : null}
         </Card> : null}
         {legacyError ? <View style={styles.sessionNotice}>
           <MaterialIcons name="error-outline" size={20} color={colors.negative} />
@@ -346,19 +335,18 @@ function CrewSyncContent({ identity, section = 'overview' }: { identity: QueueId
 const styles = StyleSheet.create({
   sessionNotice: { padding: spacing.md, flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg },
   sessionText: { ...typography.bodyMd, color: colors.secondary, flex: 1 },
-  overviewCard: { gap: spacing.md, borderRadius: 22, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, marginBottom: spacing.md },
-  overviewTop: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
-  syncEmblem: { width: 64, height: 64, borderRadius: 22, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
-  overviewBody: { flex: 1, minWidth: 140, gap: 4 },
-  overviewTitle: { ...typography.titleLg, color: colors.neutral, letterSpacing: -0.4 },
-  metricRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  metricCell: { flex: 1, minWidth: 84, padding: spacing.sm, gap: 2, borderRadius: radius.md, backgroundColor: colors.shell },
+  overview: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, padding: spacing.md, borderRadius: radius.lg, gap: spacing.md, marginBottom: spacing.lg },
+  summaryTop: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  summaryTitle: { ...typography.titleLg, color: colors.neutral, flex: 1, minWidth: 0 },
+  syncEmblem: { width: 54, height: 54, alignItems: 'center', justifyContent: 'center', borderRadius: radius.lg, backgroundColor: colors.accentSubtle },
+  summaryBottom: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  metric: { flex: 1, minWidth: 76, padding: spacing.sm, gap: spacing.xs, borderRadius: radius.md, backgroundColor: colors.surfaceAlt },
   metricValue: { ...typography.titleLg, color: colors.neutral, fontVariant: ['tabular-nums'] },
   metricError: { color: colors.negative },
   loadingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xs },
   titleRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center', justifyContent: 'flex-end', marginBottom: spacing.sm },
   refresh: { minWidth: 48, minHeight: 48, flexDirection: 'row', gap: spacing.xs, paddingHorizontal: spacing.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
-  support: { gap: spacing.sm, borderRadius: 22, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, marginBottom: spacing.md },
+  support: { gap: spacing.sm, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, marginBottom: spacing.md },
   supportIcon: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: radius.lg, backgroundColor: colors.accentSubtle },
   sectionTitle: { ...typography.titleMd, color: colors.neutral },
   supportRow: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm },

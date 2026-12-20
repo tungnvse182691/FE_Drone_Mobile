@@ -20,6 +20,14 @@ export const CREW_R4_TASK_KINDS = {
 } as const satisfies Record<CrewR4TaskKind, { label: string; icon: string; background: string; foreground: string }>;
 
 export function crewTaskKindPresentation(task: Pick<CrewTask, 'rawMode' | 'title'>) {
+  if (task.rawMode === 'MEASURE_ONLY') {
+    const kind = CREW_R4_TASK_KINDS.MEASURE;
+    return { ...kind, title: kind.label, label: 'Chỉ đo kiểm' };
+  }
+  if (task.rawMode === 'CONDITIONAL_FT') {
+    const label = 'Sửa chữa nhanh có điều kiện';
+    return { ...CREW_R4_TASK_KINDS.NORMAL, label, title: label };
+  }
   // The M01 list adapter keeps the original kind in rawMode.
   if (Object.prototype.hasOwnProperty.call(CREW_R4_TASK_KINDS, task.rawMode)) {
     const kind = CREW_R4_TASK_KINDS[task.rawMode as CrewR4TaskKind];

@@ -46,6 +46,7 @@ function readModules(apiClient, queue, extra = []) {
   const boundary = new Map([
     ['src/api/client.ts', { apiClient, bareClient: apiClient }],
     ['src/offline/upload-queue.ts', queue],
+    ['src/api/operatorOfflineCache.ts', { rememberSurveyWork: async () => {} }],
     ['src/api/crewAssignmentAuthority.ts', { crewAssignmentEndRevision: () => 0, isCrewAssignmentEnded: () => false }],
     ['src/api/authRateLimit.ts', {}], ['src/api/reporterOtp.ts', {}],
     ['src/api/evidencePreviewTransport.ts', {}], ['src/api/evidencePreviewFiles.ts', {}],
@@ -619,4 +620,29 @@ test('Reporter API-215 → API-217 projects only the current publication and pro
     ['GET', detailUrl, undefined, undefined], ['GET', detailUrl, undefined, undefined],
   ]);
   assert.ok(calls.every(call => call.config.signal === signal));
+});
+
+test('Survey sync isolates recovery by session and retires the task only after a dataset receipt', async t => {
+  const f = surveyDatasetFixture(t);
+  const list = (scope = f.input) => f.load().listSurveyRecovery(scope.scopeKey, scope.isCurrent).then(structuredClone);
+  const { ref } = await f.load().uploadSurveyFile(f.input, surveyFile('SURVEY_VIDEO', 'video.mp4', 1));
+  // A selected but omitted SRT must not reopen a task with a valid MP4-only receipt.
+  await f.load().uploadSurveyFile(f.input, surveyFile('TELEMETRY', 'optional.srt', 2));
+  assert.deepEqual(await list(f.scoped('other')), []);
+  assert.deepEqual(await list(), [{ projectId: project, taskId: task, state: 'UPLOAD' }]);
+  f.verified();
+  f.loss.add('submit');
+  await assert.rejects(f.load().submitSurveyDataset(f.input, { files: [ref], recordedAt: asOf, deviceId: surveyId(13), etag }), /lost submit/);
+  assert.deepEqual(await list(), [{ projectId: project, taskId: task, state: 'UNKNOWN_OUTCOME' }]);
+  await f.load().submitSurveyDataset(f.input);
+  assert.deepEqual(await list(), []);
+  await assert.rejects(list({ ...f.input, isCurrent: () => false }), /session/);
+});
+
+test('Survey detail rejects a self-referencing supplement', async () => {
+  const { apiClient } = readOnlyTransport(new Map([['/survey-tasks/' + task, () => ({
+    data: { id: task, projectId: project, operatorId: actor, status: 'ACCEPTED', supplementTaskId: task }, headers: { etag },
+  })]]));
+  const api = readModules(apiClient)('src/api/droneApi.ts');
+  await assert.rejects(api.getOperatorSurveyTaskDetailReal({ actorId: actor, isCurrent: () => true }, project, task), /scope/);
 });

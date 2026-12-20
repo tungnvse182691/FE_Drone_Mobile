@@ -578,6 +578,7 @@ test('G07 FastTrack screen resumes local START and FINISH, then opens the saved 
  const mount=()=>{
   const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',
    props:{identity,projectId:project,taskId:task},modules:{
+    './CrewOfflineEvidence':{CrewOfflineEvidence:'CrewOfflineEvidence'},
     '../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},
     '../../offline/upload-queue':{sameQueueIdentity:()=>true},
     '../../api/crewOfflineField':{discoveryRequiresOnlineStart,readOfflineCrewTask:async()=>({snapshot,facts:{status:'InProgress',repair:f.ctx}})},
@@ -599,9 +600,11 @@ test('G07 FastTrack screen resumes local START and FINISH, then opens the saved 
  assert.ok(ui.nodes().some(n=>n.props.title==='Kết thúc thi công'));ui.unmount();
  ui=mount();await ui.flush();
  ui.press('Kết thúc thi công');await ui.flush();
- ui.press('Mở ảnh sau sửa');
- assert.equal(ui.nav.at(-1).pathname,'/(crew)/field-review');
- assert.equal(ui.nav.at(-1).params.signed,'1');ui.unmount();
+ ui.press('Mở ảnh sau sửa');await ui.flush();
+ const editor=ui.nodes().find(n=>n.type==='CrewOfflineEvidence');
+ assert.ok(editor);
+ assert.deepEqual([editor.props.projectId,editor.props.taskId,editor.props.snapshotId],[project,task,snapshot.id]);
+ assert.equal(editor.props.identity,identity);ui.unmount();
  draft={...draft,captures:[...draft.captures,{purpose:'AFTER',verified:true,upload:{status:'VERIFIED',fileId:'after'}}]};
  ui=mount();await ui.flush();
  ui.press('Ký và lưu hồ sơ');await ui.flush();ui.press('Mở hồ sơ trong Đồng bộ');

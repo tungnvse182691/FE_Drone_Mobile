@@ -7,6 +7,7 @@ export interface OperatorSurveyTask {
   projectId: string;
   operatorId: string;
   status: string;
+  supplementTaskId?: string | null;
   version?: string | null;
   projectName?: string | null;
   dueAt?: string | null;
@@ -41,9 +42,11 @@ function assertCurrentSurveyRead(authority: OperatorSurveyReadAuthority) {
   if (!authority.isCurrent() || !surveyId(authority.actorId)) throw new Error('survey_task_read_superseded');
 }
 
-function validateSurveyTask(task: OperatorSurveyTask, actorId: string) {
+export function validateSurveyTask(task: OperatorSurveyTask, actorId: string) {
   if (!surveyId(task?.id) || !surveyId(task.projectId) || !surveyId(task.operatorId) ||
     task.operatorId.toLowerCase() !== actorId.toLowerCase() || typeof task.status !== 'string' || !task.status.trim() ||
+    (task.supplementTaskId != null && (!surveyId(task.supplementTaskId) ||
+      task.supplementTaskId.toLowerCase() === task.id.toLowerCase())) ||
     (task.projectName != null && typeof task.projectName !== 'string') ||
     (task.dueAt != null && typeof task.dueAt !== 'string')) throw new Error('survey_task_scope_invalid');
 }
@@ -58,7 +61,7 @@ export async function listOperatorSurveyTasksReal(
     signal,
   }).finally(() => assertCurrentSurveyRead(authority));
   const page = response.data;
-  if (!Array.isArray(page?.items) || (page.nextCursor !== null && (typeof page.nextCursor !== 'string' || !page.nextCursor))) {
+  if (!Array.isArray(page?.items) || (page.nextCursor !== null && (typeof page.nextCursor !== 'string' || !page.nextCursor.trim()))) {
     throw new Error('survey_task_page_invalid');
   }
   for (const task of page.items) validateSurveyTask(task, authority.actorId);

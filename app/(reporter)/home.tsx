@@ -21,10 +21,8 @@ import {
   reporterReportsOptions,
   reportItemsFromPages,
   canShowReportPages,
-  getReporterProgressReal,
 } from '../../src/api/reporterApi';
 import { deriveHomeReportProgress, summarizeReporterReports } from '../../src/api/reporterProgress';
-import { useReporterListProgress } from '../../src/hooks/useReporterListProgress';
 import { passwordSessionIdentity } from '../../src/api/authApi';
 import { isReporterSession } from '../../src/api/uploads';
 import { Button } from '../../src/components/Button';
@@ -34,7 +32,6 @@ import {
   REPORTER_REPORT,
   REPORTER_TRACK,
   REPORTER_REPORT_DETAIL,
-  REPORTER_REPORT_SUPPLEMENT,
 } from '../../src/constants/routes';
 
 export default function ReporterHomeScreen() {
@@ -54,45 +51,19 @@ export default function ReporterHomeScreen() {
   const name = enabled ? user?.full_name?.trim().split(/\s+/).at(-1) : undefined;
   const date = new Date().toLocaleDateString('vi-VN', { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
   const activeEmail = enabled ? user?.phone_or_email : null;
-  const { byId: progressById, pending: progressPending, failed: progressFailed, reload } =
-    useReporterListProgress(enabled ? scope : null, reports, getReporterProgressReal);
   const refresh = useCallback(() => {
     if (!enabled) return;
-    reload();
     void refetch();
-  }, [enabled, reload, refetch]);
+  }, [enabled, refetch]);
   useFocusEffect(refresh);
 
-  const summary = useMemo(() => summarizeReporterReports(reports, progressById), [reports, progressById]);
+  const summary = useMemo(() => summarizeReporterReports(reports, {}), [reports]);
   const reportIds = useMemo(() => reports.map((item) => item.id), [reports]);
-  const summaryReady = enabled && !query.isPending && !query.isError && !query.hasNextPage &&
-    !progressPending && !progressFailed;
+  const summaryReady = enabled && !query.isPending && !query.isError && !query.hasNextPage;
   const statusesKnown = summary.unknownStatusCount === 0;
-  const canOpenSupplement = enabled && (summary.needsSupplementCount > 0 || !summaryReady);
-  const overviewMessage = progressPending ? 'Đang tải tiến độ phản ánh…'
-    : progressFailed ? 'Chưa tải được tiến độ của một số phản ánh.'
-    : summaryReady && !statusesKnown ? 'Chưa xác định trạng thái của một số phản ánh.'
+  const overviewMessage = summaryReady && !statusesKnown ? 'Chưa xác định trạng thái của một số phản ánh.'
     : 'Xem tất cả phản ánh để tải thêm tiến độ.';
 
-  const openSupplementShortcut = useCallback(() => {
-    if (summaryReady && summary.supplementReports.length === 1) {
-      const target = summary.supplementReports[0];
-      router.push({
-        pathname: REPORTER_REPORT_SUPPLEMENT,
-        params: {
-          reportId: target.report.id,
-          supplementRequestId: target.requestId,
-        },
-      });
-      return;
-    }
-    if (canOpenSupplement) {
-      router.push({
-        pathname: REPORTER_TRACK,
-        params: { filter: 'supplement' },
-      });
-    }
-  }, [router, summary.supplementReports, summaryReady, canOpenSupplement]);
 
   const recoveryScope = useReporterDraftScope();
   const [history, setHistory] = useState<{ scope: string; rows: HistoricalReporterCommand[] } | null>(null);
@@ -124,7 +95,7 @@ export default function ReporterHomeScreen() {
     try {
       const result = await openHistoricalReporterCommand(id, current);
       if (result.isCurrent()) router.push(result.kind === 'supplement'
-        ? { pathname: '/(reporter)/report-supplement', params: { reportId: result.reportId! } }
+        ? { pathname: '/(reporter)/report-supplement', params: { reportId: result.reportId!, intent: 'voluntary' } }
         : REPORTER_REPORT);
     } catch {
       if (current()) setHistoryMessage({ scope: recoveryScope.key, text: 'Chưa kiểm tra được lúc này. Nội dung và ảnh vẫn được giữ trên máy. Hãy thử lại sau.' });
@@ -164,14 +135,13 @@ export default function ReporterHomeScreen() {
                 <Pressable
                   testID="reporter-stat-supplement"
                   accessibilityRole="button"
-                  accessibilityLabel={`Cần bổ sung: ${summary.needsSupplementCount}`}
-                  disabled={summary.needsSupplementCount === 0}
-                  onPress={openSupplementShortcut}
-                  style={({ pressed }) => [overview.statCell, pressed && styles.pressed, summary.needsSupplementCount === 0 && styles.statDisabled]}
+                  accessibilityLabel="Cần bổ sung: chưa xác định"
+                  disabled
+                  style={[overview.statCell, styles.statDisabled]}
                 >
                   <View style={overview.statMetric}>
                     <MaterialIcons name="warning-amber" size={16} color={colors.attention} />
-                    <Text style={overview.statCount}>{summary.needsSupplementCount}</Text>
+                    <Text style={overview.statCount}>—</Text>
                   </View>
                   <Text style={overview.statLabel}>Cần bổ sung</Text>
                 </Pressable>
@@ -221,23 +191,17 @@ export default function ReporterHomeScreen() {
         <Pressable
           testID="reporter-action-supplement"
           accessibilityRole="button"
-          accessibilityLabel={summaryReady && !canOpenSupplement ? 'Bổ sung (chưa có yêu cầu bổ sung)' : 'Bổ sung phản ánh'}
-          accessibilityState={{ disabled: !canOpenSupplement }}
-          disabled={!canOpenSupplement}
-          onPress={openSupplementShortcut}
+          accessibilityLabel="Bổ sung (chưa xác định yêu cầu)"
+          accessibilityState={{ disabled: true }}
+          disabled
           style={({ pressed }) => [
             styles.quickAction,
             pressed && styles.actionPressed,
-            !canOpenSupplement && styles.shortcutDisabled,
+            styles.shortcutDisabled,
           ]}
         >
           <MaterialIcons name="warning-amber" size={19} color={colors.onSurface} />
           <Text style={[typography.labelLg, styles.quickActionLabel]}>Bổ sung</Text>
-          {summaryReady && summary.needsSupplementCount > 0 ? (
-            <View style={styles.countBadge} testID="reporter-supplement-badge">
-              <Text style={[typography.caption, styles.countBadgeText]}>{summary.needsSupplementCount}</Text>
-            </View>
-          ) : null}
         </Pressable>
       </View>
 
@@ -320,7 +284,7 @@ export default function ReporterHomeScreen() {
         <View style={styles.reportList}>
           {reports.slice(0, 3).map((report) => {
             const reportCode = readPm13Code(report.reportCode);
-            const itemProgress = deriveHomeReportProgress(report, progressById[report.id] ?? null);
+            const itemProgress = deriveHomeReportProgress(report);
             const progressColor = progressColors[itemProgress.tone];
             return (
             <AnimatedPressable

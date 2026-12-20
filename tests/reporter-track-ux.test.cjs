@@ -152,7 +152,7 @@ for(const status of [401,403,404])test(`list/detail hide stale content on ${stat
  for(const file of ['track','report-detail']){
   const {s}=fixture(file,{isError:true,error:{response:{status}},isFetchNextPageError:true});
   assert.doesNotMatch(text(s),/Nứt tấm|Đã phân tuyến/);assert.equal(cards(s).length,0);
-  assert.ok(!s.nodes().some(n=>n.props.title==='Bổ sung thông tin'));s.unmount();
+  assert.ok(!s.nodes().some(n=>n.props.title==='Bổ sung theo yêu cầu'));s.unmount();
  }
 });
 test('transient next-page failure retains authorized loaded cards and retry',async()=>{
@@ -197,16 +197,17 @@ test('Detail scopes public status, AFTER evidence and Supplement to the requeste
   publicStatus:'REPAIRED',afterPhotoIds:['wrong-photo'],supplementRequest:{requestId:'foreign-request'}})});
  assert.match(text(f.s),/Chưa xác định/);
  assert.doesNotMatch(text(f.s),/Đã sửa xong|Ảnh hoàn công/);
- assert.ok(!f.s.nodes().some(n=>n.props.title==='Bổ sung thông tin'||n.props.title==='Bổ sung theo yêu cầu'));
+ assert.ok(f.s.nodes().some(n=>n.props.title==='Bổ sung thông tin'));
+ assert.ok(!f.s.nodes().some(n=>n.props.title==='Bổ sung theo yêu cầu'));
  f.s.unmount();
 });
-test('Detail keeps a W09 notice visible but offers the CTA only with valid M12 authority',()=>{
+test('Detail ignores unrelated legacy progress and requires a strong report version',()=>{
  const m13=progress({supplementRequest:{requestId:'own-request',reasonCode:'UNCLEAR_PHOTO'}});
- for(const [routingStatus,etag,allowed] of [['UNASSIGNED','"v1"',true],['ASSIGNED','"v1"',false],['UNASSIGNED','',false]]){
+ for(const [routingStatus,etag,allowed] of [['UNASSIGNED','"v1"',true],['ASSIGNED','"v1"',true],['UNASSIGNED','',false],['ASSIGNED','W/"v1"',false],[null,'"v1"',false]]){
   const {s}=fixture('report-detail',{data:{report:report({routingStatus}),etag}},{data:m13});
-  assert.ok(s.nodes().some(n=>n.props.testID==='w09-supplement-banner'));
-  assert.equal(s.nodes().some(n=>n.props.title==='Bổ sung theo yêu cầu'),allowed);
-  assert.ok(!s.nodes().some(n=>n.props.title==='Bổ sung thông tin'));
+  assert.ok(!s.nodes().some(n=>n.props.testID==='w09-supplement-banner'));
+  assert.equal(s.nodes().some(n=>n.props.title==='Bổ sung thông tin'),allowed);
+  assert.ok(!s.nodes().some(n=>n.props.title==='Bổ sung theo yêu cầu'));
   s.unmount();
  }
 });
@@ -229,13 +230,14 @@ test('real API215 pagination and late results stay in their original query parti
 });
 test('detail presents only published BE updates and retains supplement/evidence context',async()=>{
  const update={id:'publication-id',summary:'Ban quản lý đã công bố thông tin khảo sát',publishedAt:'2026-11-12T04:00:00Z',evidenceIds:['public-evidence']};
- const f=fixture('report-detail',{data:{etag:'"v1"',report:report({routingStatus:'UNASSIGNED',publicUpdates:[update],supplements:[{id:'s',description:'Bổ sung vị trí',createdAt:'2026-11-12T04:00:00Z'}]})}},{data:progress()});
+ const f=fixture('report-detail',{data:{etag:'"v1"',report:report({routingStatus:'UNASSIGNED',repairProgress:null,publicUpdates:[update],supplements:[{id:'s',description:'Bổ sung vị trí',createdAt:'2026-11-12T04:00:00Z'}]})}});
  assert.match(text(f.s),/Cập nhật từ Ban quản lý dự án/);assert.match(text(f.s),/Công bố lúc/);
  const descriptions=f.s.nodes().filter(n=>typeof n.type==='function'&&n.type.name==='ExpandableDescription');
  assert.deepEqual(descriptions.map(n=>n.props.value),['Nứt tấm bê tông gần cầu','Bổ sung vị trí',update.summary]);
  const preview=f.s.nodes().find(n=>n.props.publication);
  assert.equal(preview.props.publication.id,update.id);assert.equal(preview.props.reportId,id);assert.equal(preview.props.evidenceId,'public-evidence');
- await f.s.press('Bổ sung thông tin');assert.equal(f.s.nav[0].params.reportId,id);
+ assert.equal(f.configs.some(config=>config.queryKey[0]==='reporter-progress-m13'),false);
+ assert.equal(f.s.nodes().some(node=>node.props.title==='Bổ sung theo yêu cầu'),false);
  const before=f.refreshes();f.s.nodes().find(n=>n.type==='ReporterHeader').props.rightAction.props.onPress();assert.equal(f.refreshes(),before+1);f.s.unmount();
  const empty=fixture('report-detail');assert.doesNotMatch(text(empty.s),/Cập nhật từ Ban quản lý dự án|Công bố lúc/);empty.s.unmount();
 });
@@ -254,7 +256,7 @@ test('Track clears the withdrawn public status even when publication history say
   publicUpdates:[{id:'old',summary:'Đã nghiệm thu',publishedAt:'2026-11-13T09:30:00Z',evidenceIds:[]}]});
  const f=fixture('track',{data:trackData(r)});
  assert.match(text(f.s),/Đã sửa xong/);
- r.publicStatus=undefined;f.s.render();
+ r.publicStatus=undefined;r.repairProgress=null;f.s.render();
  assert.match(text(f.s),/Chưa xác định/);assert.doesNotMatch(text(f.s),/Đã sửa xong|Đã nghiệm thu/);f.s.unmount();
 });
 for(const [publicStatus,repairProgress] of [[null,null],[undefined,undefined],
@@ -290,3 +292,10 @@ for(const [publicStatus,repairProgress] of [[null,null],[undefined,undefined],
   });
  }
 }
+
+test('Track keeps published repairs separate from report status and ignores invalid dates',()=>{
+ const {s,result}=fixture('track',{data:trackData(report({repairProgress:{status:'ACCEPTED',publishedAt:'2026-11-12T03:00:00Z'}}))});
+ assert.match(text(s),/Đã nghiệm thu/);assert.match(text(s),/Chưa xác định/);
+ result.data=trackData(report({repairProgress:{status:'ACCEPTED',publishedAt:'bad'}}));s.render();
+ assert.doesNotMatch(text(s),/Đã nghiệm thu/);s.unmount();
+});

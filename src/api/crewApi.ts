@@ -417,7 +417,9 @@ export function collectCrewAssignments(pages: Pick<InspectionTaskPageResponseDto
   }
   return [...items.values()];
 }
-export function crewInboxOptions(scope: string, detailContext?: { actorId: string; assertCurrent: () => void }, query: CrewListQuery = {},
+type CrewInboxReadContext = { actorId: string; assertCurrent: () => void; exactTaskIdentitySearch?: boolean };
+
+export function crewInboxOptions(scope: string, detailContext?: CrewInboxReadContext, query: CrewListQuery = {},
   trace?: import('../utils/crewTaskOpenTrace').CrewTaskOpenTrace) {
   const { filters, validationMessage } = inspectCrewListQuery(query);
   return {
@@ -603,7 +605,7 @@ export interface CrewRepairReview {
 
 /** Current API-080 authority only; task status alone never authorizes a repair revision. */
 export function repairSupplementBlock(task: FieldTaskViewFact, etag: string, actorId: string): string | null {
-  const block=normalRepairBlock(task,etag,actorId,'bootstrap');
+  const block=repairExecutionBlock(task,etag,actorId,'bootstrap');
   if(block)return block;
   const ctx=task.repairContext!,attempt=ctx.attempt;
   if(ctx.status!=='Submitted'||ctx.finalDecision!=null||task.purpose!=='PostRepair'||
@@ -664,7 +666,7 @@ export function repairExecutionBlock(task: FieldTaskViewFact, etag: string, acto
     return context.status === 'InProgress' && task.purpose === 'PostRepair' &&
       task.status === (capability === 'attempt' ? 'Submitted' : 'InProgress') ? null : 'Chưa đủ mốc thi công và hồ sơ sau sửa để thực hiện bước này.';
   }
-  return 'Bổ sung sửa chữa nhanh chưa được mở.';
+  return repairSupplementBlock(task,etag,actorId);
 }
 
 /** Inspect both durable row kind and payload kind; a FIELD alias cannot hide repair work. */
@@ -1092,9 +1094,22 @@ export async function listCrewInspectionTasksReal(
  * until a matching page is found; retain the real cursor for Load more. */
 export async function searchCrewTaskIdentityPage(
   cursor: string | null, limit = 50, signal: AbortSignal, query: CrewListQuery = {},
-  context?: { actorId: string; assertCurrent: () => void },
+  context?: CrewInboxReadContext,
 ): Promise<InspectionTaskPageResponseDto> {
   const filters = crewListQuery(query), term = filters.search?.toLowerCase();
+  if (context?.exactTaskIdentitySearch) {
+    const compact = term?.replaceAll('-', '') ?? '';
+    if (!term || (!isCrewResourceId(term) && !/^[a-f0-9]{32}$/.test(term))) {
+      return listCrewInspectionTasksReal(cursor, limit, signal, filters);
+    }
+    // The server searches TaskCode only. Match an exact task ID within one authorized
+    // page at a time so a UUID lookup has the same explicit pagination as the inbox.
+    const page = await listCrewInspectionTasksReal(cursor, limit, signal, { ...filters, search: undefined });
+    context.assertCurrent();
+    signal.throwIfAborted();
+    for (const item of page.items) validateCrewAssignment(item, context.actorId);
+    return { ...page, items: page.items.filter(item => item.id.replaceAll('-', '').toLowerCase() === compact) };
+  }
   if (!term || !/^[a-f0-9][a-f0-9-]{0,35}$/.test(term)) return listCrewInspectionTasksReal(cursor, limit, signal, filters);
   const seen = new Set<string>();
   if (cursor) seen.add(cursor);

@@ -13,9 +13,8 @@ import { colors as semanticColors, warmColors as colors, radius, spacing, warmTy
 import { crewNotificationPresentation, type CrewNoticeAppearance } from '../../src/components/crew/notificationPresentation';
 import { apiClient } from '../../src/api/client';
 import { isCrewResourceId } from '../../src/api/crewApi';
-import { classifyCrewR4Error } from '../../src/api/crewTaskR4Api';
-import { readCrewR4TaskAuthority } from '../../src/api/crewTaskR4AuthorityRead';
-import { CREW_ASSIGNMENT_ENDED } from '../../src/api/crewAssignmentAuthority';
+import { readAssignedCrewInspectionTask } from '../../src/api/crewInspectionTaskRead';
+import { CREW_ASSIGNMENT_ENDED, isCrewAssignmentEnded } from '../../src/api/crewAssignmentAuthority';
 import { markCrewAssignmentNoticeRead } from '../../src/api/crewAssignmentNotice';
 import { listNotifications, readNotificationTarget, type MobileNotificationTarget } from '../../src/api/notificationsApi';
 import { currentQueueIdentity, sameQueueIdentity, type QueueIdentity } from '../../src/offline/upload-queue';
@@ -34,14 +33,9 @@ const noticeVisuals: Record<CrewNoticeAppearance, { icon: React.ComponentProps<t
   general: { icon: 'notifications-none', accent: semanticColors.secondary, ink: semanticColors.secondary },
 };
 
-function isR4AssignmentEnded(error: unknown) {
-  const failure = classifyCrewR4Error(error);
-  return failure.status !== 401 && failure.code === 'assignment_revoked';
-}
-
 async function verifyNoticeTask(owner: QueueIdentity, target: MobileNotificationTarget) {
-  if (!isCrewResourceId(target.projectId) || !isCrewResourceId(target.taskId)) throw Error('crew_notice_target_invalid');
-  await readCrewR4TaskAuthority(owner, target.projectId, target.taskId);
+  if (target.kind !== 'crew-task' && target.kind !== 'crew-assignment-ended') throw Error('crew_notice_target_invalid');
+  await readAssignedCrewInspectionTask(owner, target.projectId, target.taskId);
 }
 
 export default function CrewNotifications() {
@@ -57,6 +51,9 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
   const selectedNotice = React.useRef<{ id: string } | null>(null);
   React.useEffect(() => () => { selectedNotice.current = null; }, []);
   const queryKey = ['crew-notifications', ...cacheScope];
+  const invalidateAssignmentList = (owner: QueueIdentity) => {
+    void client.invalidateQueries({ queryKey: ['crew-inbox', JSON.stringify([owner.scope, owner.environment])] });
+  };
   const feed = useInfiniteQuery({
     queryKey, enabled, retry: false, gcTime: 0, initialPageParam: null as string | null,
     queryFn: ({ pageParam }) => listNotifications(pageParam),
@@ -74,13 +71,11 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
       try {
         await verifyNoticeTask(owner, target);
       } catch (error) {
-        if (!isR4AssignmentEnded(error)) throw error;
+        if (!isCrewAssignmentEnded(error)) throw error;
         ended = true;
       }
       if (!sameQueueIdentity(owner)) throw Error('crew_notice_session_changed');
-      if (ended) {
-        void client.invalidateQueries({ queryKey: ['crew-r4-inbox', owner.scope, owner.environment] });
-      }
+      if (ended) invalidateAssignmentList(owner);
       return { target, ended };
     },
   });
@@ -89,10 +84,20 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
     onSuccess: () => { void client.invalidateQueries({ queryKey, exact: true }); },
   });
   const opening = useMutation({
-    mutationFn: async ({ target }: { selection: { id: string }; target: MobileNotificationTarget; openTrace?: string }) => {
+    mutationFn: async ({ selection, target }: { selection: { id: string }; target: MobileNotificationTarget; openTrace?: string }) => {
       const owner = currentQueueIdentity();
       if (!owner || owner.role !== 'REPAIR_CREW') throw Error('crew_notice_session_invalid');
-      await verifyNoticeTask(owner, target);
+      const fresh = await readNotificationTarget(selection.id);
+      if (selectedNotice.current !== selection || !sameQueueIdentity(owner) || !fresh ||
+          fresh.kind !== target.kind || fresh.projectId !== target.projectId || fresh.taskId !== target.taskId) {
+        throw Error('crew_notice_target_changed');
+      }
+      try {
+        await verifyNoticeTask(owner, fresh);
+      } catch (error) {
+        if (isCrewAssignmentEnded(error) && sameQueueIdentity(owner)) invalidateAssignmentList(owner);
+        throw error;
+      }
       return owner;
     },
     onSuccess: (owner, { selection, target, openTrace }) => {
@@ -104,7 +109,7 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
   const active = items.find(item => item.id === selected);
   const target = detail.isSuccess ? detail.data.target : null;
   const isEndedNotice = target?.kind === 'crew-assignment-ended';
-  const openingDenied = isR4AssignmentEnded(opening.error);
+  const openingDenied = isCrewAssignmentEnded(opening.error);
   const assignmentEnded = detail.data?.ended === true || openingDenied;
   const canOpenTask = target && !assignmentEnded && (target.kind === 'crew-task' || isEndedNotice);
   return <SafeAreaScreen appearance="crew" scroll header={<AppHeader title="Thông báo" subtitle="" showBack fallbackRoute={CREW_TASKS} />}>
@@ -163,9 +168,9 @@ function CrewNotificationsContent({ enabled, cacheScope }: { enabled: boolean; c
           </View> : null}
           {detail.isError ? <Button appearance="warm" title="Thử lại" variant="secondary" onPress={() => { void detail.refetch(); }} /> : null}
           {isEndedNotice ? <>
-            <Text style={styles.body} accessibilityLiveRegion="polite">
+            {assignmentEnded || !opening.isError ? <Text style={styles.body} accessibilityLiveRegion="polite">
               {assignmentEnded ? `${CREW_ASSIGNMENT_ENDED}. Nháp và dữ liệu chưa đồng bộ vẫn được giữ.` : 'Thông báo thuộc lượt giao trước. Bạn hiện có quyền xem nhiệm vụ.'}
-            </Text>
+            </Text> : null}
             {!item.read && !acknowledgment.isSuccess ? <Button appearance="warm" variant="text" style={styles.readAction}
               icon={<MaterialIcons name="done" size={18} color={colors.secondary} accessible={false} />}
               title="Đánh dấu đã đọc" loading={acknowledgment.isPending}

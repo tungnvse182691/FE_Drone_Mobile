@@ -119,9 +119,9 @@ test('RPT linked upload must match exact owned URI and media before any dispatch
  await assert.rejects(st.getState().submitPendingDraft(),e=>e.status===403);assert.equal(h.calls.length,0);assert.equal(h.rows.get(id).media_state,'LOCAL_READY');
 });
 
-test('RPT old capture route delegates to camera form and never invokes standalone providers',async()=>{
- let calls=0;const provider=async()=>{calls++;throw Error('private path');};const s=screen('app/(reporter)/capture.tsx',{camera:provider,library:provider});
- s.render();await s.flush();assert.ok(!s.nodes().some(n=>n.props.testID==='capture-pick-photo'));await s.tap('capture-take-photo');assert.deepEqual(s.nav,['/(reporter)/report']);assert.equal(calls,0);assert.equal(s.h.calls.length,0);s.unmount();
+test('RPT form opens integrated camera and never invokes standalone providers',async()=>{
+ let calls=0;const provider=async()=>{calls++;throw Error('private path');};const s=screen('app/(reporter)/report.tsx',{camera:provider,library:provider});s.h.login();
+ s.render();await s.flush();assert.ok(!s.nodes().some(n=>n.props.testID==='capture-pick-photo'));await s.tap('add-photo');await s.flush();assert.ok(s.nodes().some(n=>n.type==='CameraView'));assert.deepEqual(s.nav,[]);assert.equal(calls,0);assert.equal(s.h.calls.length,0);s.unmount();
 });
 
 test('RPT successful readback retains original draft command and evidence in archive',async()=>{

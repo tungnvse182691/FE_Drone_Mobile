@@ -30,10 +30,14 @@ test('G02 keeps Reporter convention and Operator short labels through the shared
 });
 
 const {screen}=require('./helpers/roadfe-screen.cjs');
-test('PM13 accepts a Crew taskCode only in the published five-character format',()=>{
+test('Crew shows stored codes while PM13 remains strict',()=>{
  const {crewTaskDisplayCode,displayCode}=api();
  assert.equal(crewTaskDisplayCode({id:a,wo_code:'46HZQ',rawMode:'MEASURE_ONLY'}),'46HZQ');
- for(const wo_code of [undefined,a,'REPAIR-ffeeddcc000040008000000000000001','IO1AB','abcde']){
+ for(const code of ['REPAIR-ffeeddcc000040008000000000000001','FIELD-QA-001','AB123']){
+  assert.equal(crewTaskDisplayCode({wo_code:' '+code+' '}),code);
+  assert.equal(api().readPm13Code(code),undefined);
+ }
+ for(const wo_code of [undefined,a,a.replaceAll('-',''),' ', 'x'.repeat(81),'bad\ncode']){
   assert.equal(crewTaskDisplayCode({id:a,wo_code,rawMode:'NORMAL'}),'Nhiệm vụ hiện trường');
  }
  const x='00000000-0000-4000-8000-000000000001', y=x.slice(0,-1)+'2';

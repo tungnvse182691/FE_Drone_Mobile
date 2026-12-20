@@ -72,7 +72,7 @@ test('Crew assignment-ended scope points to a historical notice, never an active
 
 test('Crew notice replaces the prior access message when the open check finds a revoked assignment', async () => {
  const { screen } = require('./helpers/roadfe-screen.cjs');
- const owner = { actor: id(1), role: 'REPAIR_CREW' };
+ const owner = { actor: id(1), role: 'REPAIR_CREW', environment: 'fixture', scope: 'session' };
  const target = { kind: 'crew-assignment-ended', projectId: id(3), taskId: id(6) };
  const item = {
   ...fixture().detail,
@@ -83,6 +83,8 @@ test('Crew notice replaces the prior access message when the open check finds a 
  const currentMessage = /Bạn hiện có quyền xem nhiệm vụ/;
  let detail, readDetail, opening;
  const reads = [];
+ const scopeReads = [];
+ const invalidations = [];
  const ui = screen('app/(crew)/notifications.tsx', {
   expose: 'CrewNotificationsContent', exportName: 'CrewNotificationsContent',
   props: { enabled: true, cacheScope: ['fixture', 'session'] },
@@ -90,27 +92,33 @@ test('Crew notice replaces the prior access message when the open check finds a 
    '../../src/components/AppHeader': { AppHeader: 'AppHeader' },
    '../../src/components/Card': { Card: 'Card' },
    './tasks': { crewDateTime: () => '09:00' },
-   '../../src/api/crewApi': { isCrewResourceId: value => value === target.projectId || value === target.taskId },
-   '../../src/api/crewTaskR4Api': {
-    classifyCrewR4Error: error => ({ code: error?.message }),
+   '../../src/api/crewApi': {
+    isCrewResourceId: value => value === target.projectId || value === target.taskId,
    },
-   '../../src/api/crewTaskR4AuthorityRead': {
-    readCrewR4TaskAuthority: async (identity, projectId, taskId) => {
+   '../../src/api/crewInspectionTaskRead': {
+    readAssignedCrewInspectionTask: async (identity, projectId, taskId) => {
      assert.equal(identity, owner);
      reads.push([projectId, taskId]);
-     if (reads.length > 1) throw Error('assignment_revoked');
-     return { data: { projectId, taskId, crewId: owner.actor } };
+     if (reads.length === 3) throw { response: { status: 403, data: { code: 'access_forbidden' } } };
+     if (reads.length > 3) throw { response: { status: 403, data: { code: 'field_assignment_reassigned' } } };
+     return { data: { projectId, id: taskId, assignedToUserId: owner.actor } };
     },
    },
-   '../../src/api/crewAssignmentAuthority': { CREW_ASSIGNMENT_ENDED: endedMessage },
-   '../../src/api/crewAssignmentNotice': { markCrewAssignmentNoticeRead: () => {} },
-   '../../src/api/notificationsApi': { readNotificationTarget: async () => target },
+   '../../src/api/crewTaskR4AuthorityRead': {
+    readCrewR4TaskAuthority: async () => { throw Error('R4 M02 must not be used'); },
+   },
+   '../../src/api/crewAssignmentAuthority': {
+    CREW_ASSIGNMENT_ENDED: endedMessage,
+    isCrewAssignmentEnded: error => error?.response?.status === 403 && error.response.data.code === 'field_assignment_reassigned',
+   },
+   '../../src/api/crewAssignmentNotice': { markCrewAssignmentNoticeRead: () => { throw Error('No mutation in read flow'); } },
+   '../../src/api/notificationsApi': { readNotificationTarget: async noticeId => { scopeReads.push(noticeId); return target; } },
    '../../src/offline/upload-queue': { currentQueueIdentity: () => owner, sameQueueIdentity: value => value === owner },
    '../../src/utils/crewTaskOpenTrace': { crewTaskOpenParam: () => ({}) },
   },
   moduleFactories: {
    '@tanstack/react-query': ({ react }) => ({
-    useQueryClient: () => ({ invalidateQueries: () => {} }),
+    useQueryClient: () => ({ invalidateQueries: ({ queryKey }) => invalidations.push(Array.from(queryKey)) }),
     useInfiniteQuery: () => ({ data: { pages: [{ items: [item] }] } }),
     useQuery: ({ queryFn }) => {
      readDetail = queryFn;
@@ -146,8 +154,23 @@ test('Crew notice replaces the prior access message when the open check finds a 
   ui.press('Xem nhiệm vụ');
   await opening;
   ui.render();
-  assert.deepEqual(reads, [[target.projectId, target.taskId], [target.projectId, target.taskId]]);
-  assert.equal(ui.nav.length, 0);
+  assert.equal(ui.nav.length, 1);
+  assert.equal(ui.nav[0].params.id, target.taskId);
+  assert.equal(ui.nav[0].params.projectId, target.projectId);
+  ui.press('Xem nhiệm vụ');
+  await opening;
+  ui.render();
+  assert.equal(ui.nav.length, 1);
+  assert.match(text().join('\n'), /Chưa mở được nhiệm vụ/);
+  assert.doesNotMatch(text().join('\n'), currentMessage);
+  assert.equal(invalidations.length, 0);
+  ui.press('Xem nhiệm vụ');
+  await opening;
+  ui.render();
+  assert.deepEqual(reads, Array(4).fill([target.projectId, target.taskId]));
+  assert.deepEqual(scopeReads, Array(4).fill(item.id));
+  assert.deepEqual(invalidations, [['crew-inbox', JSON.stringify(['session', 'fixture'])]]);
+  assert.equal(ui.nav.length, 1);
   assert.ok(!ui.nodes().some(node => node.props.title === 'Xem nhiệm vụ'));
   assert.ok(ui.nodes().some(node => node.props.title === 'Đánh dấu đã đọc'));
   assert.doesNotMatch(text().join('\n'), currentMessage);

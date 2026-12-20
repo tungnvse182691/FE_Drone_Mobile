@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const ts = require('typescript');
 const { harness: roadHarness } = require('./helpers/roadfe-screen.cjs');
 
-function harness(location = { getForegroundPermissionsAsync: async () => ({ status: 'denied' }) }) {
+function harness(location = { getForegroundPermissionsAsync: async () => ({ status: 'denied' }) }, timers = { setTimeout, clearTimeout }) {
   const state = [], refs = [], effects = [], captures = [];
   let stateSlot = 0, refSlot = 0, effectSlot = 0, rendered, appStateListener;
   const react = {
@@ -27,17 +27,18 @@ function harness(location = { getForegroundPermissionsAsync: async () => ({ stat
   const module = { exports: {} };
   const deps = {
     react: { ...react, default: react },
-    'react-native': { Pressable:'Pressable',Text:'Text',View:'View',AppState:{currentState:'active',addEventListener:(_,fn)=>{appStateListener=fn;return {remove(){appStateListener=undefined;}};}}, StyleSheet: { create: value => value, absoluteFill: {} } },
+    'react-native': { Pressable:'Pressable',Text:'Text',View:'View',ScrollView:'ScrollView',AppState:{currentState:'active',addEventListener:(_,fn)=>{appStateListener=fn;return {remove(){appStateListener=undefined;}};}}, StyleSheet: { create: value => value, absoluteFill: {} } },
+    'react-native-gesture-handler': { GestureHandlerRootView: 'GestureRoot', GestureDetector: 'GestureDetector', usePinchGesture: config => config },
     'expo-camera': { CameraView: 'CameraView', useCameraPermissions: () => [{ granted: true }, () => {}] },
     'expo-location': location,
     '../api/photoLocation': roadHarness({ modules: { 'expo-location': location } }).load('src/api/photoLocation.ts'),
     '@expo/vector-icons': { MaterialIcons: 'Icon' },
     './Button': { Button: 'Button' },
-    '../design-tokens': { colors: {}, radius: {}, spacing: {}, typography: {} },
+    '../design-tokens': { colors: {}, radius: {}, spacing: {}, typography: {}, warmColors: {}, warmTypography: {} },
   };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/components/ViewFinder.tsx', 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true },
-  }).outputText, { module, exports: module.exports, require: name => deps[name], setTimeout, clearTimeout });
+  }).outputText, { module, exports: module.exports, require: name => deps[name], ...timers });
   function nodes(root, found = []) {
     if (Array.isArray(root)) root.forEach(item => nodes(item, found));
     else if (root && typeof root === 'object') { found.push(root); nodes(root.props?.children, found); }
@@ -47,10 +48,119 @@ function harness(location = { getForegroundPermissionsAsync: async () => ({ stat
     stateSlot = refSlot = effectSlot = 0;
     rendered = module.exports.ViewFinder({ defectType: '', onCapture: photo => captures.push(photo), ...props });
     const all = nodes(rendered);
-    return { retry:all.find(node=>node.props?.accessibilityLabel==='Lấy lại GPS'), camera: all.find(node => node.type === 'CameraView'), shutter: all.find(node => node.props?.testID === 'capture-button'), texts: all.filter(node => node.type === 'Text').map(node => node.props.children.flat().join('')) };
+    return { retry:all.find(node=>node.props?.accessibilityLabel==='Lấy lại GPS'), camera: all.find(node => node.type === 'CameraView'), shutter: all.find(node => node.props?.testID === 'capture-button'), texts: all.filter(node => node.type === 'Text').map(node => node.props.children.flat().join('')),
+      control: label => all.find(node => node.props?.accessibilityLabel === label), pinch: all.find(node => node.type === 'GestureDetector')?.props.gesture };
   }
   return { render, captures, appState:value=>appStateListener?.(value), dispose: () => effects.forEach(effect => effect?.cleanup?.()) };
 }
+
+test('Crew switches back → front → back with a teardown commit, ignores stale ready, and can capture again', async () => {
+  const h = harness();
+  const render = () => h.render({ appearance: 'crew', taskKey: 'A' });
+  let ui = render();
+  ui.camera.props.onCameraReady();
+  ui = render();
+  const back = ui.camera;
+  const flip = ui.control('Đổi máy ảnh trước/sau');
+  assert.ok(flip);
+  flip.props.onPress();
+  flip.props.onPress();
+  back.props.onCameraReady();
+  assert.equal(render().camera, undefined, 'previous native camera must be removed before mounting front');
+  ui = render();
+  assert.equal(ui.camera.props.facing, 'front');
+  assert.equal(ui.shutter.props.disabled, true);
+  assert.equal(ui.control('Đổi máy ảnh trước/sau').props.disabled, true);
+  back.props.onCameraReady();
+  ui = render();
+  assert.equal(ui.shutter.props.disabled, true);
+  const front = ui.camera;
+  front.props.onCameraReady();
+  front.props.ref.current = { takePictureAsync: async () => ({ uri: 'file://front' }) };
+  ui = render();
+  await ui.shutter.props.onPress();
+  ui.control('Đổi máy ảnh trước/sau').props.onPress();
+  assert.equal(render().camera, undefined);
+  ui = render();
+  assert.equal(ui.camera.props.facing, 'back');
+  front.props.onMountError();
+  assert.equal(render().shutter.props.disabled, true);
+  ui.camera.props.onCameraReady();
+  ui.camera.props.ref.current = { takePictureAsync: async () => ({ uri: 'file://back' }) };
+  await render().shutter.props.onPress();
+  assert.deepEqual(h.captures.map(photo => photo.uri), ['file://front', 'file://back']);
+  h.dispose();
+});
+
+test('Crew uses native zoom with buttons and a separate pinch surface, resetting across lenses and focus', async () => {
+  const h = harness();
+  const render = (active = true, taskKey = 'A') => h.render({ appearance: 'crew', active, taskKey });
+  let ui = render();
+  ui.camera.props.onCameraReady();
+  ui = render();
+  assert.equal(ui.camera.props.zoom, 0);
+  ui.control('Phóng to').props.onPress();
+  ui = render();
+  assert.equal(ui.camera.props.zoom, 0.1);
+  ui.camera.props.ref.current = { takePictureAsync: async () => ({ uri: 'file://pinch-should-not-capture' }) };
+  ui.pinch.onActivate();
+  ui.pinch.onUpdate({ scale: 16 });
+  await ui.shutter.props.onPress();
+  assert.equal(h.captures.length, 0);
+  ui.pinch.onFinalize();
+  ui = render();
+  assert.equal(ui.camera.props.zoom, 1);
+  assert.equal(ui.control('Phóng to').props.disabled, true);
+  ui.control('Thu nhỏ').props.onPress();
+  ui = render();
+  assert.equal(ui.camera.props.zoom, 0.9);
+  const stalePinch = ui.pinch;
+  ui.control('Đổi máy ảnh trước/sau').props.onPress();
+  render();
+  ui = render();
+  assert.equal(ui.camera.props.zoom, 0);
+  stalePinch.onActivate();
+  stalePinch.onUpdate({ scale: 16 });
+  assert.equal(render().camera.props.zoom, 0);
+  ui.camera.props.onCameraReady();
+  render().control('Phóng to').props.onPress();
+  assert.equal(render().camera.props.zoom, 0.1);
+  h.appState('background');
+  assert.equal(render().camera, undefined);
+  h.appState('active');
+  render();
+  assert.equal(render().camera.props.zoom, 0);
+  const other = h.render({ taskKey: 'operator-B' });
+  assert.equal(other.pinch, undefined);
+  assert.equal(other.control('Phóng to'), undefined);
+  h.dispose();
+});
+
+test('Crew camera never stays on startup indefinitely and retries with a fresh native session', () => {
+  const pending = new Map();
+  const h = harness(undefined, {
+    setTimeout(callback, delay) { pending.set(callback, delay); return callback; },
+    clearTimeout(callback) { pending.delete(callback); },
+  });
+  const render = () => h.render({ appearance: 'crew', taskKey: 'A' });
+  const old = render().camera;
+  const cameraTimeouts = [...pending].filter(([, delay]) => delay === 10000);
+  assert.equal(cameraTimeouts.length, 1);
+  cameraTimeouts[0][0]();
+  assert.equal(render().shutter.props.disabled, true);
+  render().control('Thử lại camera').props.onPress();
+  assert.equal(render().camera, undefined);
+  let ui = render();
+  assert.notEqual(ui.camera.props.key, old.props.key);
+  old.props.onCameraReady();
+  assert.equal(render().shutter.props.disabled, true);
+  ui.camera.props.onMountError();
+  ui = render();
+  assert.ok(ui.control('Thử lại camera'));
+  assert.equal(ui.control('Đổi máy ảnh trước/sau').props.disabled, false);
+  h.dispose();
+  assert.equal(pending.size, 0);
+});
 
 function gpsWatch(onStart){
   return {Accuracy:{High:4},getForegroundPermissionsAsync:async()=>({status:'granted'}),watchPositionAsync:async(...args)=>onStart(...args)};

@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useQuery } from '@tanstack/react-query';
+import { CrewFieldParentRejectionRecovery, CrewFieldPointWorkflow } from './CrewFieldPointWorkflow';
+import { isFieldPointParent } from '../../api/crewFieldPointParent';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialIcons } from '@expo/vector-icons';
 import { WebView } from 'react-native-webview';
@@ -15,6 +18,7 @@ import { CrewTaskStatus } from '../CrewTaskStatus';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
 import { detectCrewR4Online, useCrewR4TaskFlow, type CrewR4SubmissionProgress, type UseCrewR4TaskFlowState } from '../../hooks/useCrewR4TaskFlow';
 import {
+  classifyCrewR4Error,
   downloadCrewR4EvidenceContent,
   calculatePotholeVolumeM3,
   computeSignedMaxCapturedAt,
@@ -40,14 +44,18 @@ import {
 import type { CrewR4StoredBundleRecord } from '../../api/crewTaskR4BundleStore';
 import {
   crewR4WorkCaptureLocationError, crewR4WorkPhotoError, crewR4WorkPhotoMax, isCrewR4LegacyRepairDraft,
-  type CrewR4WorkDraft, type CrewR4WorkFields,
+  type CrewR4PhotoProgress, type CrewR4PhotoTransferProgress, type CrewR4WorkDraft, type CrewR4WorkFields,
 } from '../../api/crewR4WorkDraft';
 import { DEFECT_TYPE_OPTIONS, defectTypeLabel } from '../../constants/defect-types';
-import { displayCode, readPm13Code } from '../../utils/display-code';
+import { displayCode, readCrewTaskCode, readPm13Code } from '../../utils/display-code';
 import { CREW_SYNC } from '../../constants/routes';
 import { crewTaskKindPresentation, crewTaskScopeLabel } from './crewHomeTones';
 import { CrewSubmissionProgress } from './CrewSubmissionProgress';
 import { CrewTaskMap } from './CrewTaskMap';
+import { getFieldInspectionTaskDetailReal, isCrewResourceId, validateCrewTaskDetail } from '../../api/crewApi';
+import { currentQueueIdentity, sameQueueIdentity } from '../../offline/upload-queue';
+import { useAuthStore } from '../../store/auth';
+import { RoleCode } from '../../types/enums';
 
 const INCIDENT_STATUS_LABEL: Record<CrewR4Incident['state'], string> = {
   OPEN: 'Đã báo sự cố. Chờ PM yêu cầu xác minh.',
@@ -74,15 +82,9 @@ function CrewR4WorkCamera({ onClose, shooting, ...props }: React.ComponentProps<
       <ViewFinder
     {...props}
     facing={facing}
+    onFacingChange={next => { setFlashOn(false); setFacing(next); }}
     flashMode={flashOn && facing === 'back' ? 'on' : 'off'}
     showGridGuide
-    leftControl={
-      <Pressable accessibilityRole="button" accessibilityLabel="Đổi máy ảnh trước/sau"
-        disabled={controlsDisabled} onPress={() => { setFlashOn(false); setFacing(value => value === 'back' ? 'front' : 'back'); }}
-        style={[styles.flashButton, controlsDisabled && styles.flashDisabled]}>
-        <MaterialIcons name="flip-camera-android" size={22} color={colors.onPrimary} />
-      </Pressable>
-    }
     rightControl={
       <Pressable accessibilityRole="button" accessibilityLabel={flashOn ? 'Tắt đèn flash' : 'Bật đèn flash'}
         accessibilityState={{ selected: flashOn, disabled: flashDisabled }} disabled={flashDisabled}
@@ -99,18 +101,20 @@ function CrewR4WorkCamera({ onClose, shooting, ...props }: React.ComponentProps<
 type ReadWorkPhoto = NonNullable<UseCrewR4TaskFlowState['readWorkPhotoPreview']>;
 type ReadLocalPhoto = (rowKey: string, captureOriginId: string, isActive?: () => boolean) => ReturnType<ReadWorkPhoto>;
 
-function CrewLocalPhotoPreview({ read, rowKey, captureOriginId, label, onClose, onRemove }: {
+function CrewLocalPhotoPreview({ read, rowKey, captureOriginId, label, onClose, onRemove, thumbnail }: {
   read: ReadLocalPhoto;
   rowKey: string;
   captureOriginId: string;
   label: string;
   onClose: () => void;
   onRemove?: () => void;
+  thumbnail?: string | null;
 }) {
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [result, setResult] = useState<{
     read: typeof read; rowKey: string; captureOriginId: string; uri: string | null;
   } | null>(null);
+  const [loadedImage, setLoadedImage] = useState<typeof result>(null);
   const shown = result && result.read === read && result.rowKey === rowKey && result.captureOriginId === captureOriginId
     ? result : null;
   useEffect(() => {
@@ -122,13 +126,31 @@ function CrewLocalPhotoPreview({ read, rowKey, captureOriginId, label, onClose, 
     });
     return () => { active = false; };
   }, [read, rowKey, captureOriginId]);
+  const keepFrame = thumbnail !== undefined;
+  const fullSizeVisible = !!shown && loadedImage === shown;
+  const fullImage = shown?.uri ? (
+    <Image source={{ uri: shown.uri }} accessibilityLabel={label} resizeMode="contain"
+      accessible={keepFrame ? fullSizeVisible : undefined}
+      style={keepFrame ? [styles.photoTileImage, !fullSizeVisible && styles.localPhotoLoading] : styles.localPhotoImage}
+      fadeDuration={keepFrame ? 0 : undefined}
+      onLoad={keepFrame ? () => setLoadedImage(shown) : undefined}
+      onError={() => setResult((current) => current === shown ? { ...shown, uri: null } : current)} />
+  ) : null;
+  const loading = !shown || (keepFrame && !!shown.uri && !fullSizeVisible);
   return (
     <View style={styles.photoPanel}>
-      {!shown ? <ActivityIndicator color={colors.secondary} accessibilityLabel="Đang đọc ảnh trên máy" />
-        : shown.uri ? <Image source={{ uri: shown.uri }} accessibilityLabel={label} resizeMode="contain"
-          style={styles.localPhotoImage}
-          onError={() => setResult((current) => current === shown ? { ...shown, uri: null } : current)} />
-          : <Text accessibilityRole="alert" style={[typography.caption, styles.errorText]}>Chưa đọc được ảnh đã lưu trên máy.</Text>}
+      {keepFrame ? (
+        <View style={[styles.localPhotoImage, styles.localPhotoFrame]}>
+          {!fullSizeVisible && thumbnail ? <Image source={{ uri: thumbnail }} resizeMode="contain" accessible={false}
+            style={styles.photoTileImage} testID="crew-submitted-preview-thumbnail" /> : null}
+          {fullImage}
+          {loading && !thumbnail ? <ActivityIndicator color={colors.secondary} accessibilityLabel="Đang đọc ảnh trên máy" /> : null}
+          {shown && !shown.uri && !thumbnail ? <MaterialIcons name="broken-image" size={22} color={colors.secondary} accessible={false} /> : null}
+        </View>
+      ) : loading ? <ActivityIndicator color={colors.secondary} accessibilityLabel="Đang đọc ảnh trên máy" /> : fullImage}
+      {shown && !shown.uri ? <Text accessibilityRole="alert" style={[typography.caption, styles.errorText]}>
+        {thumbnail ? 'Chưa mở được ảnh gốc trên máy.' : 'Chưa đọc được ảnh đã lưu trên máy.'}
+      </Text> : null}
       <Button appearance="warm" variant="text" title="Đóng ảnh" onPress={onClose} />
       {onRemove ? confirmRemove ? (
         <>
@@ -286,13 +308,22 @@ function useCrewWorkThumbnails(scope: string | null, rowKey: string, captureIds:
 
 const WORK_PHOTO_GAP = spacing.sm;
 
-function CrewWorkPhotoGrid({ photos, images, phaseLabel, gridWidth, onPreview, disabled }: {
+type ManualPhotoUpload = { phase: 'running'; progress?: CrewR4PhotoProgress }
+  | { phase: 'verified' }
+  | { phase: 'retry'; message: string; verifying: boolean };
+
+function CrewWorkPhotoGrid({ photos, images, phaseLabel, gridWidth = 0, onPreview, disabled, photoProgress,
+  onUpload, uploadDisabled, manualUploads }: {
   photos: readonly { captureOriginId: string }[];
   images: ThumbnailImages;
   phaseLabel: string;
-  gridWidth: number;
+  gridWidth?: number;
   onPreview?: (id: string, label: string) => void;
   disabled: boolean;
+  photoProgress?: CrewR4PhotoTransferProgress['photoProgress'];
+  onUpload?: (id: string) => void;
+  uploadDisabled?: boolean;
+  manualUploads?: Readonly<Record<string, ManualPhotoUpload>>;
 }) {
   if (!photos.length) return null;
   // Give the touchable and its image the same measured bounds, including on wrapped rows.
@@ -303,51 +334,199 @@ function CrewWorkPhotoGrid({ photos, images, phaseLabel, gridWidth, onPreview, d
       {photos.map(({ captureOriginId }, index) => {
         const label = `Ảnh ${phaseLabel} ${index + 1}`;
         const uri = images[captureOriginId];
+        const manual = manualUploads?.[captureOriginId];
+        const progress = photoProgress?.[captureOriginId] ?? (manual?.phase === 'running'
+          ? manual.progress ?? { phase: 'transferring' as const } : undefined);
+        const percent = progress?.phase === 'transferring' ? progress.percent : undefined;
+        const verifying = progress?.phase === 'verifying';
+        const progressText = verifying ? 'Chờ xác nhận' : percent === undefined ? 'Đang tải ảnh' : `Đang tải ảnh, ${percent}%`;
+        const accessibilityValue = progress ? { text: progressText } : undefined;
         const tile = <>
           <MaterialIcons name="image" size={22} color={colors.secondary} accessible={false} />
           {uri ? <Image source={{ uri }} resizeMode="cover" resizeMethod="resize" resizeMultiplier={1}
             accessible={false} style={styles.photoTileImage} testID="crew-work-thumbnail" /> : null}
+          {progress ? (
+            <View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.photoProgressOverlay}>
+              <View style={styles.photoProgressBadge}>
+                <ActivityIndicator size="small" color={colors.onPrimary} />
+                {verifying || percent !== undefined ? (
+                  <Text style={styles.photoProgressText}>{verifying ? 'Chờ xác nhận' : `${percent}%`}</Text>
+                ) : null}
+              </View>
+            </View>
+          ) : null}
           <View style={styles.photoTileBadge}><Text style={[typography.caption, styles.title]}>{index + 1}</Text></View>
         </>;
-        return onPreview ? (
+        const tileSize = onUpload ? styles.photoTileInColumn : measuredTile;
+        const tileBounds = onUpload && measuredTile ? { height: measuredTile.height } : undefined;
+        const preview = onPreview ? (
           <Pressable key={captureOriginId} accessibilityRole="button" accessibilityLabel={`Xem ${label.toLowerCase()}`}
-            accessibilityState={{ disabled }} disabled={disabled}
-            style={({ pressed }) => [styles.photoTile, measuredTile, pressed && styles.pressed]}
+            accessibilityState={{ disabled, busy: !!progress }} accessibilityValue={accessibilityValue} disabled={disabled}
+            style={({ pressed }) => [styles.photoTile, tileSize, tileBounds, pressed && styles.pressed]}
             onPress={() => onPreview(captureOriginId, label)}>
             {tile}
           </Pressable>
-        ) : <View key={captureOriginId} accessible accessibilityLabel={label} style={[styles.photoTile, measuredTile]}>{tile}</View>;
+        ) : <View key={captureOriginId} accessible accessibilityLabel={label}
+          accessibilityState={{ busy: !!progress }} accessibilityValue={accessibilityValue}
+          style={[styles.photoTile, tileSize, tileBounds]}>{tile}</View>;
+        if (!onUpload) return preview;
+
+        const retry = manual?.phase === 'retry';
+        const blocked = uploadDisabled || manual?.phase === 'running';
+        const title = retry ? (manual.verifying ? 'Kiểm tra lại' : 'Thử tải lại') : progress ? 'Đang tải' : 'Tải ảnh';
+        const actionLabel = retry ? `${title} ${label.toLowerCase()}` : `Tải ${label.toLowerCase()}`;
+        return (
+          <View key={captureOriginId} style={[styles.photoTileColumn, measuredTile && { width: measuredTile.width }]}>
+            {preview}
+            {manual?.phase === 'verified' ? (
+              <Text accessibilityLabel={`${label} đã tải`} style={[styles.photoUploadControl, styles.photoUploadText]}>
+                Đã tải
+              </Text>
+            ) : (
+              <Pressable accessibilityRole="button" accessibilityLabel={actionLabel}
+                accessibilityHint={retry ? manual.message : undefined} disabled={blocked}
+                accessibilityState={{ disabled: blocked, busy: !!progress }}
+                style={({ pressed }) => [styles.photoUploadControl, pressed && styles.pressed]}
+                onPress={() => onUpload(captureOriginId)}>
+                <Text style={[styles.photoUploadText, blocked && styles.muted]}>{title}</Text>
+              </Pressable>
+            )}
+          </View>
+        );
       })}
     </View>
   );
 }
 
-function CrewSubmittedPhotos({ load, read }: {
+const SUBMITTED_PHOTO_PHASES = [
+  { phase: 'before', label: 'lúc ghi nhận' },
+  { phase: 'condition', label: 'điều kiện' },
+  { phase: 'after', label: 'sau sửa' },
+] as const;
+
+function CrewSubmittedPhotos({ scope, load, read }: {
+  scope: string;
   load: NonNullable<UseCrewR4TaskFlowState['readSubmittedPhotos']>;
   read: NonNullable<UseCrewR4TaskFlowState['readSubmittedPhotoPreview']>;
 }) {
-  const [photos, setPhotos] = useState<Awaited<ReturnType<typeof load>> | null>(null);
-  const [selected, setSelected] = useState<number | null>(null);
-  const [failed, setFailed] = useState(false);
+  type SubmittedPhoto = Awaited<ReturnType<typeof load>>[number];
+  const [result, setResult] = useState<{ load: typeof load; photos: SubmittedPhoto[] | null } | null>(null);
+  const [selected, setSelected] = useState<{ key: string; label: string } | null>(null);
+  const [gridWidth, setGridWidth] = useState(0);
+  const [previewReadBusy, setPreviewReadBusy] = useState(false);
+  const activePreviewRead = useRef<{
+    key: string; read: ReadLocalPhoto; reader: { isActive?: () => boolean }; promise: ReturnType<ReadLocalPhoto>;
+  } | null>(null);
+  const shown = result?.load === load ? result : null;
+  useEffect(() => () => { activePreviewRead.current = null; }, []);
   useEffect(() => {
     let active = true;
-    void load().then((value) => { if (active) setPhotos(value); }, () => { if (active) setFailed(true); });
+    setSelected(null);
+    void load().then((photos) => { if (active) setResult({ load, photos }); },
+      () => { if (active) setResult({ load, photos: null }); });
     return () => { active = false; };
   }, [load]);
-  if (failed) return <Text accessibilityRole="alert" style={[typography.caption, styles.errorText]}>Chưa đọc được ảnh hồ sơ trên máy.</Text>;
-  if (!photos) return <ActivityIndicator color={colors.secondary} accessibilityLabel="Đang đọc ảnh hồ sơ" />;
-  if (!photos.length) return <Text style={[typography.caption, styles.muted]}>Thiết bị này chưa có ảnh hồ sơ đã đối soát.</Text>;
-  const photo = selected == null ? null : photos[selected];
+
+  const { rounds, photosByKey, photoKeys } = useMemo(() => {
+    const byRound = new Map<number, SubmittedPhoto[]>();
+    for (const photo of shown?.photos ?? []) {
+      const photos = byRound.get(photo.round);
+      if (photos) photos.push(photo);
+      else byRound.set(photo.round, [photo]);
+    }
+    const photosByKey = new Map<string, SubmittedPhoto>();
+    const rounds = [...byRound].sort(([a], [b]) => a - b).map(([round, photos]) => ({
+      round,
+      groups: SUBMITTED_PHOTO_PHASES.flatMap(({ phase, label }) => {
+        const keys = photos.filter(photo => photo.phase === phase).map(photo => {
+          const key = JSON.stringify([photo.id, photo.captureOriginId]);
+          photosByKey.set(key, photo);
+          return key;
+        });
+        return keys.length ? [{ phase, label, keys }] : [];
+      }),
+    }));
+    return { rounds, photosByKey, photoKeys: [...photosByKey.keys()] };
+  }, [shown]);
+  const readPhoto = useCallback<ReadWorkPhoto>(async (_, key) => {
+    const photo = photosByKey.get(key);
+    if (!photo) throw Error('crew_signed_photo_required');
+    return read(photo.id, photo.captureOriginId);
+  }, [photosByKey, read]);
+  const { images, decoder, readPreview } = useCrewWorkThumbnails(gridWidth > 0 ? scope : null, scope,
+    photoKeys, !!selected || previewReadBusy, readPhoto);
+  const readSelectedPhoto = useCallback<ReadLocalPhoto>(async (row, key, isActive) => {
+    while (isActive?.() !== false) {
+      const running = activePreviewRead.current;
+      if (running) {
+        if (running.key === key && running.read === readPreview) {
+          running.reader.isActive = isActive;
+          return running.promise;
+        }
+        // A verified vault read already started. Only the selection still on screen can follow it.
+        await running.promise.catch(() => undefined);
+        continue;
+      }
+      const reader = { isActive };
+      const promise = readPreview(row, key, () => reader.isActive?.() !== false);
+      const request = { key, read: readPreview, reader, promise };
+      activePreviewRead.current = request;
+      setPreviewReadBusy(true);
+      try {
+        return await promise;
+      } finally {
+        if (activePreviewRead.current === request) {
+          activePreviewRead.current = null;
+          setPreviewReadBusy(false);
+        }
+      }
+    }
+    throw Error('crew_r4_session_changed');
+  }, [readPreview]);
+
+  if (!shown) return <ActivityIndicator color={colors.secondary} accessibilityLabel="Đang đọc ảnh hồ sơ" />;
+  if (!shown.photos) return <Text accessibilityRole="alert" style={[typography.caption, styles.errorText]}>Chưa đọc được ảnh hồ sơ trên máy.</Text>;
+  if (!photoKeys.length) return <Text style={[typography.caption, styles.muted]}>Thiết bị này chưa có ảnh hồ sơ đã đối soát.</Text>;
+  const columns = Math.min(3, Math.max(1, Math.floor((gridWidth + WORK_PHOTO_GAP) / (48 + WORK_PHOTO_GAP))));
+  const tileWidth = Math.floor((gridWidth - (columns - 1) * WORK_PHOTO_GAP) / columns);
+  const tileSize = gridWidth > 0 ? { width: tileWidth, height: tileWidth } : { height: undefined, aspectRatio: 1 };
   return (
     <View style={styles.subPanel}>
-      <View style={styles.choiceRow}>
-        {photos.map(({ id, captureOriginId, phase, round }, index) => (
-          <Button key={`${id}:${captureOriginId}`} appearance="warm" variant="text"
-            title={`Ảnh ${index + 1} ${phase === 'after' ? 'sau sửa' : 'lúc ghi nhận'} · Vòng ${round}`} onPress={() => setSelected(index)} />
+      <View style={styles.workPhotoSection} testID="crew-submitted-photo-gallery"
+        onLayout={({ nativeEvent }) => setGridWidth(nativeEvent.layout.width)}>
+        <Text accessibilityRole="header" style={[typography.titleMd, styles.title]}>Ảnh hồ sơ</Text>
+        {rounds.map(({ round, groups }) => (
+          <View key={round} style={styles.submittedPhotoRound}>
+            <Text accessibilityRole="header" style={[typography.labelLg, styles.title]}>Vòng {round}</Text>
+            {groups.map(({ phase, label, keys }) => (
+              <View key={phase} style={styles.submittedPhotoGroup}>
+                <Text accessibilityRole="header" style={[typography.caption, styles.muted]}>Ảnh {label}</Text>
+                <View style={styles.photoGrid}>
+                  {keys.map((key, index) => {
+                    const name = `Ảnh ${label} ${index + 1}, vòng ${round}`;
+                    const uri = images[key];
+                    return (
+                      <Pressable key={key} accessibilityRole="button" accessibilityLabel={`Xem ${name.toLowerCase()}`}
+                        accessibilityHint={uri === null ? 'Chưa hiển thị được ảnh thu nhỏ' : undefined}
+                        style={({ pressed }) => [styles.photoTile, tileSize, pressed && styles.pressed]}
+                        onPress={() => setSelected({ key, label: name })}>
+                        {uri ? <Image source={{ uri }} resizeMode="cover" accessible={false}
+                          style={styles.photoTileImage} testID="crew-submitted-thumbnail" />
+                          : <MaterialIcons name={uri === null ? 'broken-image' : 'image'} size={22} color={colors.secondary} accessible={false} />}
+                        <View style={styles.photoTileBadge}><Text style={[typography.caption, styles.title]}>{index + 1}</Text></View>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                {selected && keys.includes(selected.key) ? <CrewLocalPhotoPreview key={selected.key} read={readSelectedPhoto}
+                  rowKey={scope} captureOriginId={selected.key} label={selected.label} thumbnail={images[selected.key] ?? null}
+                  onClose={() => setSelected(null)} /> : null}
+              </View>
+            ))}
+          </View>
         ))}
       </View>
-      {photo ? <CrewLocalPhotoPreview key={`${photo.id}:${photo.captureOriginId}`} read={read} rowKey={photo.id}
-        captureOriginId={photo.captureOriginId} label={`Ảnh hồ sơ vòng ${photo.round}`} onClose={() => setSelected(null)} /> : null}
+      {decoder}
     </View>
   );
 }
@@ -377,11 +556,13 @@ function formatDateTimeVn(value?: string | null): string {
   }
 }
 
-function r4StateLabel(state: string): string {
+function r4StateLabel(state: string, fallback = 'Đang cập nhật'): string {
   const map: Record<string, string> = {
     OFFERED: 'Chờ nhận nhiệm vụ',
+    NEWASSIGNED: 'Chờ nhận nhiệm vụ',
     AWAITING_REPLACEMENT: 'Chờ phân công thay thế',
     ACCEPTED: 'Đã nhận nhiệm vụ',
+    INPROGRESS: 'Đang thực hiện',
     IN_PROGRESS: 'Đang thực hiện',
     SUPPLEMENTREQUIRED: 'Cần sửa lại',
     QUEUED: 'Chờ đồng bộ',
@@ -391,7 +572,7 @@ function r4StateLabel(state: string): string {
     REJECTED: 'Đã từ chối',
     CANCELLED: 'Đã hủy',
   };
-  return map[state.toUpperCase()] ?? 'Đang cập nhật';
+  return map[state.toUpperCase()] ?? fallback;
 }
 
 function r4KindLabel(kind: string): string {
@@ -594,7 +775,6 @@ export function CrewR4TaskWorkflowPanel({
   flowOverride,
 }: CrewR4TaskWorkflowPanelProps) {
   const router = useRouter();
-  const { bottom: bottomInset } = useSafeAreaInsets();
   const hookFlow = useCrewR4TaskFlow(flowOverride ? '' : projectId, flowOverride ? '' : taskId);
   const source = flowOverride ?? hookFlow;
   const cachedTask = source.bundleRecord?.bundle.task;
@@ -625,6 +805,8 @@ export function CrewR4TaskWorkflowPanel({
   const [timelineOpen, setTimelineOpen] = useState(false);
   const [submittedPhotosScope, setSubmittedPhotosScope] = useState<string | null>(null);
   const [openReferenceScope, setOpenReferenceScope] = useState<string | null>(null);
+  const [referenceGridWidth, setReferenceGridWidth] = useState(0);
+  const [referencePreview, setReferencePreview] = useState<{ scope: string; fileId: string; failed?: boolean } | null>(null);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [cameraPhase, setCameraPhase] = useState<'before' | 'after' | null>(null);
@@ -638,7 +820,7 @@ export function CrewR4TaskWorkflowPanel({
   const [conditionBusy, setConditionBusy] = useState(false);
   const [conditionShooting, setConditionShooting] = useState(false);
   const [conditionTransfer, setConditionTransfer] = useState<{
-    scope: string; progress: CrewR4SubmissionProgress;
+    scope: string; progress: CrewR4PhotoTransferProgress;
   } | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const photoLock = useRef(false);
@@ -660,22 +842,27 @@ export function CrewR4TaskWorkflowPanel({
   const [draftReadRevision, setDraftReadRevision] = useState(0);
   const [photoPreview, setPhotoPreview] = useState<{ scope: string; captureOriginId: string; label?: string } | null>(null);
   const [workPhotoGridWidth, setWorkPhotoGridWidth] = useState(0);
+  const [manualPhotoUploads, setManualPhotoUploads] = useState<Record<string, ManualPhotoUpload>>({});
+  const manualPhotoLocks = useRef(new Set<string>());
   const [submissionProgress, setSubmissionProgress] = useState<{ scope: string; progress: CrewR4SubmissionProgress | null } | null>(null);
   const [workAction, setWorkAction] = useState<'submit' | 'finish' | null>(null);
   const openedRecovery = useRef(false);
   const [recoveryNotice, setRecoveryNotice] = useState(false);
 
   const detail = flow.detail;
-  const taskScopeLabel = detail && crewTaskScopeLabel(detail);
+  const storedTaskCode = detail ? readCrewTaskCode(detail.taskCode) : undefined;
   const codeLabel = detail
-    ? (readPm13Code(detail.taskCode) ?? crewTaskKindPresentation({ rawMode: detail.kind, title: '' }).label)
+    ? (storedTaskCode ? displayCode(storedTaskCode, { prefix: 'FIELD' }) : crewTaskKindPresentation({ rawMode: detail.kind, title: '' }).label)
     : 'Chi tiết nhiệm vụ';
-  const submittedScope = JSON.stringify([flow.workSessionScope, projectId, taskId, detail?.assignmentId, detail?.state, detail?.version]);
+  const submittedScope = JSON.stringify([flow.workSessionScope, projectId, taskId, detail?.assignmentId,
+    detail?.revisionId, detail?.round, detail?.state, detail?.version]);
   const primaryAction = detail
     ? resolveCrewR4PrimaryAction(detail, flow.bundleRecord, flow.progress)
     : null;
   const upperState = (detail?.state ?? '').toUpperCase();
   const upperKind = (detail?.kind ?? '').toUpperCase();
+  const taskScopeLabel = detail && (upperState !== 'COMPLETED' || upperKind === 'NORMAL')
+    ? crewTaskScopeLabel(detail) : null;
   const editable = ['ACCEPTED', 'IN_PROGRESS', 'INPROGRESS', 'SUPPLEMENTREQUIRED'].includes(upperState);
   const submittedPhotosAvailable = ['SUBMITTED', 'COMPLETED', 'SUPPLEMENTREQUIRED'].includes(upperState);
   const bundleTask = flow.bundleRecord?.bundle.task;
@@ -693,9 +880,12 @@ export function CrewR4TaskWorkflowPanel({
     offlineReady &&
     ['MEASURE', 'FIELD'].includes(upperKind) &&
     refCount > 0;
-  const referenceScope = JSON.stringify([submittedScope, flow.bundleRecord?.bundle.snapshotId, flow.bundleRecord?.round]);
+  const referenceScope = JSON.stringify([submittedScope, detail?.crewId, detail?.revisionId, flow.bundleRecord?.bundle.snapshotId, flow.bundleRecord?.round]);
   const referenceOpen = openReferenceScope === referenceScope;
-  useEffect(() => { setOpenReferenceScope(null); }, [referenceScope]);
+  useEffect(() => {
+    setOpenReferenceScope(null);
+    setReferencePreview(null);
+  }, [referenceScope, showReferenceButton]);
   const fieldWorkspace = upperKind === 'FIELD' && primaryAction?.kind === 'work' && workspaceOpen;
   const sectionCount = flow.bundleRecord?.bundle.route.sections.length ?? 0;
 
@@ -717,6 +907,7 @@ export function CrewR4TaskWorkflowPanel({
     : undefined;
   const conditionScope = conditionIncident ? conditionScopeFor(conditionIncident) : null;
   const activeConditionDraft = conditionScope && conditionDraft?.scope === conditionScope ? conditionDraft : null;
+  const activeConditionTransfer = conditionBusy && conditionTransfer?.scope === conditionScope ? conditionTransfer.progress : null;
   const activeConditionError = conditionScope && conditionError?.scope === conditionScope ? conditionError.message : null;
   const conditionCameraOpen = !!conditionScope && conditionCamera === conditionScope;
   const conditionContextRef = useRef(conditionScope);
@@ -834,9 +1025,12 @@ export function CrewR4TaskWorkflowPanel({
   const isNewDiscovery = isSurvey || selectedChoice === 'new-defect';
   const isRegularRepair = upperKind === 'NORMAL' && rowKey.startsWith('repair:');
   const rowScope = JSON.stringify([flow.workSessionScope, projectId, taskId, detail?.crewId, detail?.assignmentId, bundle?.snapshotId, bundle?.round, rowKey]);
+  const photoUploadKey = (id: string) => JSON.stringify([rowScope, detail?.version, bundle?.task.revisionId, id]);
   const cameraTaskKey = `${rowScope}:${cameraPhase}`;
   useEffect(() => { setPhotoPreview(null); }, [rowScope, workspaceOpen]);
   const rowSubmission = submissionProgress?.scope === rowScope ? submissionProgress : null;
+  const activePhotoProgress = workAction === 'submit' && rowSubmission?.progress?.phase !== 'submitting'
+    ? rowSubmission?.progress?.photoProgress : undefined;
   const sendingWork = workAction !== null;
   const draftLoaded = loadedDraft?.scope === rowScope;
   const fieldsLoaded = loadedFields?.scope === rowScope;
@@ -903,8 +1097,10 @@ export function CrewR4TaskWorkflowPanel({
   const canCaptureBefore = photoActionsReady && !repair && beforePhotos.length < beforeMax;
   const canCaptureAfter = photoActionsReady && !!repair?.completedAt && afterPhotos.length < afterMax;
   const workCaptureIds = useMemo(() => workDraft?.captures.map(photo => photo.evidence.captureOriginId) ?? [], [workDraft]);
+  const showSurveyPhotoGrid = !!flow.uploadWorkPhoto || !!activePhotoProgress;
+  const rowPhotoUploads = Object.fromEntries(workCaptureIds.map(id => [id, manualPhotoUploads[photoUploadKey(id)]]));
   const { images: workThumbnails, decoder: thumbnailDecoder, readPreview: readWorkPhoto } = useCrewWorkThumbnails(
-    workspaceOpen && !isSurvey && primaryAction?.kind === 'work' ? rowScope : null,
+    workspaceOpen && (!isSurvey || !!flow.uploadWorkPhoto) && primaryAction?.kind === 'work' ? rowScope : null,
     rowKey, workCaptureIds, photoPreview?.scope === rowScope || sendingWork || flow.busy || photoBusy,
     flow.readWorkPhotoPreview,
   );
@@ -1056,6 +1252,24 @@ export function CrewR4TaskWorkflowPanel({
     void updatePhotoDraft(() => removeWorkPhoto(rowKey, captureOriginId));
   };
 
+  const uploadPhoto = (captureOriginId: string) => {
+    const upload = flow.uploadWorkPhoto;
+    const key = photoUploadKey(captureOriginId);
+    if (!upload || !online || !photoActionsReady || !workCaptureIds.includes(captureOriginId) ||
+      manualPhotoLocks.current.has(key) || manualPhotoUploads[key]?.phase === 'verified') return;
+    manualPhotoLocks.current.add(key);
+    const publish = (state: ManualPhotoUpload) => setManualPhotoUploads(current => ({ ...current, [key]: state }));
+    publish({ phase: 'running' });
+    void upload(rowKey, captureOriginId, progress => {
+      publish({ phase: 'running', progress: progress.photoProgress?.[captureOriginId] });
+    }).then(() => {
+      publish({ phase: 'verified' });
+    }, failure => {
+      const error = classifyCrewR4Error(failure);
+      publish({ phase: 'retry', verifying: error.code === 'crew_r4_verification_pending', message: error.message });
+    }).finally(() => { manualPhotoLocks.current.delete(key); });
+  };
+
   const surveyCaptures = isSurvey ? workDraft?.captures : undefined;
   const surveyPhotoIndex = photoPreview?.scope === rowScope
     ? surveyCaptures?.findIndex(({ evidence }) => evidence.captureOriginId === photoPreview.captureOriginId) ?? -1 : -1;
@@ -1095,13 +1309,17 @@ export function CrewR4TaskWorkflowPanel({
     if (!await ensureFieldsSaved()) return;
     setWorkspaceError(null);
     const submit = async (entries: M07ResultEntry[]) => {
+      let reporting = true;
       setPhotoPreview(null);
       setWorkAction('submit');
-      setSubmissionProgress((previous) => previous?.scope === rowScope ? previous : { scope: rowScope, progress: null });
+      setSubmissionProgress({ scope: rowScope, progress: null });
       const sent = await flow.submitWorkResult({ entries, rowKey, skipFinalize: upperKind === 'SURVEY' || isNewDiscovery,
         ...options,
-        onProgress: progress => setSubmissionProgress({ scope: rowScope, progress }),
-      }).finally(() => setWorkAction(null));
+        onProgress: progress => { if (reporting) setSubmissionProgress({ scope: rowScope, progress }); },
+      }).finally(() => {
+        reporting = false;
+        setWorkAction(null);
+      });
       if (sent) {
         setSubmissionProgress(null);
         if (upperKind === 'SURVEY') setSurveyRow((index) => index + 1);
@@ -1200,6 +1418,17 @@ export function CrewR4TaskWorkflowPanel({
     });
   };
 
+  const visibleReferences = showReferenceButton && referenceOpen ? bundle?.evidenceRefs.flatMap(({ fileId }, index) => {
+    const uri = flow.bundleRecord?.verifiedEvidence?.[fileId]?.localPath;
+    return uri?.startsWith('file://') ? [{ fileId, uri, label: `Ảnh đối chiếu ${index + 1}` }] : [];
+  }) ?? [] : [];
+  const selectedReference = referencePreview?.scope === referenceScope
+    ? visibleReferences.find(({ fileId }) => fileId === referencePreview.fileId) : undefined;
+  const referenceColumns = Math.min(3, Math.max(1, Math.floor((referenceGridWidth + WORK_PHOTO_GAP) / (48 + WORK_PHOTO_GAP))));
+  const referenceTileWidth = Math.floor((referenceGridWidth - (referenceColumns - 1) * WORK_PHOTO_GAP) / referenceColumns);
+  const referenceTileSize = referenceGridWidth > 0
+    ? { width: referenceTileWidth, minWidth: 0, height: Math.max(48, Math.round(referenceTileWidth / 1.38)) }
+    : undefined;
   const referencePhotos = showReferenceButton ? (
     <>
       <Pressable
@@ -1218,17 +1447,16 @@ export function CrewR4TaskWorkflowPanel({
         </View>
         <MaterialIcons name={referenceOpen ? 'expand-less' : 'expand-more'} size={18} color={colors.secondary} />
       </Pressable>
-      {referenceOpen ? (
-        <View style={styles.subPanel}>
-          {bundle?.evidenceRefs.map(({ fileId }, index) => {
-            const reference = flow.bundleRecord?.verifiedEvidence?.[fileId];
-            return reference ? (
-              <View key={fileId} style={styles.referenceFigure}>
-                <Image source={{ uri: reference.localPath }} resizeMode="contain"
-                  accessibilityLabel={`Ảnh đối chiếu ${index + 1}`} style={styles.referenceImage} />
-              </View>
-            ) : null;
-          })}
+      {referenceOpen && visibleReferences.length ? (
+        <View style={styles.photoGrid} onLayout={({ nativeEvent }) => setReferenceGridWidth(nativeEvent.layout.width)}>
+          {visibleReferences.map(({ fileId, uri, label }) => (
+            <Pressable key={fileId} accessibilityRole="button" accessibilityLabel={`Xem ${label.toLowerCase()}`}
+              style={({ pressed }) => [styles.photoTile, referenceTileSize, pressed && styles.pressed]}
+              onPress={() => setReferencePreview({ scope: referenceScope, fileId })}>
+              <Image source={{ uri }} resizeMode="contain" resizeMethod="resize"
+                accessibilityLabel={label} accessible={false} style={styles.photoTileImage} />
+            </Pressable>
+          ))}
         </View>
       ) : null}
     </>
@@ -1289,6 +1517,20 @@ export function CrewR4TaskWorkflowPanel({
       onCapture={(photo, metadata) => { void capturePhoto(photo, metadata); }}
       onClose={closeCamera}
     />
+  ) : selectedReference && referencePreview ? (
+    <SafeAreaView style={styles.workPhotoScreen}>
+      <View style={styles.referencePreview}>
+        <Text accessibilityRole="header" style={[typography.titleLg, styles.title]}>{selectedReference.label}</Text>
+        {referencePreview.failed ? (
+          <Text accessibilityRole="alert" style={[typography.caption, styles.errorText]}>Chưa đọc được ảnh đã lưu trên máy.</Text>
+        ) : (
+          <Image key={selectedReference.uri} source={{ uri: selectedReference.uri }} resizeMode="contain"
+            accessibilityLabel={selectedReference.label} style={styles.referencePreviewImage}
+            onError={() => setReferencePreview(current => current === referencePreview ? { ...current, failed: true } : current)} />
+        )}
+        <Button appearance="warm" variant="text" title="Đóng ảnh" onPress={() => setReferencePreview(null)} />
+      </View>
+    </SafeAreaView>
   ) : workPhotoSelection && photoPreview?.label && flow.readWorkPhotoPreview ? (
     <SafeAreaView style={styles.workPhotoScreen}>
       <ScrollView contentContainerStyle={styles.workPhotoScreenContent} keyboardShouldPersistTaps="handled">
@@ -1309,6 +1551,7 @@ export function CrewR4TaskWorkflowPanel({
     else if (conditionCameraOpen) {
       if (!conditionBusy && !conditionShooting) setConditionCamera(null);
     }
+    else if (selectedReference) setReferencePreview(null);
     else if (workPhotoSelection) setPhotoPreview(null);
     else closeCamera();
   };
@@ -1390,6 +1633,10 @@ export function CrewR4TaskWorkflowPanel({
                   <Text accessibilityLiveRegion="polite" style={typography.bodyMd}>
                     {activeConditionDraft.captureIds.length} ảnh hiện trạng trên máy
                   </Text>
+                  {activeConditionTransfer?.photoProgress ? (
+                    <CrewWorkPhotoGrid photos={activeConditionDraft.captureIds.map(captureOriginId => ({ captureOriginId }))}
+                      images={NO_THUMBNAILS} phaseLabel="hiện trạng" disabled photoProgress={activeConditionTransfer.photoProgress} />
+                  ) : null}
                   {activeConditionDraft.locked ? (
                     <Text style={[typography.caption, styles.muted]}>Yêu cầu gửi đã được lưu. Đối soát trước khi tiếp tục.</Text>
                   ) : (
@@ -1416,8 +1663,20 @@ export function CrewR4TaskWorkflowPanel({
                       (!activeConditionDraft.locked && activeConditionDraft.captureIds.length < 3)}
                     onPress={() => {
                       const submit = flow.submitConditionPhotos;
-                      if (submit) void changeConditionDraft(() => submit(conditionIncident,
-                        (progress) => setConditionTransfer({ scope: conditionScope, progress })));
+                      if (submit) void changeConditionDraft(async () => {
+                        let sending = true;
+                        setConditionTransfer(null);
+                        try {
+                          await submit(conditionIncident, (progress) => {
+                            if (sending && conditionContextRef.current === conditionScope) {
+                              setConditionTransfer({ scope: conditionScope, progress });
+                            }
+                          });
+                        } finally {
+                          sending = false;
+                          setConditionTransfer(null);
+                        }
+                      });
                     }} />
                 </>
               ) : !activeConditionError ? (
@@ -1431,11 +1690,11 @@ export function CrewR4TaskWorkflowPanel({
                 <Button appearance="warm" variant="text" title="Đọc lại bộ ảnh"
                   disabled={conditionBusy || flow.busy} onPress={() => { void changeConditionDraft(async () => {}); }} />
               ) : null}
-              {conditionBusy && conditionTransfer?.scope === conditionScope ? (
+              {activeConditionTransfer ? (
                 <>
-                  <CrewSubmissionProgress progress={conditionTransfer.progress} running />
-                  {conditionTransfer.progress.phase === 'transferring'
-                    ? <CrewInFlightBytes bytes={conditionTransfer.progress.inFlightBytes} /> : null}
+                  <CrewSubmissionProgress progress={activeConditionTransfer} running />
+                  {activeConditionTransfer.phase === 'transferring'
+                    ? <CrewInFlightBytes bytes={activeConditionTransfer.inFlightBytes} /> : null}
                 </>
               ) : null}
             </View>
@@ -1851,15 +2110,20 @@ export function CrewR4TaskWorkflowPanel({
                       ) : rowKey ? (
                         <View style={isSurvey ? styles.photoPanel : styles.workPhotoSection}
                           testID={isSurvey ? undefined : 'crew-work-photo-section'}
-                          onLayout={isSurvey ? undefined : ({ nativeEvent }) => setWorkPhotoGridWidth(nativeEvent.layout.width)}>
+                          onLayout={isSurvey && !showSurveyPhotoGrid ? undefined : ({ nativeEvent }) => setWorkPhotoGridWidth(nativeEvent.layout.width)}>
                           <View style={styles.photoHeading}>
                             <Text accessibilityRole="header" style={[typography.titleMd, styles.title, styles.headerTextCol]}>
                               {isSurvey ? 'Ảnh hiện trường' : `Ảnh ${beforePhotoLabel}`}
                             </Text>
                             {!isSurvey ? <Text style={[typography.labelSm, styles.title]}>{beforePhotos.length}/{beforeMax}</Text> : null}
                           </View>
-                          {!isSurvey ? <CrewWorkPhotoGrid photos={beforePhotos} images={workThumbnails} phaseLabel={beforePhotoLabel} gridWidth={workPhotoGridWidth}
-                            disabled={sendingWork || flow.busy || photoBusy} onPreview={openWorkPhoto} /> : null}
+                           {!isSurvey || showSurveyPhotoGrid ? (
+                             <CrewWorkPhotoGrid photos={beforePhotos} images={workThumbnails} phaseLabel={beforePhotoLabel}
+                               gridWidth={workPhotoGridWidth} disabled={sendingWork || flow.busy || photoBusy}
+                               onPreview={!isSurvey || flow.uploadWorkPhoto ? openWorkPhoto : undefined} photoProgress={activePhotoProgress}
+                               onUpload={flow.uploadWorkPhoto && !photoLocked ? uploadPhoto : undefined}
+                               uploadDisabled={!online || !photoActionsReady} manualUploads={rowPhotoUploads} />
+                           ) : null}
                           {repair || photoLocked ? (
                             <Text style={[typography.caption, styles.muted]}>
                               {repair || legacyRepair ? 'Ảnh trước sửa đã khóa' : 'Ảnh hiện trường đã lưu'}{isSurvey ? ` (${beforePhotos.length}/${beforeMax})` : ''}
@@ -1890,13 +2154,16 @@ export function CrewR4TaskWorkflowPanel({
                               onPress={markRepairCompleted}
                             />
                           ) : null}
-                          {!isSurvey && (repair?.completedAt || afterPhotos.length > 0) ? <>
+                           {(!isSurvey || showSurveyPhotoGrid) && (repair?.completedAt || afterPhotos.length > 0) ? <>
                             <View style={styles.photoHeading}>
                               <Text accessibilityRole="header" style={[typography.titleMd, styles.title, styles.headerTextCol]}>Ảnh sau sửa</Text>
                               <Text style={[typography.labelSm, styles.title]}>{afterPhotos.length}/{afterMax}</Text>
                             </View>
-                            <CrewWorkPhotoGrid photos={afterPhotos} images={workThumbnails} phaseLabel="sau sửa" gridWidth={workPhotoGridWidth}
-                              disabled={sendingWork || flow.busy || photoBusy} onPreview={openWorkPhoto} />
+                             <CrewWorkPhotoGrid photos={afterPhotos} images={workThumbnails} phaseLabel="sau sửa"
+                               gridWidth={workPhotoGridWidth} disabled={sendingWork || flow.busy || photoBusy}
+                               onPreview={!isSurvey || flow.uploadWorkPhoto ? openWorkPhoto : undefined} photoProgress={activePhotoProgress}
+                               onUpload={flow.uploadWorkPhoto && !photoLocked ? uploadPhoto : undefined}
+                               uploadDisabled={!online || !photoActionsReady} manualUploads={rowPhotoUploads} />
                           </> : null}
                           {repair?.completedAt && !photoLocked ? (
                             <Button
@@ -1943,10 +2210,10 @@ export function CrewR4TaskWorkflowPanel({
                                   </View>
                                 ) : null}
                               </>
-                            ) : (
+                            ) : !flow.uploadWorkPhoto ? (
                               <Button appearance="warm" variant="text" title="Xem ảnh hiện trường"
                                 disabled={sendingWork || photoBusy} onPress={() => viewSurveyPhoto(0)} />
-                            )
+                            ) : null
                           ) : null}
                         </View>
                       ) : null}
@@ -2129,7 +2396,7 @@ export function CrewR4TaskWorkflowPanel({
                 <>
                   <Button appearance="warm" variant="text" title={submittedPhotosScope === submittedScope ? 'Đóng ảnh hồ sơ' : 'Xem ảnh hồ sơ trên máy'}
                     onPress={() => setSubmittedPhotosScope((previous) => previous === submittedScope ? null : submittedScope)} />
-                  {submittedPhotosScope === submittedScope ? <CrewSubmittedPhotos key={submittedScope} load={flow.readSubmittedPhotos}
+                  {submittedPhotosScope === submittedScope ? <CrewSubmittedPhotos key={submittedScope} scope={submittedScope} load={flow.readSubmittedPhotos}
                     read={flow.readSubmittedPhotoPreview} /> : null}
                 </>
               ) : null}
@@ -2183,14 +2450,129 @@ export function CrewR4TaskWorkflowPanel({
     </View>
   );
 
+  return <CrewTaskDetailFrame presentation={presentation} reduceMotion={reduceMotion} codeLabel={codeLabel}
+    onClose={onClose ? () => { void afterFieldsSaved(onClose); } : undefined}
+    foreground={foreground} onForegroundClose={closeForeground}>
+    {body}
+  </CrewTaskDetailFrame>;
+}
+
+export function CrewInspectionTaskReadPanel({
+  projectId, taskId, assignmentId, presentation = 'screen', reduceMotion, onClose,
+}: Pick<CrewR4TaskWorkflowPanelProps, 'projectId' | 'taskId' | 'presentation' | 'reduceMotion' | 'onClose'> & { assignmentId?: string }) {
+  const auth = useAuthStore(state => state);
+  const owner = auth.user?.role_code === RoleCode.REPAIR_CREW ? currentQueueIdentity() : null;
+  const enabled = owner?.role === RoleCode.REPAIR_CREW && isCrewResourceId(projectId) && isCrewResourceId(taskId)
+    && (assignmentId === undefined || isCrewResourceId(assignmentId));
+  const query = useQuery({
+    queryKey: ['crew-inspection-task', owner?.scope, owner?.environment, projectId, taskId, assignmentId],
+    enabled,
+    retry: false,
+    gcTime: 0,
+    refetchOnMount: 'always',
+    queryFn: async ({ signal }) => {
+      if (!enabled || !owner || !sameQueueIdentity(owner)) throw Error('crew_task_read_superseded');
+      if (!detectCrewR4Online()) throw Error('crew_inspection_detail_offline');
+      signal.throwIfAborted();
+      let sessionChanged = false;
+      const unsubscribe = useAuthStore.subscribe(() => {
+        if (!sameQueueIdentity(owner)) sessionChanged = true;
+      });
+      try {
+        // This read does not change the authority of stored R4 recovery data.
+        const { data, etag } = await getFieldInspectionTaskDetailReal(projectId, taskId, signal, { trackAssignmentEnd: false });
+        signal.throwIfAborted();
+        if (sessionChanged || !sameQueueIdentity(owner)) throw Error('crew_task_read_superseded');
+        if (!/^"[A-Za-z0-9+/]{11}="$/.test(etag)) throw Error('crew_version_or_identity_invalid');
+        validateCrewTaskDetail(data, etag, projectId, taskId, owner.actor);
+        if (!isCrewResourceId(data.assignmentId) ||
+            (assignmentId && data.assignmentId.toLowerCase() !== assignmentId.toLowerCase())) {
+          throw Error('field_assignment_reassigned');
+        }
+        return data;
+      } finally {
+        unsubscribe();
+      }
+    },
+  });
+  const current = !!owner && sameQueueIdentity(owner);
+  const detail = enabled && current && !query.isError ? query.data : undefined;
+  const fieldScope = detail && isFieldPointParent(detail) && isCrewResourceId(detail.assignmentId)
+    ? { projectId: detail.projectId, taskId: detail.id, assignmentId: detail.assignmentId } : null;
+  const kind = crewTaskKindPresentation({ rawMode: detail?.mode ?? '', title: '' });
+  const storedTaskCode = readCrewTaskCode(detail?.taskCode);
+  const codeLabel = storedTaskCode ? displayCode(storedTaskCode, { prefix: 'FIELD' }) : kind.title;
+  const failure = classifyCrewR4Error(query.error);
+  const readError = !enabled || !current ? owner ? 'Thiếu thông tin để mở nhiệm vụ.' : 'Vui lòng đăng nhập bằng tài khoản đội sửa chữa.'
+    : query.error?.message === 'crew_inspection_detail_offline' ? 'Cần kết nối mạng để tải chi tiết nhiệm vụ.'
+      : query.error?.message === 'field_assignment_reassigned' ? 'Phân công vừa thay đổi. Quay lại danh sách để tải lại.'
+        : failure.status === 401 ? 'Phiên đăng nhập không còn hợp lệ. Vui lòng đăng nhập lại.'
+          : failure.status === 403 ? 'Bạn không có quyền hoặc không còn được giao nhiệm vụ này.'
+            : failure.status === 404 ? 'Không tìm thấy nhiệm vụ trong phạm vi của bạn.'
+              : failure.status === 503 ? failure.message : 'Không tải được dữ liệu nhiệm vụ. Vui lòng thử lại.';
+
+  return <CrewTaskDetailFrame presentation={presentation} reduceMotion={reduceMotion} codeLabel={codeLabel} onClose={onClose}>
+    <View style={styles.bodyWrap}>
+      {detail ? <Card style={[styles.card, presentation === 'sheet' && styles.sheetBody]}>
+        <View style={styles.assignmentHeader}>
+          <View style={styles.glyphBox}><MaterialIcons name={kind.icon} size={22} color={colors.primaryDark} /></View>
+          <View style={styles.headerTextCol}>
+            {presentation !== 'sheet' && codeLabel !== kind.title ? <Text style={[typography.caption, styles.muted]}>{codeLabel}</Text> : null}
+            <Text style={[typography.titleMd, styles.title]}>{kind.title}</Text>
+            {!detail.mode ? <Text style={[typography.caption, styles.muted]}>{kind.label}</Text> : null}
+          </View>
+        </View>
+        <View style={styles.factsBox}>
+          <View style={styles.factRow}>
+            <Text style={[typography.bodyMd, styles.muted]}>Trạng thái</Text>
+            <CrewTaskStatus status={detail.status ?? ''} label={r4StateLabel(detail.status ?? '', 'Chưa xác định trạng thái')} />
+          </View>
+          <View style={styles.factRow}>
+            <Text style={[typography.bodyMd, styles.muted]}>Hạn nộp</Text>
+            <Text style={[typography.bodyMd, styles.factValue]}>{formatDateTimeVn(detail.dueAt)}</Text>
+          </View>
+        </View>
+      </Card> : enabled && current && query.isPending ? <Card style={styles.card}>
+        <View style={styles.row}>
+          <ActivityIndicator color={colors.primary} />
+          <Text style={[typography.bodyMd, styles.muted]} accessibilityLiveRegion="polite">Đang tải thông tin nhiệm vụ…</Text>
+        </View>
+      </Card> : <Card style={[styles.card, styles.errorCard]}>
+        <Text style={[typography.bodyMd, styles.errorText]} accessibilityLiveRegion="polite">{readError}</Text>
+        {enabled && current && ![401, 403, 404].includes(failure.status ?? 0)
+          && query.error?.message !== 'field_assignment_reassigned' ?
+          <Button appearance="warm" variant="secondary" title="Thử lại" loading={query.isFetching}
+            disabled={query.isFetching} onPress={() => { if (owner && sameQueueIdentity(owner)) void query.refetch(); }} /> : null}
+      </Card>}
+      {owner && detail && !fieldScope && detail.repairContext ? (() => {
+        const { CrewBoundRepair } = require('./CrewBoundRepair') as typeof import('./CrewBoundRepair');
+        return <CrewBoundRepair owner={owner} task={detail} refreshParent={query.refetch} />;
+      })() : null}
+      {owner && detail && fieldScope ? <CrewFieldPointWorkflow
+        key={JSON.stringify([owner.partition, owner.scope, fieldScope.projectId, fieldScope.taskId, fieldScope.assignmentId])}
+        owner={owner} scope={fieldScope} task={detail} refreshParent={query.refetch} /> : null}
+      {owner && enabled && current && failure.status === 403 && <CrewFieldParentRejectionRecovery
+        key={JSON.stringify([owner.partition, owner.scope, projectId, taskId])}
+        owner={owner} projectId={projectId} taskId={taskId} />}
+    </View>
+  </CrewTaskDetailFrame>;
+}
+
+function CrewTaskDetailFrame({ children, presentation, reduceMotion, codeLabel, onClose, foreground, onForegroundClose }:
+  Pick<CrewR4TaskWorkflowPanelProps, 'presentation' | 'reduceMotion' | 'onClose'> & {
+    children: React.ReactNode;
+    codeLabel: string;
+    foreground?: React.ReactNode;
+    onForegroundClose?: () => void;
+  }) {
+  const { bottom: bottomInset } = useSafeAreaInsets();
   if (presentation === 'sheet') {
-    const closeSheet = () => { if (onClose) void afterFieldsSaved(onClose); };
     return (
-      <Modal visible transparent animationType={reduceMotion ? 'none' : 'slide'} onRequestClose={foreground ? closeForeground : closeSheet}>
+      <Modal visible transparent animationType={reduceMotion ? 'none' : 'slide'} onRequestClose={foreground ? onForegroundClose : onClose}>
         <View style={styles.modalBackdrop}>
           <KeyboardAvoidingView style={styles.modalContent} behavior={Platform.OS === 'android' ? 'height' : undefined}
             accessibilityElementsHidden={!!foreground} importantForAccessibility={foreground ? 'no-hide-descendants' : 'auto'}>
-            <Pressable style={StyleSheet.absoluteFill} accessible={false} onPress={closeSheet} />
+            <Pressable style={StyleSheet.absoluteFill} accessible={false} onPress={onClose} />
             <View style={[styles.sheetContainer, { marginBottom: Math.max(bottomInset, spacing.sm) }]} accessibilityViewIsModal>
               <View style={styles.sheetTopBar}>
                 <Text accessibilityRole="header" style={[typography.titleLg, styles.title]}>{codeLabel}</Text>
@@ -2199,7 +2581,7 @@ export function CrewR4TaskWorkflowPanel({
                     accessibilityRole="button"
                     accessibilityLabel="Đóng chi tiết nhiệm vụ"
                     style={styles.sheetCloseBtn}
-                    onPress={closeSheet}
+                    onPress={onClose}
                   >
                     <MaterialIcons name="close" size={22} color={colors.neutral} />
                   </Pressable>
@@ -2208,7 +2590,7 @@ export function CrewR4TaskWorkflowPanel({
               <ScrollView automaticallyAdjustKeyboardInsets keyboardShouldPersistTaps="handled"
                 keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'none'}
                 contentContainerStyle={styles.sheetScroll}>
-                {body}
+                {children}
               </ScrollView>
             </View>
           </KeyboardAvoidingView>
@@ -2226,9 +2608,9 @@ export function CrewR4TaskWorkflowPanel({
       keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'none'}
       header={<AppHeader subtitle={codeLabel} showBack fallbackRoute="/(crew)/tasks" />}
     >
-      {body}
+      {children}
     </SafeAreaScreen>
-    {foreground ? <Modal visible animationType="none" onRequestClose={closeForeground}>{foreground}</Modal> : null}</>
+    {foreground ? <Modal visible animationType="none" onRequestClose={onForegroundClose}>{foreground}</Modal> : null}</>
   );
 }
 
@@ -2243,9 +2625,11 @@ const styles = StyleSheet.create({
   flashOn: { backgroundColor: colors.primary },
   flashDisabled: { opacity: 0.6 },
   photoPanel: { padding: spacing.sm, gap: spacing.sm, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
-  referenceFigure: { overflow: 'hidden', borderRadius: radius.lg, backgroundColor: colors.surfaceAlt },
-  referenceImage: { width: '100%', height: 160 },
+  referencePreview: { flex: 1, padding: spacing.md, gap: spacing.sm },
+  referencePreviewImage: { flex: 1, width: '100%' },
   localPhotoImage: { width: '100%', height: 260 },
+  localPhotoFrame: { alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surfaceAlt },
+  localPhotoLoading: { opacity: 0 },
   workPhotoScreen: { flex: 1, backgroundColor: colors.background },
   workPhotoScreenContent: { padding: spacing.md, gap: spacing.sm },
   bodyWrap: { gap: spacing.sm },
@@ -2304,13 +2688,25 @@ const styles = StyleSheet.create({
     borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface,
   },
   workPhotoSection: { gap: spacing.sm, paddingVertical: spacing.xs },
+  submittedPhotoRound: { gap: spacing.sm },
+  submittedPhotoGroup: { gap: spacing.xs },
   photoHeading: { flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm },
   photoGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: WORK_PHOTO_GAP },
+  photoTileColumn: { width: '31%', minWidth: 48 },
+  photoTileInColumn: { width: '100%' },
+  photoUploadControl: { minHeight: 48, justifyContent: 'center', paddingHorizontal: spacing.xs, paddingVertical: spacing.xs },
+  photoUploadText: { ...typography.labelSm, textAlign: 'center', color: colors.accentText },
   photoTile: {
     width: '31%', height: 74, minWidth: 48, overflow: 'hidden', alignItems: 'center', justifyContent: 'center',
     borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceAlt,
   },
   photoTileImage: { position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' },
+  photoProgressOverlay: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.overlay },
+  photoProgressBadge: {
+    maxWidth: '100%', flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center',
+    paddingHorizontal: spacing.xs, paddingVertical: 2, gap: 2, borderRadius: radius.sm, backgroundColor: colors.primary,
+  },
+  photoProgressText: { ...typography.labelSm, flexShrink: 1, textAlign: 'center', color: colors.onPrimary, fontVariant: ['tabular-nums'] },
   photoTileBadge: {
     position: 'absolute', bottom: spacing.xs, left: spacing.xs, minWidth: 20, alignItems: 'center',
     paddingHorizontal: spacing.xs, borderRadius: radius.full, backgroundColor: colors.surface,

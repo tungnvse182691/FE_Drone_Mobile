@@ -46,7 +46,21 @@ for(const [name,change] of [
  ['assignment',h=>h.task.assignmentId=randomUUID()],['wrong actor',h=>h.task.assignedToUserId=randomUUID()],
  ['stale parent',h=>h.task.latestSubmissionId=randomUUID()],['FastTrack',h=>h.task.mode='CONDITIONAL_FT'],
 ])test('T3 refuses new revision: '+name,async()=>{const h=fixture();change(h);h.runtime.read=async()=>structuredClone(h.l1);await assert.rejects(h.m.prepareFieldRepairSupplement(h.context,h.runtime));assert.ok(!h.calls.includes('095'));assert.equal(h.rows.length,1);});
-test('T3 PM review race blocks first send without rewriting L1',async()=>{const h=fixture(),d=await h.m.prepareFieldRepairSupplement(h.context,h.runtime);h.task.repairContext.attempt.review.reviewId=randomUUID();await assert.rejects(h.m.submitFieldDraft(d,h.runtime));assert.ok(!h.calls.includes('095'));});
+for(const mode of ['NORMAL','CONDITIONAL_FT'])test('T3 '+mode+' PM review race blocks first send without rewriting L1',async()=>{
+ const h=fixture();if(mode==='CONDITIONAL_FT'){h.task.mode=mode;h.task.repairContext.mode='FAST_TRACK';}
+ const d=await h.m.prepareFieldRepairSupplement(h.context,h.runtime);h.task.repairContext.attempt.review.reviewId=randomUUID();
+ await assert.rejects(h.m.submitFieldDraft(d,h.runtime));assert.ok(!h.calls.includes('095'));
+});
+for(const change of ['review','assignment','parent','binding','final'])test('T3 FT rejects changed '+change+' before revision',async()=>{
+ const h=fixture(),ctx=h.task.repairContext;h.task.mode='CONDITIONAL_FT';ctx.mode='FAST_TRACK';
+ if(change==='review')ctx.attempt.review=null;
+ if(change==='assignment')h.task.assignmentId=randomUUID();
+ if(change==='parent')ctx.attempt.effectiveSubmissionId=randomUUID();
+ if(change==='binding')ctx.bindingId=randomUUID();
+ if(change==='final')ctx.status='Confirmed';
+ await assert.rejects(h.m.prepareFieldRepairSupplement(h.context,h.runtime));assert.equal(h.rows.length,1);
+ assert.ok(!h.calls.includes('095')&&!h.calls.includes('159'));
+});
 test('T3 root-only REPAIR_CLAIM guard remains enforced',async()=>{const h=fixture();await assert.rejects(h.m.submitFieldDraft({...h.l1,command:undefined,result:undefined},h.runtime),/repair_finish_required|repair_claim_root_required/);});
 function workflowFixture(h){
  const history=load('src/api/crewRepairHistory.ts',{'./crewApi':h.api,'./crewRepairDraft':{sameRepairIdentity:(a,b)=>!!b&&['actor','scope','environment','projectId','taskId'].every(k=>a[k]===b[k])}});
@@ -57,8 +71,10 @@ function workflowFixture(h){
  r.api.supplementRepairAttemptReal=async(p,pack,item,t,payload,etag,key)=>{h.calls.push('159');h.task.repairContext.attempt.effectiveSubmissionId=payload.fieldSubmissionId;h.task.repairContext.attempt.review=null;return {etag:'"AAAAAAAAB9I="',data:{attemptId:h.ids.attempt,linkId:randomUUID(),itemId:h.ids.item,submissionId:payload.fieldSubmissionId,reviewClockId:randomUUID(),originalReviewDueAt:'2026-11-24T00:00:00Z',intakeReadiness:'READY'}};};
  return {w,r,records};
 }
-test('T3 API095 / fresh096 / item-version159 / fresh080 confirms only actual L2',async()=>{
- const h=fixture(),d=await h.m.prepareFieldRepairSupplement(h.context,h.runtime),done=await h.m.submitFieldDraft(d,h.runtime),f=workflowFixture(h);
+for(const mode of ['NORMAL','CONDITIONAL_FT'])test('T3 '+mode+' API095 / fresh096 / item-version159 / fresh080 confirms only actual L2',async()=>{
+ const h=fixture();
+ if(mode==='CONDITIONAL_FT'){h.task.mode=mode;h.task.repairContext.mode='FAST_TRACK';}
+ const d=await h.m.prepareFieldRepairSupplement(h.context,h.runtime),done=await h.m.submitFieldDraft(d,h.runtime),f=workflowFixture(h);
  const c=await f.w.prepareRepairSupplement(h.context,done,f.r);assert.equal(c.ifMatch,'"'+h.task.repairContext.itemVersion+'"');
  assert.equal(c.payload.expectedContentHash,done.result.contentHash);assert.notEqual(c.key,done.command.key);
  const out=await f.w.dispatchRepair(h.context,c.key,f.r);assert.equal(out.phase,'CONFIRMED');assert.equal(h.task.repairContext.attempt.effectiveSubmissionId,done.result.id);assert.equal(h.task.repairContext.attempt.review,null);

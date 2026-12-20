@@ -19,9 +19,10 @@ function panel(options = {}) {
     modules: {
       '../Card': { Card: 'Card' }, '../Button': { Button: 'Button' },
       './RecordingDateTimeField': { RecordingDateTimeField: 'RecordingDateTimeField' },
-      'expo-document-picker': {}, 'expo-file-system': {},
+      'expo-document-picker': options.picker ?? {}, 'expo-file-system': {},
       '../../api/droneSurveyDataset': {
         surveyDatasetAvailable: true,
+        uploadSurveyFile: options.upload,
         readSurveyDatasetDraft: async () => ({ files: options.files ?? [video, telemetry], pending: options.pending ?? null }),
         readSurveyUploadedFile: async (_, ref) => {
           if (ref.purpose === unavailable) throw new Error('File readback unavailable');
@@ -150,5 +151,23 @@ test('Operator Survey panel blocks SRT alone and retains a selected SRT after a 
   file(1).props.onPress();
   s.render();
   assert.equal(button('Nộp dữ liệu').props.disabled, false);
+  s.unmount();
+});
+
+test('Survey picker discards a selected video after logout', async () => {
+  let resolve, current = true, uploads = 0, picks = 0;
+  const selected = new Promise(done => { resolve = done; });
+  const { s } = panel({ props: { authorize: () => ({ isCurrent: () => current }) },
+    picker: { getDocumentAsync: () => { picks++; return selected; } }, upload: () => { uploads++; } });
+  s.render();
+  await s.flush();
+  s.nodes().find(n => n.props.title === 'Chọn video MP4').props.onPress();
+  await s.flush();
+  assert.equal(picks, 1);
+  current = false;
+  resolve({ canceled: false, assets: [{ name: 'private-video.mp4', uri: 'private', size: 200 }] });
+  await s.flush();
+  assert.equal(uploads, 0);
+  assert.doesNotMatch(JSON.stringify(s.nodes()), /private-video/);
   s.unmount();
 });

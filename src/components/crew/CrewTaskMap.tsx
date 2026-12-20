@@ -8,7 +8,8 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
 import { classifyCrewR4Error, getCrewTaskBundleR4, type CrewR4TaskSummary, type M05CrewTaskBundleResponse } from '../../api/crewTaskR4Api';
 import { readCrewR4TaskAuthority } from '../../api/crewTaskR4AuthorityRead';
-import { isCrewResourceId } from '../../api/crewApi';
+import { getFieldTaskGeometryReal, isCrewResourceId } from '../../api/crewApi';
+import { readAssignedCrewInspectionTask } from '../../api/crewInspectionTaskRead';
 import { buildCrewR4AccountScope, openDefaultCrewR4SqlitePort, readCrewR4OfflineBundle } from '../../api/crewTaskR4BundleStore';
 import { currentQueueIdentity, sameQueueIdentity, type QueueIdentity } from '../../offline/upload-queue';
 import { useAuthStore } from '../../store/auth';
@@ -85,8 +86,56 @@ async function readMapFacts(owner: QueueIdentity, projectId: string, taskId: str
   return mapFacts(task, task.defects, bundle && matches(bundle) ? bundle : undefined);
 }
 
+async function readInspectionMapFacts(owner: QueueIdentity, projectId: string, taskId: string) {
+  let sessionChanged = false;
+  const check = () => {
+    if (sessionChanged || !sameQueueIdentity(owner)) throw Error('crew_session_changed');
+  };
+  check();
+  const unsubscribe = useAuthStore.subscribe(() => { if (!sameQueueIdentity(owner)) sessionChanged = true; });
+  try {
+    const { data: detail, etag, assignmentId } = await readAssignedCrewInspectionTask(owner, projectId, taskId);
+    check();
+    const geometry = await getFieldTaskGeometryReal(projectId, taskId);
+    check();
+    if (geometry.etag !== etag ||
+        !isCrewResourceId(detail.routeVersionId) || !isCrewResourceId(detail.segmentSetId) ||
+        geometry.data.routeVersionId !== detail.routeVersionId || geometry.data.segmentSetId !== detail.segmentSetId) {
+      throw Error('crew_geometry_scope_changed');
+    }
+    const point = crewDefectCoordinates(detail.defectTarget);
+    const markers: MapMarker[] = point ? [{
+      id: `task:${taskId}`, title: 'Vị trí hư hỏng', coordinate: [point.longitude, point.latitude], type: 'defect',
+    }] : [];
+    return {
+      task: { crewId: owner.actor, projectId, taskId, assignmentId, version: detail.version, round: undefined },
+      markers,
+      coordinates: crewRouteCoordinates(geometry.data.route),
+    };
+  } catch (error) {
+    check();
+    throw error;
+  } finally {
+    unsubscribe();
+  }
+}
+
+function mapReadError(error: unknown) {
+  const { status, code } = classifyCrewR4Error(error);
+  if (status === 401) return 'Phiên đã hết hạn.';
+  if (status === 403) return 'Không có quyền đọc nhiệm vụ.';
+  if (status === 404) return 'Nhiệm vụ không còn tồn tại.';
+  if (status === 409 && code === 'source_not_ready') return 'Dữ liệu tuyến chưa sẵn sàng. Vui lòng tải lại sau.';
+  if (status === 409 || code === 'assignment_revoked' || (error as Error | null)?.message === 'crew_geometry_scope_changed') {
+    return 'Dữ liệu nhiệm vụ đã thay đổi. Vui lòng tải lại.';
+  }
+  return 'Chưa tải được bản đồ. Vui lòng thử lại.';
+}
+
 /** Read-only assigned task map. Source geometry and current assignment remain server authority. */
-export function CrewTaskMap({ projectId, taskId, onBack }: { projectId: string; taskId: string; onBack?: () => void }) {
+export function CrewTaskMap({ projectId, taskId, onBack, inspectionRead = false }: {
+  projectId: string; taskId: string; onBack?: () => void; inspectionRead?: boolean;
+}) {
   const router = useRouter();
   const { width, fontScale, height } = useWindowDimensions();
   const compactActions = width / fontScale < 360;
@@ -94,7 +143,7 @@ export function CrewTaskMap({ projectId, taskId, onBack }: { projectId: string; 
   useAuthStore(state => state.user);
   useAuthStore(state => state.status);
   const [identity] = useState(currentQueueIdentity);
-  const [facts, setFacts] = useState<Awaited<ReturnType<typeof readMapFacts>> | null>(null);
+  const [facts, setFacts] = useState<Awaited<ReturnType<typeof readMapFacts | typeof readInspectionMapFacts>> | null>(null);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const sequence = useRef(0);
@@ -185,13 +234,12 @@ export function CrewTaskMap({ projectId, taskId, onBack }: { projectId: string; 
     const n = ++sequence.current;
     setBusy(true); setFacts(null); setError('');
     try {
-      const result = await readMapFacts(identity, projectId, taskId, true);
+      const result = inspectionRead ? await readInspectionMapFacts(identity, projectId, taskId)
+        : await readMapFacts(identity, projectId, taskId, true);
       if (n === sequence.current && sameQueueIdentity(identity)) setFacts(result);
     } catch (e) {
       if (n === sequence.current && sameQueueIdentity(identity)) {
-        const status = (e as { response?: { status?: number } })?.response?.status;
-        const changed = classifyCrewR4Error(e).code === 'assignment_revoked';
-        setError(status === 401 ? 'Phiên đã hết hạn.' : status === 403 ? 'Không có quyền đọc nhiệm vụ.' : status === 404 ? 'Nhiệm vụ không còn tồn tại.' : status === 409 || changed ? 'Dữ liệu nhiệm vụ đã thay đổi. Vui lòng tải lại.' : 'Chưa tải được bản đồ. Vui lòng thử lại.');
+        setError(mapReadError(e));
       }
     } finally { if (n === sequence.current) setBusy(false); }
   };
@@ -314,6 +362,23 @@ export function CrewTaskMap({ projectId, taskId, onBack }: { projectId: string; 
               <CrewLocationDirections
                 markers={markers}
                 revalidate={async marker => {
+                  const n = sequence.current;
+                  if (inspectionRead) {
+                    try {
+                      const fresh = await readInspectionMapFacts(identity, projectId, taskId);
+                      if (n !== sequence.current || !sameQueueIdentity(identity)) return false;
+                      if (fresh.task.assignmentId === facts.task.assignmentId && fresh.task.version === facts.task.version &&
+                          fresh.markers.some(point => point.id === marker.id &&
+                            point.coordinate.every((value, index) => value === marker.coordinate[index]))) return true;
+                      throw Error('crew_geometry_scope_changed');
+                    } catch (error) {
+                      if (n === sequence.current && sameQueueIdentity(identity)) {
+                        setFacts(null);
+                        setError(mapReadError(error));
+                      }
+                      return false;
+                    }
+                  }
                   const fresh = marker.type === 'defect'
                     ? await readCrewR4TaskAuthority(identity, projectId, taskId).then(({ data }) => mapFacts(data, data.defects))
                     : await readMapFacts(identity, projectId, taskId, false);

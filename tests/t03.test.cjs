@@ -343,7 +343,7 @@ function screenHarness(file,overrides={}){
     useState:initial=>{const i=index++;if(!(i in slots))slots[i]=typeof initial==='function'?initial():initial;return [slots[i],v=>{slots[i]=typeof v==='function'?v(slots[i]):v;}];},useCallback:fn=>fn,
     useRef:initial=>slots[index++]??={current:initial},
     useMemo:compute=>compute(),useEffect:()=>{ /* Static rendering. Focus and network transitions are driven explicitly below. */ }};
-  const auth=selector=>selector(state);
+  const auth=Object.assign(selector=>selector(state),{getState:()=>state});
   const stubs={react,
     'react-native':{Platform:{select:o=>o.default},StyleSheet:{create:o=>o},Text:'Text',View:'View',Image:'Image',Pressable:'Pressable',ScrollView:'ScrollView',FlatList:'FlatList',
       useWindowDimensions:()=>({width:390,height:844,fontScale:1,scale:3}),Alert:{alert(){}}},
@@ -360,7 +360,6 @@ function screenHarness(file,overrides={}){
     const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React,esModuleInterop:true}}).outputText;
     vm.runInNewContext(js,{module,exports:module.exports,require:name=>{
       if(name in stubs)return stubs[name];
-      if(name.endsWith('/hooks/useReporterListProgress'))return load('src/hooks/useReporterListProgress.ts');
       if(name.endsWith('/reporterR4Api'))return require('./helpers/roadfe-screen.cjs').harness().load('src/api/reporterR4Api.ts');
       if(name.endsWith('/api/reporterProgress'))return load('src/api/reporterProgress.ts');
       if(name.endsWith('/store/reporterRecovery'))return {listHistoricalReporterCommands:async()=>[],checkHistoricalReporterCommand:async()=>({status:'BE_RECEIPT_REQUIRED'})};
@@ -371,6 +370,7 @@ function screenHarness(file,overrides={}){
       if(name.endsWith('/api/uploads'))return {isReporterSession:s=>s.user?.role_code==='REPORTER'&&!!s.token&&['AUTHENTICATED','REFRESHING'].includes(s.status)};
       if(name.endsWith('/api/reporterApi'))return {reporterReportsOptions:scope=>({queryKey:['reporter-reports',scope]}),reportItemsFromPages:pages=>pages?.flatMap(p=>p.items)??[],canShowReportPages:q=>!q.isError||(q.isFetchNextPageError&&q.error?.response?.status===503),getOwnReportReal(){},downloadReportEvidenceReal(){}};
       if(name.endsWith('/types/position'))return load('src/types/position.ts');
+      if(name.endsWith('/utils/display-code'))return load('src/utils/display-code.ts');
       if(name.endsWith('/api/report-display-code'))return require('./helpers/roadfe-screen.cjs').harness().load('src/api/report-display-code.ts');
       if(name.endsWith('/design-tokens'))return load('src/design-tokens.ts');
       if(name.endsWith('/Button'))return {Button:'Button'};

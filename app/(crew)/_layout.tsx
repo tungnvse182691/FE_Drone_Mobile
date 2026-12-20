@@ -5,7 +5,7 @@ import { Keyboard, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BottomNav } from '../../src/components/BottomNav';
 import { ProviderInsetScreens } from '../../src/components/SafeAreaScreen';
-import { CREW_RECEIVING, CREW_SYNC, CREW_SYNC_DETAILS } from '../../src/constants/routes';
+import { CREW_GROUP_BATCHES, CREW_RECEIVING, CREW_SYNC, CREW_SYNC_DETAILS } from '../../src/constants/routes';
 import { warmColors as colors } from '../../src/design-tokens';
 
 const CREW_TABS = [
@@ -17,6 +17,7 @@ const CREW_TABS = [
     route: '/(crew)/tasks',
     activePrefixes: [
       '/(crew)/tasks',
+      CREW_GROUP_BATCHES,
       '/(crew)/notifications',
       CREW_RECEIVING,
       '/(crew)/wo-detail',

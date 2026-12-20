@@ -15,13 +15,14 @@ import { expiredPartUrlReceipt, type RetiredPartUrlIssuance } from './uploadPart
 export type SurveyDatasetAuthority = SurveyResource & { scopeKey: string };
 export type SurveyFilePurpose = 'SURVEY_VIDEO' | 'TELEMETRY';
 type Purpose = SurveyFilePurpose;
-type UploadInput = { purpose: Purpose; fileName: string; sizeBytes: number;
+type UploadInput = { onProgress?: (sent: number, total: number, verifying: boolean) => void; purpose: Purpose; fileName: string; sizeBytes: number;
   readRange: (start: number, end: number) => Promise<Uint8Array> };
 type UploadBody = { purpose: Purpose; projectId: string; targetId: string; fileName: string;
   mediaType: string; sizeBytes: number; checksumSha256: string };
 type UploadReceipt = { uploadId: string; fileId: string; partSizeBytes: number };
 type UploadCommand = { body: UploadBody; key: string; receipt?: UploadReceipt; parts: CompletedUploadPartDto[];
   pendingPart?: { partNumber: number; key: string }; retired?: RetiredPartUrlIssuance[];
+  cancel?: 'UNKNOWN_OUTCOME' | 'CONFIRMED';
   complete?: { key: string; etag: string } };
 export type SurveyUploadReference = { purpose: Purpose; checksumSha256: string };
 type UploadReference = SurveyUploadReference;
@@ -31,7 +32,17 @@ type DatasetBody = { videoFileIds: string[]; telemetryFileIds: string[]; recorde
   deviceId: string; scope: BandScope[]; pairs?: DatasetPair[] };
 type DatasetReceipt = { id: string; surveyTaskId: string; dataVersionId: string; version: string };
 type DatasetCommand = { body: DatasetBody; etag: string; key: string; phase: 'UNKNOWN_OUTCOME' | 'RECEIPT' | 'REJECTED';
-  receipt?: DatasetReceipt };
+  receipt?: DatasetReceipt; warranty?: ReturnType<typeof warrantyDetails> };
+
+function warrantyDetails(value: unknown) {
+  const data = value as Record<string, unknown> | null;
+  if (data?.code !== 'survey_outside_warranty' || data.field !== 'recordedAt') return;
+  const validDay = (day: unknown): day is string => typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) &&
+    Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0, 10) === day;
+  const { warrantyStartDate, warrantyEndDate } = data;
+  if (!validDay(warrantyStartDate) || !validDay(warrantyEndDate) || warrantyStartDate > warrantyEndDate) return;
+  return { code: data.code, field: data.field, warrantyStartDate, warrantyEndDate };
+}
 
 const KIND = 'DRONE_SURVEY_DATASET_V1';
 const active = new Set<string>();
@@ -115,7 +126,7 @@ function fileSlot(ref: UploadReference) {
   return `${ref.purpose}:${ref.checksumSha256}`;
 }
 
-function validateUpload(command: UploadCommand | null, scope: SurveyResource, ref: UploadReference): asserts command is UploadCommand {
+function validateUpload(command: UploadCommand | null, scope: Pick<SurveyResource, 'taskId' | 'projectId'>, ref: UploadReference): asserts command is UploadCommand {
   const receipt = command?.receipt;
   const limit = uploadLimits[ref.purpose];
   const partCount = receipt && command ? Math.ceil(command.body.sizeBytes / receipt.partSizeBytes) : 0;
@@ -181,21 +192,65 @@ export async function readSurveyDatasetDraft(scope: SurveyDatasetAuthority) {
   );
   guard();
   const files = [];
+  let correction: { key: string; recordedAt: string; deviceId: string; videos: string[]; start: string; end: string } | undefined;
   let pending: 'current' | 'other' | null = null;
   for (const row of rows) {
     const stored = JSON.parse(row.payload) as { session: string; command: UploadCommand | DatasetCommand };
     if (row.id === prefix + 'submission') {
-      if ((stored.command as DatasetCommand).phase === 'UNKNOWN_OUTCOME') pending = stored.session === session ? 'current' : 'other';
+      const { phase, warranty, body, key } = stored.command as DatasetCommand;
+      const range = warrantyDetails(warranty);
+      if (phase === 'REJECTED' && stored.session === session && range && guid(key) && guid(body?.deviceId) &&
+          typeof body.recordedAt === 'string' && Number.isFinite(Date.parse(body.recordedAt)) &&
+          Array.isArray(body.videoFileIds) && body.videoFileIds.length && body.videoFileIds.every(guid) &&
+          Array.isArray(body.telemetryFileIds) && !body.telemetryFileIds.length && !body.pairs) {
+        correction = { key, recordedAt: body.recordedAt, deviceId: body.deviceId, videos: body.videoFileIds,
+          start: range.warrantyStartDate, end: range.warrantyEndDate };
+      }
+      if (phase === 'UNKNOWN_OUTCOME') pending = stored.session === session ? 'current' : 'other';
       continue;
     }
     if (stored.session !== session) continue;
     const command = stored.command as UploadCommand;
+    if (command.cancel === 'CONFIRMED') continue;
     const ref = { purpose: command.body.purpose, checksumSha256: command.body.checksumSha256 };
     validateUpload(command, scope, ref);
     if (row.id !== prefix + fileSlot(ref)) throw new Error('survey_file_scope');
     files.push({ ref, name: command.body.fileName, canCheck: Boolean(command.receipt) });
   }
-  return { files, pending };
+  return { files, pending, correction };
+}
+
+export async function cancelSurveyUpload(scope: SurveyDatasetAuthority, ref: SurveyUploadReference) {
+  return exclusive(scope, async local => {
+    const { guard } = local;
+    const journal = await openSurveyJournal(local);
+    const slot = journal<UploadCommand>(fileSlot(ref));
+    const command = await slot.read();
+    if (!command?.receipt) throw Error('survey_upload_cancel_missing');
+    const session = await getOperatorUploadSessionReal(command.receipt.uploadId, scope.signal);
+    guard(); matchUpload(command.receipt, session);
+    if (!['PENDING', 'UPLOADING'].includes(session.status)) {
+      if (session.status === 'FAILED' && session.failureCode === 'upload_cancelled') {
+        command.cancel = 'CONFIRMED'; await slot.save(command); return;
+      }
+      throw Error('survey_upload_cancel_not_writable');
+    }
+    command.cancel = 'UNKNOWN_OUTCOME'; await slot.save(command); guard();
+    try {
+      const response = await apiClient.post('/uploads/' + encodeURIComponent(command.receipt.uploadId) + '/cancel', null, { signal: scope.signal });
+      guard();
+      if (response.status !== 200 || response.data?.failureCode !== 'upload_cancelled') throw Error('survey_upload_cancel_receipt');
+      command.cancel = 'CONFIRMED'; await slot.save(command);
+    } catch (error) {
+      guard();
+      const latest = await getOperatorUploadSessionReal(command.receipt.uploadId, scope.signal);
+      guard();
+      if (latest.status === 'FAILED' && latest.failureCode === 'upload_cancelled') {
+        command.cancel = 'CONFIRMED'; await slot.save(command); return;
+      }
+      throw error;
+    }
+  });
 }
 
 export async function uploadSurveyFile(scope: SurveyDatasetAuthority, input: UploadInput) {
@@ -255,9 +310,15 @@ export async function uploadSurveyFile(scope: SurveyDatasetAuthority, input: Upl
     };
     let session = await readSession();
     const verificationStarted = () => ['VERIFYING', 'VERIFIED'].includes(session.status);
+    const progress = (verifying = false) => {
+      guard();
+      const sent = verifying ? sizeBytes : Math.min(sizeBytes, command.parts.length * receipt.partSizeBytes);
+      input.onProgress?.(sent, sizeBytes, verifying);
+    };
     if (!verificationStarted() && !command.complete) {
       if (session.status !== 'PENDING' && session.status !== 'UPLOADING') throw new Error('survey_upload_not_writable');
       if (Math.ceil(sizeBytes / receipt.partSizeBytes) > 10000) throw new Error('survey_upload_part_count');
+      progress();
       for (let start = command.parts.length * receipt.partSizeBytes; start < sizeBytes; start += receipt.partSizeBytes) {
         const partNumber = command.parts.length + 1;
         if (!command.pendingPart) {
@@ -292,6 +353,7 @@ export async function uploadSurveyFile(scope: SurveyDatasetAuthority, input: Upl
         command.parts.push({ partNumber, etag });
         delete command.pendingPart;
         await slot.save(command);
+        progress();
       }
       session = await readSession();
       const etag = `"${session.version}"`;
@@ -308,6 +370,7 @@ export async function uploadSurveyFile(scope: SurveyDatasetAuthority, input: Upl
       matchUpload(receipt, completed);
       session = await readSession();
     }
+    if (verificationStarted()) progress(true);
     const fileId = await checkFile(scope, command, session);
     guard();
     return { ref, fileId };
@@ -371,7 +434,8 @@ export async function submitSurveyDataset(scope: SurveyDatasetAuthority, input?:
         guard();
         const status = (error as { response?: { status?: number } })?.response?.status;
         if (input && status && [400, 401, 403, 404, 409, 412, 422, 428].includes(status)) {
-          await slot.save({ ...command!, phase: 'REJECTED' });
+          const warranty = status === 422 ? warrantyDetails(error.response?.data) : undefined;
+          await slot.save({ ...command!, phase: 'REJECTED', warranty });
         }
         throw error;
       });
@@ -385,4 +449,62 @@ export async function submitSurveyDataset(scope: SurveyDatasetAuthority, input?:
     await slot.save({ ...command, phase: 'RECEIPT', receipt });
     return receipt;
   });
+}
+
+export type SurveyRecoveryItem = {
+  projectId: string;
+  taskId: string;
+  state: 'UPLOAD' | 'UNKNOWN_OUTCOME' | 'REJECTED';
+};
+
+/** Read-only index over the existing journal. Opening a task rechecks its assignment online. */
+export async function listSurveyRecovery(scopeKey: string | null, isCurrent: () => boolean): Promise<SurveyRecoveryItem[]> {
+  if (!scopeKey || !isCurrent()) throw new Error('survey_dataset_session');
+  const [environment, identity] = JSON.parse(scopeKey);
+  const [actor, session] = JSON.parse(identity);
+  const guard = () => {
+    if (!isCurrent() || !guid(actor) || typeof session !== 'string' || !session ||
+        !environment || environment !== apiClient.defaults.baseURL) throw new Error('survey_dataset_session');
+  };
+  guard();
+  const prefix = KIND + ':' + JSON.stringify([environment, actor.toLowerCase()]).slice(0, -1) + ',';
+  const db = openDatabase();
+  await initDatabase(db);
+  guard();
+  const rows = await db.getAllAsync<{ id: string; payload: string }>(
+    'SELECT id, payload FROM local_draft WHERE kind = ? AND substr(id, 1, ?) = ?', KIND, prefix.length, prefix,
+  );
+  guard();
+  const tasks = new Map<string, { projectId: string; taskId: string; phase?: DatasetCommand['phase'] }>();
+  for (const row of rows) {
+    const stored = JSON.parse(row.payload);
+    if (stored.session !== session) continue;
+    const end = row.id.indexOf(']:', prefix.length);
+    const partition = row.id.slice(KIND.length + 1, end + 1);
+    const [, , projectId, taskId] = JSON.parse(partition);
+    if (!guid(projectId) || !guid(taskId) ||
+        partition !== JSON.stringify([environment, actor.toLowerCase(), projectId, taskId])) throw new Error('survey_dataset_scope');
+    if (!tasks.has(partition)) tasks.set(partition, { projectId, taskId });
+    const task = tasks.get(partition)!;
+    const slot = row.id.slice(end + 2);
+    if (slot === 'submission') {
+      const command = stored.command as DatasetCommand;
+      if (!guid(command.key) || !strongEtag(command.etag) ||
+          !['UNKNOWN_OUTCOME', 'RECEIPT', 'REJECTED'].includes(command.phase) ||
+          (command.phase === 'RECEIPT' && (!equalId(command.receipt?.surveyTaskId, taskId) ||
+            !guid(command.receipt?.id) || !guid(command.receipt.dataVersionId)))) throw new Error('survey_dataset_receipt');
+      task.phase = command.phase;
+    } else {
+      const command = stored.command as UploadCommand;
+      const ref = { purpose: command.body.purpose, checksumSha256: command.body.checksumSha256 };
+      if (slot !== fileSlot(ref)) throw new Error('survey_file_scope');
+      validateUpload(command, task, ref);
+    }
+  }
+  const result: SurveyRecoveryItem[] = [];
+  for (const { projectId, taskId, phase } of tasks.values()) {
+    // The submission slot is terminal after a receipt, even when optional files were omitted.
+    if (phase !== 'RECEIPT') result.push({ projectId, taskId, state: phase ?? 'UPLOAD' });
+  }
+  return result;
 }

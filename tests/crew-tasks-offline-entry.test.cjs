@@ -55,6 +55,7 @@ function mountTasks({
   queryState = {},
   bundlesByScope = {},
   listBundlesImpl,
+  signedRows = [],
   sameIdentityImpl,
   timers,
 } = {}) {
@@ -99,6 +100,7 @@ function mountTasks({
       }),
     },
     modules: {
+      '../../src/api/crewOfflineInbox': { signedInbox: async () => signedRows },
       '../../src/components/crew/CrewHomeTaskPressable': { CrewHomeTaskPressable: 'Pressable' },
       '../../src/components/crew/CrewR4TaskWorkflowPanel': { CrewR4TaskWorkflowPanel: 'CrewR4TaskWorkflowPanel' },
       '@tanstack/react-query': {
@@ -158,6 +160,21 @@ function mountTasks({
     },
   };
 }
+
+test('signed snapshot uses its own task, assignment and snapshot route instead of R4 recovery', async () => {
+  const f = mountTasks({queryState:{isError:true,error:networkError},signedRows:[{
+    id:taskIdA, projectId, assignmentId:assignmentIdA, crewId:actorA, assignmentStatus:'ACTIVE',
+    version:'AAAAAAAAAAI=', signedSnapshotId:taskIdB, status:'InProgress',rawMode:'MEASURE_ONLY',
+    wo_code:'46HZQ', due_label:'',title:'',isHistory:false,
+  }]});
+  await f.s.flush();
+  const open=f.s.nodes().find(n=>n.props.accessibilityLabel?.startsWith('Mở nhiệm vụ '));
+  assert.ok(open);open.props.onPress();
+  const target=f.s.nav.at(-1);
+  assert.equal(target.pathname,'/(crew)/wo-detail');
+  assert.deepEqual({...target.params},{id:taskIdA,projectId,assignmentId:assignmentIdA,snapshotId:taskIdB,offline:'1'});
+  f.s.unmount();
+});
 
 test('cold-start offline fallback shows current account stored bundles and opens exact (projectId, taskId) in CrewR4TaskWorkflowPanel', async () => {
   const scopeA = `https://api.example.test|${actorA}|REPAIR_CREW`;
@@ -283,7 +300,7 @@ test('a successful empty M01 supersedes a download shown during the cold start',
   });
   await f.s.flush();
   assert.match(texts(f.s), /46HZQ/);
-  Object.assign(f.query, { isPending: false, isFetching: false, data: { pages: [{ items: [] }] } });
+  Object.assign(f.query, { isPending: false, isFetching: false, data: { pages: [{ items: [], tasks: [] }] } });
   f.s.render();
   assert.doesNotMatch(texts(f.s), /46HZQ/);
   assert.ok(f.s.nodes().some(n => n.type === 'EmptyState' && n.props.title === 'Không có công việc trong bộ lọc này'));
@@ -374,7 +391,9 @@ test('online M01 success never mixes stale offline bundles into the task list', 
     actor: actorA,
     queryState: {
       isError: false,
-      data: { pages: [{ items: [onlineSummary], asOf: '2026-12-17T09:00:00Z' }] },
+      data: { pages: [{ tasks: [{ ...onlineSummary, id: taskIdA, wo_code: onlineSummary.taskCode,
+        rawMode: 'MEASURE_ONLY', status: 'Accepted', assignmentStatus: 'ACTIVE', due_label: onlineSummary.endsAt }],
+        asOf: '2026-12-17T09:00:00Z' }] },
     },
     bundlesByScope: { [scopeA]: [staleOfflineBundle] },
   });
@@ -389,7 +408,7 @@ test('online M01 success never mixes stale offline bundles into the task list', 
     actor: actorA,
     queryState: {
       isError: false,
-      data: { pages: [{ items: [], asOf: '2026-12-17T09:00:00Z' }] },
+      data: { pages: [{ items: [], tasks: [], asOf: '2026-12-17T09:00:00Z' }] },
     },
     bundlesByScope: { [scopeA]: [staleOfflineBundle] },
   });

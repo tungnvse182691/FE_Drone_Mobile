@@ -66,10 +66,15 @@ function loadReporterR4(handlers = {}) {
     './reporterProgress': loadTsModule('src/api/reporterProgress.ts'),
     '../utils/uuid': { uuidv4: () => `00000000-0000-4000-8000-00000000000${++seq}` },
   });
-  return { mod, calls };
+  const api = loadTsModule('src/api/reporterApi.ts', {
+    './client': { apiClient: client }, './reporterR4Api': mod, './reporterValidation': validationMod,
+    'expo-crypto': {}, 'expo-file-system': {}, './problemDetails': {}, './reporterOtp': {},
+    './authRateLimit': {}, './evidencePreviewTransport': {}, './evidencePreviewFiles': {},
+  });
+  return { mod, api, calls };
 }
 
-test('be_get_reports: cursor pagination uses nextCursor without duplicating IDs', async () => {
+test('listMyReportsReal: cursor pagination uses nextCursor without duplicating IDs', async () => {
   const pages = {
     first: {
       items: [{ id: 'r-1', description: 'A', createdAt: '2026-12-14T01:00:00Z', version: 'v1', evidence: [], routingStatus: 'UNASSIGNED', publicUpdates: [], supplements: [] }],
@@ -83,7 +88,7 @@ test('be_get_reports: cursor pagination uses nextCursor without duplicating IDs'
       nextCursor: null,
     },
   };
-  const { mod, calls } = loadReporterR4({
+  const { api, calls } = loadReporterR4({
     get: async (url, config) => {
       assert.equal(url, '/reports');
       const cursor = config?.params?.cursor ?? 'first';
@@ -91,9 +96,9 @@ test('be_get_reports: cursor pagination uses nextCursor without duplicating IDs'
     },
   });
 
-  const p1 = await mod.be_get_reports({ pageSize: 10 });
-  const p2 = await mod.be_get_reports({ cursor: p1.nextCursor, pageSize: 10 });
-  const merged = mod.mergeReportPagesR4([p1, p2]);
+  const p1 = await api.listMyReportsReal({ pageSize: 10 });
+  const p2 = await api.listMyReportsReal({ cursor: p1.nextCursor, pageSize: 10 });
+  const merged = api.reportItemsFromPages([p1, p2]);
   assert.equal(calls.length, 2);
   assert.deepEqual([...merged.map((r) => r.id)], ['r-1', 'r-2']);
 });
@@ -159,7 +164,7 @@ test('H-M03 / M11: stable Idempotency-Key per draft and "Thêm lỗi phản ánh
 });
 
 test('A43 / M12: strictly parses routingStatus (UNASSIGNED | ASSIGNED) and enforces strong ETag', async () => {
-  const { mod } = loadReporterR4({
+  const { mod, api } = loadReporterR4({
     get: async () => ({
       status: 200,
       headers: { etag: '"AAAAAAAAAAE="' },
@@ -176,8 +181,8 @@ test('A43 / M12: strictly parses routingStatus (UNASSIGNED | ASSIGNED) and enfor
     }),
   });
 
-  const res = await mod.M12_getReport('70000000-0000-4000-8000-000000000007');
-  assert.equal(res.routingStatus, 'ASSIGNED');
+  const res = await api.getOwnReportReal('70000000-0000-4000-8000-000000000007');
+  assert.equal(res.report.routingStatus, 'ASSIGNED');
   assert.equal(res.etag, '"AAAAAAAAAAE="');
   assert.equal(mod.parseM12RoutingStatus('UNASSIGNED'), 'UNASSIGNED');
   assert.equal(mod.parseM12RoutingStatus('ASSIGNED'), 'ASSIGNED');
@@ -271,10 +276,8 @@ test('A16 & A33 / M13: distinct defects progress (1/2) and per-report isolation 
   await assert.rejects(() => mismatch.mod.M13_getReportProgress('r-17'), /report_id_mismatch/);
 });
 
-test('A11 / M14: requires NEW CAPTURE 0-60m photo, handles 412 with single M12/M13 reload (no infinite loop), and disables on 409 after W08', async () => {
-  const reportId = '70000000-0000-4000-8000-000000000007';
+test('M14 rejects reused evidence for a fresh capture request', () => {
   const oldFileId = '70000000-0000-4000-8000-000000000017';
-  const newFileId = '70000000-0000-4000-8000-000000000018';
 
   // Reject reusing old fileId for W09 supplement
   {
@@ -289,63 +292,24 @@ test('A11 / M14: requires NEW CAPTURE 0-60m photo, handles 412 with single M12/M
     assert.ok(err, 'reusing existing fileId must be rejected');
   }
 
-  // 412 -> reloads M12 + M13 exactly once, does NOT auto-loop POST
-  {
-    let postCount = 0;
-    const { mod, calls } = loadReporterR4({
-      post: async () => {
-        postCount++;
-        const e = new Error('Precondition Failed');
-        e.response = { status: 412, data: { code: 'concurrency_conflict' } };
-        throw e;
-      },
-      get: async (url) => {
-        if (url === `/reports/${reportId}`) {
-          return { status: 200, headers: { etag: '"v2"' }, data: { id: reportId, description: 'A', createdAt: '2026-12-14T01:00:00Z', version: 'v2', evidence: [], routingStatus: 'UNASSIGNED', publicUpdates: [], supplements: [] } };
-        }
-        return { status: 200, headers: {}, data: { reportId, supplementRequest: { requestId: 'req-1', reasonCode: 'OUTSIDE_ROUTE', message: 'Chụp lại' }, completed: 0, total: 0, items: [], complete: false } };
-      },
-    });
-    const res = await mod.M14_submitSupplementWithGuard({
-      reportId,
-      ifMatch: '"v1"',
-      idempotencyKey: 'idem-1',
-      request: {
-        description: 'Bổ sung',
-        evidence: [{ fileId: newFileId, fileVersion: 'v2', locationSource: 'CAPTURE', capturedAt: '2026-12-14T02:00:00Z', location: { latitude: 10.77, longitude: 106.7, accuracyMeters: 10 } }],
-      },
-      requiresFreshCaptureGps: true,
-      existingEvidenceFileIds: [oldFileId],
-    });
-    assert.equal(postCount, 1);
-    assert.equal(res.outcome, 'PRECONDITION_RELOADED');
-    assert.equal(res.etag, '"v2"');
-    assert.equal(calls.filter((c) => c.method === 'GET').length, 2);
-  }
+});
 
-  // 409 after W08 -> disables supplement submission cleanly
-  {
-    const { mod } = loadReporterR4({
-      post: async () => {
-        const e = new Error('Conflict');
-        e.response = { status: 409, data: { code: 'report_already_assigned' } };
-        throw e;
-      },
-    });
-    const res = await mod.M14_submitSupplementWithGuard({
-      reportId,
-      ifMatch: '"v2"',
-      idempotencyKey: 'idem-2',
-      request: {
-        description: 'Bổ sung',
-        evidence: [{ fileId: newFileId, fileVersion: 'v2', locationSource: 'CAPTURE', capturedAt: '2026-12-14T02:00:00Z', location: { latitude: 10.77, longitude: 106.7, accuracyMeters: 10 } }],
-      },
-      requiresFreshCaptureGps: true,
-      existingEvidenceFileIds: [oldFileId],
-    });
-    assert.equal(res.outcome, 'DISPATCHED_CONFLICT');
-    assert.equal(res.supplementDisabled, true);
-  }
+for (const status of [409, 412]) test('supplement propagates '+status+' without automatic re-POST or progress lookup', async () => {
+  const failure = Object.assign(new Error('conflict'), { response: { status } });
+  const { api, calls } = loadReporterR4({ post: async () => { throw failure; } });
+  const body = { description: 'QA', evidence: [] };
+  await assert.rejects(api.submitReportSupplementReal('r-1', body, 'key-1', '"v1"'), e => e === failure);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, '/reports/r-1/supplements');
+  assert.equal(calls[0].body, body);
+  assert.equal(calls[0].config.headers['If-Match'], '"v1"');
+  assert.equal(calls[0].config.headers['Idempotency-Key'], 'key-1');
+});
+
+test('R4 helpers expose no duplicate report transport', () => {
+  const { mod } = loadReporterR4();
+  for (const name of ['be_get_reports', 'mergeReportPagesR4', 'M11_createReport', 'M12_getReport', 'M14_submitSupplementWithGuard'])
+    assert.equal(mod[name], undefined, name);
 });
 
 test('A43 / M20-M24: upload create body omits projectId/purpose/targetId and requires VERIFIED fileId+fileVersion', () => {
@@ -403,8 +367,11 @@ test('Reporter UI guards: feedback.tsx stays BE_CONTRACT_GAP, profile.tsx uses p
   assert.doesNotMatch(profileSrc, /Mã người dùng/);
 
   const detailSrc = fs.readFileSync(path.join(__dirname, '..', 'app/(reporter)/report-detail.tsx'), 'utf8');
-  assert.match(detailSrc, /getReporterProgressReal|M13_getReportProgress/);
-  assert.match(detailSrc, /w09-supplement-banner/);
+  assert.match(detailSrc, /getOwnReportReal\(reportId, signal\)/);
+  assert.match(detailSrc, /publishedRepairProgress\(report\?\.repairProgress\)/);
+  assert.match(detailSrc, /update\.evidenceIds\.map/);
+  assert.match(detailSrc, /reportId, intent: 'voluntary'/);
+  assert.doesNotMatch(detailSrc, /getReporterProgressReal|M13_getReportProgress|w09-supplement-banner/);
 
   const reportSrc = fs.readFileSync(path.join(__dirname, '..', 'app/(reporter)/report.tsx'), 'utf8');
   assert.match(reportSrc, /ReporterLocationMap/);

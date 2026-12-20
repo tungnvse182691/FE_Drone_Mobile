@@ -172,12 +172,14 @@ function screen(file, options = {}) {
     if(name.endsWith('/components/AnimatedPressable'))return{AnimatedPressable:'AnimatedPressable'};
     if(name.endsWith('/components/UploadShimmer'))return{UploadShimmer:'UploadShimmer'};
     if(name.endsWith('/components/OperatorLocalTasks'))return{OperatorLocalTasks:'OperatorLocalTasks'};
+    if(name.endsWith('/drone/OperatorTaskRow'))return{OperatorTaskSkeleton:'OperatorTaskSkeleton'};
     if(name.endsWith('/components/LocalSavedDrafts'))return{LocalSavedDrafts:'LocalSavedDrafts'};
     if(name.endsWith('/components/ReporterPasswordReset'))return{ReporterPasswordReset:'ReporterPasswordReset'};
     if(name.endsWith('/drone/OperatorSubmittedVideos'))return{OperatorSubmittedVideos:'OperatorSubmittedVideos'};
     if(name.endsWith('/components/CrewTaskStatus'))return{CrewTaskStatus:'CrewTaskStatus',crewTaskStatusStyle:()=>({foreground:'#1D4ED8'})};
     if(name.endsWith('/drone/DroneUploadRecoveryList'))return{DroneUploadRecoveryList:'DroneUploadRecoveryList'};
     if(name.endsWith('/drone/DroneB6ClipPreview'))return{DroneB6ClipPreview:'DroneB6ClipPreview'};
+    if(name.endsWith('/drone/SurveyDatasetPanel'))return{SurveyDatasetPanel:'SurveyDatasetPanel'};
     if(name.endsWith('/drone/OperatorLocalFiles'))return{OperatorLocalFiles:'OperatorLocalFiles'};
     if(name.endsWith('/crew/CrewFastTrackEligibility'))return{CrewFastTrackEligibility:'CrewFastTrackEligibility'};
     if(name.endsWith('/crew/CrewFastTrackMeasurementGuide'))return{CrewFastTrackMeasurementGuide:'CrewFastTrackMeasurementGuide',useFastTrackMeasurementPolicy:()=>({view:null,state:'error',read:async()=>{}}),verifiedMeasurementPolicyRules:view=>view?.rules??null};

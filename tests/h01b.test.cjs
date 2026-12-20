@@ -23,22 +23,84 @@ test('H01B counts and historical receipt reads are scoped on A/B/relogin',async(
 test('H01B duplicate idempotency key cannot replace an earlier payload',async()=>{const h=harness(),key=randomUUID();await h.q.enqueue(h.db,'x','{"value":1}',{idempotencyKey:key});await assert.rejects(h.q.enqueue(h.db,'x','{"value":2}',{idempotencyKey:key}));assert.equal(h.raw.prepare('SELECT COUNT(*) n FROM offline_outbox').get().n,1);});
 test('H01B signed-out, restored user without token, wrong role cannot read or write',async()=>{const h=harness();for(const s of [{token:null,status:'SIGNED_OUT',user:null},{...h.state(),token:null},{...h.state(),user:{id:h.actor,role_code:'REPORTER'}},{...h.state(),user:{id:h.actor,role_code:'REPAIR_CREW',must_change_password:true}}]){h.set(s);await assert.rejects(h.q.readQueue(h.db));await assert.rejects(h.q.enqueue(h.db,'x','{}'));}});
 
-for(const role of ['crew','drone'])test('H01B '+role+' Sync actual component guards role and renders corrupt checksum without dispatch',()=>{
- const h=harness(),row={id:randomUUID(),kind:'FIELD_SUBMISSION',status:'BLOCKED_CONTRACT',checksum_sha256:null,attempt:0,max_attempts:5,last_error:null,data_b64:Buffer.from('{"name":{}}').toString('base64')};
- let firstCrewToggle=role==='crew';
- const React={createElement:(type,props,...children)=>({type,props:{...props,children}}),useState:v=>{
-   if(firstCrewToggle&&v===false){firstCrewToggle=false;return [true,()=>{}];}
-   return [Array.isArray(v)?[row]:v,()=>{}];
- },useRef:v=>({current:v}),useMemo:f=>f(),useCallback:f=>f,useEffect:()=>{}};
- const deps={'react':React,'react-native':{StyleSheet:{create:x=>x},Platform:{select:x=>x.default}},'../../src/design-tokens':require('./helpers/design-tokens.cjs'),'../../src/store/auth':{useAuthStore:fn=>fn(h.state())},'../../src/offline/upload-queue':h.q,'../../src/types/enums':{LocalState:{BLOCKED_CONTRACT:'BLOCKED_CONTRACT',ACKED:'ACKED'},SyncStatus:{INVALID:'INVALID'}}};
- deps['../../src/hooks/useOperatorReadScope']={useOperatorReadScope:()=>({key:'fixture',capture:()=>()=>true})};
- deps['expo-router']={useRouter:()=>({navigate(){}}),useFocusEffect(){}};
- const file='app/('+role+')/sync.tsx',screen=load(deps,file);
- h.set({...h.state(),user:{id:h.actor,role_code:'REPORTER'}});const denied=screen.default({});assert.match(JSON.stringify(denied),/Cần phiên/);
- h.set({...h.state(),user:{id:h.actor,role_code:role==='crew'?'REPAIR_CREW':'DRONE_OPERATOR'}});const wrapper=screen.default(role==='crew'?{section:'legacy'}:{});assert.equal(typeof wrapper.type,'function');
- const tree=wrapper.type(wrapper.props);assert.match(JSON.stringify(tree),role==='crew'?/Cần kiểm tra tính toàn vẹn của hồ sơ/:/SHA-256 chưa hợp lệ/);
- assert.ok(!fs.readFileSync(file,'utf8').includes('/sync/batches'));assert.equal(h.raw.prepare('SELECT COUNT(*) n FROM wire_command').get().n,0);
-});
+for (const role of ['crew', 'drone']) {
+  test(`H01B ${role} Sync actual component guards role and renders corrupt checksum without dispatch`, async t => {
+    const { screen } = require('./helpers/roadfe-screen.cjs');
+    const h = harness();
+    t.after(() => h.raw.close());
+    const crew = role === 'crew';
+    h.set({ ...h.state(), user: { id: h.actor, role_code: crew ? 'REPAIR_CREW' : 'DRONE_OPERATOR' } });
+    const identity = h.q.currentQueueIdentity();
+    const id = await h.q.enqueue(h.db, 'FIELD_SUBMISSION', '{"name":{}}');
+    h.raw.prepare('UPDATE offline_outbox SET checksum_sha256=NULL WHERE id=?').run(id);
+    const before = h.raw.prepare('SELECT * FROM offline_outbox').all();
+    const calls = [];
+    const unexpected = label => () => { calls.push(label); throw Error(`Unexpected ${label}`); };
+    const readScope = { key: identity.scope, capture: () => () => h.q.sameQueueIdentity(identity) };
+    const enums = load({}, 'src/types/enums.ts');
+    let opens = 0;
+    const modules = {
+      '../../src/store/auth': { useAuthStore: select => select(h.state()) },
+      '../../src/offline/database': { openDatabase: () => { opens++; return h.db; }, initDatabase: async () => {} },
+      '../../src/offline/upload-queue': { ...h.q, processQueue: unexpected('dispatch'), retry: unexpected('retry') },
+      '../../src/types/enums': enums,
+      '../../src/constants/routes': load({ '../types/enums': enums }, 'src/constants/routes.ts'),
+      '../../src/components/AppHeader': { AppHeader: 'AppHeader' },
+      '../../src/components/Card': { Card: 'Card' },
+      '../../src/components/crew/CrewLocalDraftPanel': { CrewLocalDraftPanel: 'CrewLocalDraftPanel' },
+      '../../src/api/crewApi': load({
+        './client': { apiClient: { get: unexpected('Crew GET'), post: unexpected('Crew POST') } },
+        axios: { create: () => ({ put: unexpected('storage PUT') }) },
+      }, 'src/api/crewApi.ts'),
+      '../../src/api/crewOfflineJournal': { openOfflineJournal: async () => ({ list: async () => [] }) },
+      '../../src/api/crewTaskR4BundleStore': { listStoredCrewR4TaskBundles: async () => [] },
+      '../../src/api/crewR4WorkDraft': { listCrewR4WorkDraftRows: unexpected('bundle drafts') },
+      '../../src/hooks/useCrewR4TaskFlow': { crewTaskFromR4Summary: unexpected('bundle mapping') },
+      '../../src/hooks/useOperatorReadScope': { useOperatorReadScope: () => readScope },
+    };
+    const file = `app/(${role})/sync.tsx`;
+    const wrapper = screen(file, { modules });
+    t.after(wrapper.unmount);
+    h.set({ ...h.state(), user: { id: h.actor, role_code: 'REPORTER' } });
+    wrapper.render();
+    assert.match(JSON.stringify(wrapper.nodes()), /Cần phiên/);
+    assert.equal(opens, 0);
+    h.set({ ...h.state(), user: { id: h.actor, role_code: identity.role } });
+    wrapper.render();
+    const name = crew ? 'CrewSyncContent' : 'DroneSyncContent';
+    const content = wrapper.nodes().find(node => node.type?.name === name);
+    assert.equal(content?.props.identity.partition, identity.partition);
+    const props = { ...content.props };
+    const view = screen(file, { modules, expose: name, exportName: name, props });
+    t.after(view.unmount);
+    const checksumWarning = crew ? /Cần kiểm tra tính toàn vẹn của hồ sơ/ : /SHA-256 chưa hợp lệ/;
+    view.render();
+    await view.flush();
+    assert.doesNotMatch(JSON.stringify(view.nodes()), checksumWarning);
+    const openHistory = view.nodes().find(node => crew
+      ? node.props?.accessibilityLabel === 'Hồ sơ cũ cần đối soát'
+      : node.props?.accessibilityState?.expanded === false);
+    assert.ok(openHistory, 'retained history is available');
+    openHistory.props.onPress();
+    if (crew) {
+      assert.deepEqual(JSON.parse(JSON.stringify(view.nav)), [{ pathname: '/(crew)/sync-details', params: { section: 'legacy' } }]);
+      const route = screen('app/(crew)/sync-details.tsx', {
+        params: view.nav[0].params, modules: { './sync': { default: 'CrewSyncScreen', __esModule: true } },
+      });
+      t.after(route.unmount);
+      route.render();
+      props.section = route.nodes().find(node => node.type === 'CrewSyncScreen')?.props.section;
+      assert.equal(props.section, 'legacy');
+    }
+    view.render();
+    await view.flush();
+    assert.match(JSON.stringify(view.nodes()), checksumWarning);
+    assert.ok(!fs.readFileSync(file, 'utf8').includes('/sync/batches'));
+    assert.deepEqual(calls, []);
+    assert.deepEqual(h.raw.prepare('SELECT * FROM offline_outbox').all(), before);
+    assert.equal(h.raw.prepare('SELECT COUNT(*) n FROM wire_command').get().n, 0);
+  });
+}
 
 test('C10A explicit crash recovery changes only own IN_FLIGHT, never ACK or unknown',async()=>{const h=harness();for(const state of ['IN_FLIGHT','UNKNOWN_OUTCOME','ACKED','CONFLICT']){const id=await h.q.enqueue(h.db,'FIELD_START','{}');h.raw.prepare('UPDATE offline_outbox SET local_state=?,updated_at=? WHERE id=?').run(state,'old',id);}const before=h.raw.prepare('SELECT * FROM offline_outbox').all();assert.equal(await h.q.recoverInFlight(h.db),1);for(const row of before){const after=h.raw.prepare('SELECT * FROM offline_outbox WHERE id=?').get(row.id);if(row.local_state==='IN_FLIGHT'){assert.equal(after.local_state,'UNKNOWN_OUTCOME');assert.equal(after.payload_b64,row.payload_b64);assert.equal(after.idempotency_key,row.idempotency_key);}else assert.deepEqual(after,row);}});
 test('C10A local wire ACK without authenticated batch provenance never proves success',async()=>{const h=harness(),id=await h.q.enqueue(h.db,'FIELD_START','{}');h.raw.prepare('UPDATE offline_outbox SET local_state=? WHERE id=?').run('ACKED',id);h.raw.prepare('INSERT INTO wire_command(operation_id,partition_id,envelope_key,local_state,resource_id,resource_version) VALUES(?,?,?,?,?,?)').run(randomUUID(),h.q.getActivePartition(),id,'ACKED',randomUUID(),'AAAAAAAAB9E=');const row=(await h.q.readQueue(h.db))[0];assert.equal(row.stored_status,'ACKED');assert.equal(row.ack_verification,'UNVERIFIED_LEGACY');assert.equal(row.status,'UNKNOWN_OUTCOME');assert.equal((await h.q.getReceipts(h.db,id))[0].localState,'ACKED');assert.equal(h.raw.prepare('SELECT local_state FROM offline_outbox').get().local_state,'ACKED');});

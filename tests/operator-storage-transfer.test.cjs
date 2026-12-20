@@ -20,10 +20,10 @@ test('Operator storage forwards pause to fetch and blocks a pre-aborted PUT',asy
  const api=load(async(_url,init)=>{
   calls++;
   requestSignal=init.signal;
-  return new Promise((_resolve,reject)=>requestSignal.addEventListener('abort',()=>reject(Error('fetch aborted')),{once:true}));
+  return new Promise((_resolve,reject)=>requestSignal.addEventListener('abort',()=>reject(Error('fetch aborted with private signed-url')),{once:true}));
  });
  const put=()=>api.putDroneStorageBytes('https://storage.test/part',new Uint8Array([1]),'video/mp4',controller.signal);
- const rejected=assert.rejects(put(),/fetch aborted/);
+ const rejected=assert.rejects(put(),error=>error.message==='drone_upload_paused'&&!String(error).includes('signed-url'));
  assert.equal(requestSignal.aborted,false);
  controller.abort();
  await rejected;
@@ -52,4 +52,23 @@ test('Operator bounds storage diagnostics and rejects unknown, duplicate or malf
 test('Operator diagnostic read failure preserves original storage HTTP status',async()=>{
  const response={ok:false,status:403,body:{getReader:()=>({read:async()=>{throw Error('secret body failure');},cancel:async()=>{},releaseLock:()=>{}})}};
  await assert.rejects(load(async()=>response).putDroneStorageBytes('https://storage/secret',new Uint8Array([1]),'video/mp4'),e=>e.response.status===403&&e.storageCode==='UNKNOWN');
+});
+
+test('Survey storage transport exposes only safe retry metadata and omits API credentials', async () => {
+  const h = require('./helpers/roadfe-screen.cjs').harness({ modules: { 'expo/fetch': { async fetch(_url, init) {
+    assert.equal(init.credentials, 'omit');
+    assert.deepEqual(init.headers, { 'Content-Type': 'video/mp4' });
+    return new Response('payload is private', { status: 429, headers: { 'Retry-After': '2' } });
+  } } } });
+  const { putDroneStorageBytes, parseDroneRetryAfterMs } = h.load('src/api/droneStorageTransfer.ts');
+  const date = new Date(Date.now() + 5000).toUTCString();
+  assert.ok(parseDroneRetryAfterMs(date) > 0);
+  assert.equal(parseDroneRetryAfterMs('-5'), undefined);
+  await assert.rejects(putDroneStorageBytes('https://storage.invalid/1', Uint8Array.of(3), 'video/mp4'), error => {
+    assert.equal(error.response.status, 429);
+    assert.equal(error.retryAfterMs, 2000);
+    assert.equal(error.storageCode, 'UNKNOWN');
+    assert.ok(!JSON.stringify(error).includes('payload is private'));
+    return true;
+  });
 });

@@ -15,8 +15,8 @@ import { hasUsableCoordinate } from '../../src/types/position';
 import { ReporterPhotoViewer } from '../../src/components/reporter/ReporterPhotoViewer';
 import { Card } from '../../src/components/Card';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
-import { getOwnReportReal, getReporterProgressReal, downloadReportEvidenceReal, downloadPublicationEvidenceReal, type OwnReportDto, type ReporterEvidencePreview, type ReporterProgressResponseDto } from '../../src/api/reporterApi';
-import { deriveReporterProgressView, parseM12RoutingStatus } from '../../src/api/reporterR4Api';
+import { getOwnReportReal, downloadReportEvidenceReal, downloadPublicationEvidenceReal, type OwnReportDto, type ReporterEvidencePreview } from '../../src/api/reporterApi';
+import { deriveReporterProgressView } from '../../src/api/reporterR4Api';
 import { openPrivateReportPreview } from '../../src/api/reporterEvidencePreview';
 import { createCrewEvidencePreviewTrace } from '../../src/utils/crewEvidencePreviewTrace';
 import { passwordSessionIdentity } from '../../src/api/authApi';
@@ -54,51 +54,34 @@ export default function ReporterReportDetailScreen() {
       return { ...result, report: { ...result.report, evidence } };
     },
   });
-  const progressQuery = useQuery({
-    queryKey: ['reporter-progress-m13', scope, reportId], enabled, retry: false, gcTime: 0,
-    queryFn: async ({ signal }) => getReporterProgressReal(reportId, signal),
-  });
   const { refetch } = query;
-  const { refetch: refetchProgress } = progressQuery;
   useFocusEffect(useCallback(() => {
     if (enabled) {
       void refetch();
-      if (refetchProgress && refetchProgress !== refetch) void refetchProgress();
     }
-  }, [enabled, refetch, refetchProgress]));
+  }, [enabled, refetch]));
   // A failed ownership check must hide previously loaded detail and its controls.
   const report = enabled && !query.isError && query.data?.report?.id === reportId ? query.data.report : undefined;
   const reportCode = readPm13Code(report?.reportCode);
-  const rawProgressData = enabled && !progressQuery.isError ? (progressQuery.data as unknown) : undefined;
-  const m13Progress: ReporterProgressResponseDto | null =
-    rawProgressData &&
-    typeof rawProgressData === 'object' &&
-    (rawProgressData as ReporterProgressResponseDto).reportId === reportId
-      ? (rawProgressData as ReporterProgressResponseDto)
-      : null;
-  const progressView = report ? deriveReporterProgressView(report, m13Progress) : null;
-  const reportProgress = report ? deriveHomeReportProgress(report, m13Progress) : null;
+  const progressView = report ? deriveReporterProgressView(report, null) : null;
+  const reportProgress = report ? deriveHomeReportProgress(report) : null;
   const afterPhotoIds = report?.id === reportId
-    ? readReporterAfterPhotoIds(report.afterPhotoIds) ?? readReporterAfterPhotoIds(m13Progress?.afterPhotoIds) ?? []
+    ? readReporterAfterPhotoIds(report.afterPhotoIds) ?? []
     : [];
   // Keep evidence with a missing supplement record accessible as well.
   const originalEvidence = report?.evidence.filter(item => !item.supplementId || !report.supplements.some(s => s.id === item.supplementId)) ?? [];
   const location = reportLocation(originalEvidence);
-  const loading = enabled && (query.isFetching || Boolean(progressQuery.isFetching));
+  const loading = enabled && query.isFetching;
   const publication = publishedRepairProgress(report?.repairProgress);
-  const canAddSupplement = !loading && !!m13Progress && !!query.data?.etag &&
-    parseM12RoutingStatus(report?.routingStatus) === 'UNASSIGNED';
-  const openSupplement = (supplementRequestId?: string) => {
-    const current = useAuthStore.getState();
-    if (!canAddSupplement || !report || !isReporterSession(current) || passwordSessionIdentity(current.token) !== scope) return;
-    router.push({ pathname: REPORTER_REPORT_SUPPLEMENT,
-      params: { reportId: report.id, ...(supplementRequestId ? { supplementRequestId } : {}) } });
-  };
+  // Routing identifies the project, not a request for additional evidence.
+  const version = query.data?.etag;
+  const canSupplement = report && !loading && typeof version === 'string' &&
+    /^(?:"[^"\s]+"|[^"\s]+)$/.test(version) && version !== '*' &&
+    (report.routingStatus === 'ASSIGNED' || report.routingStatus === 'UNASSIGNED');
   const error = !enabled ? 'Vui lòng đăng nhập và chọn phản ánh của bạn.' : query.isError ? LOAD_ERROR : null;
   const load = () => {
     if (enabled) {
       void query.refetch();
-      if (progressQuery.refetch && progressQuery.refetch !== query.refetch) void progressQuery.refetch();
     }
   };
 
@@ -154,51 +137,6 @@ export default function ReporterReportDetailScreen() {
                 </Text>
               </View>
             </Card>
-            {progressView?.showSupplementBanner && progressView.supplementRequest ? (
-              <View testID="w09-supplement-banner">
-              <Card style={[styles.card, styles.supplementBanner]}>
-                <View style={styles.metaRow}>
-                  <MaterialIcons name="warning-amber" size={22} color={colors.attention} />
-                  <Text accessibilityRole="header" style={[typography.titleMd, { color: colors.attention, flexShrink: 1 }]}>
-                    Yêu cầu bổ sung thông tin
-                  </Text>
-                </View>
-                <Text style={[typography.labelLg, styles.description]}>
-                  {progressView.supplementRequest.reasonLabel}
-                </Text>
-                {progressView.supplementRequest.message ? (
-                  <Text testID="w09-supplement-message" style={[typography.bodyMd, styles.description]}>
-                    {progressView.supplementRequest.message}
-                  </Text>
-                ) : null}
-                {canAddSupplement ? (
-                  <View testID="w09-supplement-cta">
-                    <Button variant="primary" title="Bổ sung theo yêu cầu"
-                      onPress={() => openSupplement(progressView.supplementRequest?.requestId)} />
-                  </View>
-                ) : null}
-              </Card>
-              </View>
-            ) : null}
-            {enabled && progressQuery.isError ? (
-              <View testID="m13-progress-error">
-              <Card style={styles.card}>
-                <View style={styles.errorRow}>
-                  <MaterialIcons name="cloud-off" size={18} color={colors.attention} />
-                  <Text style={[typography.caption, styles.metaText]}>
-                    Chưa tải được tiến độ xử lý mới nhất. Dữ liệu phản ánh bên dưới vẫn được giữ.
-                  </Text>
-                </View>
-                <View testID="retry-m13-progress">
-                <Button
-                  variant="secondary"
-                  title="Thử tải lại tiến độ"
-                  onPress={() => void progressQuery.refetch?.()}
-                />
-                </View>
-              </Card>
-              </View>
-            ) : null}
             {publication ? <Card style={styles.card}>
               <View testID="repair-progress" style={styles.metaRow}>
                 <MaterialIcons name="campaign" size={22} color={progressColors[publication.tone]} />
@@ -298,12 +236,11 @@ export default function ReporterReportDetailScreen() {
               </Card>
             ) : null}
 
-            {!progressView?.showSupplementBanner && canAddSupplement ? (
-              <Button
-                variant="primary"
-                title="Bổ sung thông tin"
-                onPress={() => openSupplement()}
-              />
+            {canSupplement ? (
+              <Button variant="primary" title="Bổ sung thông tin" onPress={() => {
+                if (passwordSessionIdentity(useAuthStore.getState().token) !== scope) return;
+                router.push({ pathname: REPORTER_REPORT_SUPPLEMENT, params: { reportId, intent: 'voluntary' } });
+              }} />
             ) : null}
           </>
         ) : null}

@@ -1,43 +1,74 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {drone, id} = require('./package45-drone.test.cjs');
-test('Operator detail rereads real task status on return from upload', async () => {
-  let focus, reads = 0;
-  const task = {id:id(2), projectId:id(3), operatorId:id(1), status:'ACCEPTED', version:'v1', scope:[]};
-  const s = drone('request-detail', {
-    getOperatorSurveyTaskDetailReal: async () => { reads++; return {data:{...task},etag:`"${task.version}"`}; },
-    getOperatorWorkPackageReal: async () => ({data:{task,geometryRefs:[]}}),
-  }, {params:{taskId:task.id}, moduleFactories:{'expo-router':({react,modules}) => ({...modules['expo-router'],
-    useFocusEffect: fn => { focus=fn; react.useEffect(fn,[fn]); },
-  })}});
-  s.render(); await s.flush(); assert.equal(reads,1);
-  assert.ok(s.nodes().some(n=>n.props.title==='Gửi dữ liệu khảo sát'));
-  assert.equal(typeof focus,'function','returning to a mounted detail must refetch');
-  task.status='SUBMITTED'; task.version='v2'; focus(); await s.flush();
-  assert.equal(reads,2); assert.match(JSON.stringify(s.nodes()),/Đã nộp/);
-  assert.ok(!s.nodes().some(n=>n.props.title==='Gửi dữ liệu khảo sát')); s.unmount();
+const { drone, id } = require('./package45-drone.test.cjs');
+
+const task = { id: id(2), projectId: id(3), operatorId: id(1), status: 'ACCEPTED', version: 'AAAAAAAAAAE=', scope: [] };
+function mount(t, read) {
+  const params = { projectId: task.projectId, surveyTaskId: task.id };
+  const route = drone('request-detail', {}, { params });
+  route.render();
+  const mounted = route.nodes()[0];
+  assert.equal(mounted.type.name, 'SurveyTaskDetail');
+  assert.deepEqual(structuredClone(mounted.props.params), params);
+  route.unmount();
+  let focus, blur;
+  const s = drone('request-detail', {}, {
+    exportName: mounted.type.name, expose: mounted.type.name, props: mounted.props,
+    moduleFactories: { 'expo-router': ({ react, modules }) => ({ ...modules['expo-router'],
+      useFocusEffect: fn => {
+        focus = fn;
+        react.useEffect(() => { blur = fn(); return () => blur?.(); }, [fn]);
+      },
+    }) },
+  });
+  t.after(() => s.unmount());
+  s.h.client.get = async url => {
+    assert.equal(url, '/survey-tasks/' + task.id);
+    const data = read();
+    return { data, headers: { etag: '"' + data.version + '"' } };
+  };
+  s.h.client.post = () => assert.fail('Opening detail must not submit anything');
+  s.render();
+  return { s, refocus: () => { blur(); blur = focus(); },
+    panel: () => s.nodes().find(n => n.type === 'SurveyDatasetPanel')?.props };
+}
+
+test('Operator detail rereads real task status on return from upload', async t => {
+  let reads = 0;
+  const { s, refocus, panel } = mount(t, () => ++reads === 1 ? task :
+    { ...task, status: 'SUBMITTED', version: 'AAAAAAAAAAI=' });
+  await s.flush();
+  assert.equal(reads, 1);
+  assert.equal(panel().writable, true);
+  const previous = panel().authorize();
+  refocus();
+  assert.equal(previous.isCurrent(), false);
+  await s.flush();
+  assert.equal(reads, 2);
+  assert.match(JSON.stringify(s.nodes()), /Đã nộp/);
+  assert.equal(panel().writable, false);
+  assert.equal(panel().etag, '"AAAAAAAAAAI="');
 });
 
-test('Operator supplement task follows an authorized server link and hides the direct action for null', async () => {
-  for (const supplementTaskId of [null, id(4)]) {
-    const navigation=[];
-    const task = {id:id(2),projectId:id(3),operatorId:id(1),status:'SUPPLEMENT_REQUIRED',version:'v2',scope:[],supplementTaskId};
-    const s = drone('request-detail', {
-      getOperatorSurveyTaskDetailReal: async () => ({data:task,etag:'"v2"'}),
-      getOperatorWorkPackageReal: async () => ({data:{task,geometryRefs:[]}}),
-    }, {params:{taskId:task.id}, moduleFactories:{'expo-router':({modules})=>({...modules['expo-router'],useRouter:()=>({push:value=>navigation.push(value)})})}});
-    s.render(); await s.flush();
-    assert.ok(!s.nodes().some(n=>n.props.title==='Gửi dữ liệu khảo sát'));
-    const action=s.nodes().find(n=>n.props.title==='Mở nhiệm vụ bổ sung');
-    if(supplementTaskId){
-      assert.ok(action);action.props.onPress();
-      assert.equal(JSON.stringify(navigation.at(-1)),JSON.stringify({pathname:'/(drone)/request-detail',params:{taskId:supplementTaskId}}));
-    }else{
-      assert.equal(action,undefined);
-      assert.ok(!s.nodes().some(n=>n.props.title==='Xem nhiệm vụ được giao'));
-      assert.equal(navigation.length,0);
-      assert.ok(!JSON.stringify(s.nodes()).includes('Chưa có nhiệm vụ bổ sung'));
+test('Operator opens only a server-authorized supplement for the current project and session', async t => {
+  for (const patch of [{ supplementTaskId: null }, { id: id(7) }, { projectId: id(9) },
+    { operatorId: id(8) }, { supplementTaskId: task.id }, { supplementTaskId: 'invalid' }, {}]) {
+    const { s, panel } = mount(t, () => ({ ...task, status: 'SUPPLEMENT_REQUIRED', supplementTaskId: id(4), ...patch }));
+    await s.flush();
+    const action = s.nodes().find(n => n.props.testID === 'survey-open-supplement');
+    if (Object.keys(patch).length) {
+      assert.equal(action, undefined);
+      assert.equal(s.nav.length, 0);
+      if (patch.supplementTaskId === null) assert.equal(panel().writable, false);
+      else assert.equal(panel(), undefined);
+      continue;
     }
-    s.unmount();
+    assert.equal(panel().writable, false);
+    action.props.onPress();
+    assert.deepEqual(structuredClone(s.nav.at(-1)), { pathname: '/(drone)/request-detail',
+      params: { projectId: task.projectId, surveyTaskId: id(4) } });
+    s.h.login('DRONE_OPERATOR', id(8));
+    action.props.onPress();
+    assert.equal(s.nav.length, 1);
   }
 });

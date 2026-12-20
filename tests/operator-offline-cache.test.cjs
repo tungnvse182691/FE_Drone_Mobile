@@ -50,3 +50,11 @@ test('Operator cache rejects an account bounce even when the original session is
  const f=fixture();await assert.rejects(f.load().readOperatorSnapshot('task:1',async()=>{f.change('B');f.change('session-A');return {data:{id:'1'}};}));
  assert.equal(f.disk.prepare('SELECT count(*) AS n FROM task_cache').get().n,0);
 });
+
+test('Operator cancellation never falls back to a saved task or retains an ETag on disk', async t => {
+ const f=fixture(), api=f.load();
+ t.after(()=>f.disk.close());
+ await api.readOperatorSnapshot('task:1',async()=>({data:{id:'1'},etag:'"sensitive-version"'}));
+ assert.doesNotMatch(f.disk.prepare('SELECT data FROM task_cache').get().data,/sensitive-version/);
+ await assert.rejects(api.readOperatorSnapshot('task:1',async()=>{throw {request:{},code:'ERR_CANCELED'};}));
+});

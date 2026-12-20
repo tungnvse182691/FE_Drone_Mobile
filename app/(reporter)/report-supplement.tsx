@@ -73,7 +73,7 @@ async function readSupplementRequest(reportId: string) {
 
 export default function ReporterReportSupplementScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ reportId?: string; supplementRequestId?: string }>();
+  const params = useLocalSearchParams<{ reportId?: string; supplementRequestId?: string; intent?: string }>();
   const reportId = typeof params.reportId === 'string' ? params.reportId : '';
   const requestedSupplementId = typeof params.supplementRequestId === 'string' && params.supplementRequestId.trim()
     ? params.supplementRequestId.trim()
@@ -87,6 +87,9 @@ export default function ReporterReportSupplementScreen() {
   const activeEmail = useAuthStore(state => isReporterSession(state) ? state.user?.phone_or_email : undefined);
   const pendingDraft = useReporterStore(state => state.pendingDraft);
   const reportDraft = pendingDraft?.targetReportId === reportId ? pendingDraft : null;
+  // A legacy W09 command always retains its original request and replay guards.
+  const voluntaryRoute = params.intent === 'voluntary' && params.supplementRequestId === undefined;
+  const voluntary = voluntaryRoute && !reportDraft?.supplementRequestId;
   const frozen = Boolean(reportDraft?.request);
   const readbackOnly = frozen && reportDraft?.resultReportId === reportId;
   const currentRequestId = supplementRequest?.requestId;
@@ -118,9 +121,10 @@ export default function ReporterReportSupplementScreen() {
   const [report, setReport] = useState<OwnReportDto | null>(null);
   const reportCode = readPm13Code(report?.reportCode);
   const routingStatus = parseM12RoutingStatus(report?.routingStatus);
-  const newWriteBlocked = (!frozen || reportDraft?.commandOutcome === 'PREPARED') && routingStatus !== 'UNASSIGNED';
+  const newWriteBlocked = (!frozen || reportDraft?.commandOutcome === 'PREPARED') &&
+    (voluntary ? !routingStatus : routingStatus !== 'UNASSIGNED');
   const dispatchedLocked = legacyDispatchConflict ||
-    (m13Status === 'loaded' && routingStatus === 'ASSIGNED' && !currentRequestId);
+    (!voluntary && m13Status === 'loaded' && routingStatus === 'ASSIGNED' && !currentRequestId);
   const canStartRequest = Boolean(reportDraft && (provenRejection || !isStartedReporterCommand(reportDraft)) && !reportDraft.supplementRequestId &&
     currentRequestId && lineageChanged && !requestChanged && routingStatus === 'UNASSIGNED');
   const fieldsLocked = draftLocked || lineageChanged || newWriteBlocked || dispatchedLocked || scopeConflict || Boolean(requestChanged && currentRequestId);
@@ -139,7 +143,7 @@ export default function ReporterReportSupplementScreen() {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const scope = useReporterDraftScope();
-  const reportScope = `${scope.key}:${reportId}`;
+  const reportScope = JSON.stringify([scope.key, reportId, voluntaryRoute, requestedSupplementId]);
   const primarySelected = photos.some(uri => metadata.current.get(uri)?.captureRole === 'PRIMARY');
   const shutterLocation = useReporterPhotoLocation(cameraOpen && !!permission?.granted && !primarySelected,
     `${scope.key}:${reportId}:${cameraGeneration.current}`, scope.capture);
@@ -168,17 +172,17 @@ export default function ReporterReportSupplementScreen() {
       const found = await getOwnReportReal(reportId);
       if (!isCurrent()) return;
       if (found.report.id !== reportId) throw { code: 'source_not_ready' };
+      const draft = await useReporterStore.getState().restoreStartedCommand();
+      if (!isCurrent()) return;
+      if (draft && draft.targetReportId !== reportId) throw { code: 'draft_locked' };
       let nextM13Status: 'loaded' | 'error' = 'loaded';
       let nextSupplementRequest: ReporterSupplementRequestDto | null = null;
       try {
-        nextSupplementRequest = await readSupplementRequest(reportId);
+        if (!voluntaryRoute || draft?.supplementRequestId) nextSupplementRequest = await readSupplementRequest(reportId);
       } catch {
         nextM13Status = 'error';
       }
       if (!isCurrent()) return;
-      const draft = await useReporterStore.getState().restoreStartedCommand();
-      if (!isCurrent()) return;
-      if (draft && draft.targetReportId !== reportId) throw { code: 'draft_locked' };
       setReport(found.report);
       setM13Status(nextM13Status);
       setSupplementRequest(nextSupplementRequest);
@@ -198,7 +202,7 @@ export default function ReporterReportSupplementScreen() {
         ? 'Thiết bị này không mở được kho lưu trữ bảo mật. Hãy thử lại trên thiết bị hỗ trợ để tiếp tục bổ sung.'
         : 'Chưa đọc được phản ánh hoặc lệnh đang gửi. Vui lòng thử tải lại.');
     }
-  }, [reportId, activeEmail, scope.key, requestedSupplementId]);
+  }, [reportId, activeEmail, scope.key, requestedSupplementId, voluntaryRoute]);
 
   useFocusEffect(useCallback(() => {
     if (pickerScope.current === scope.key) {
@@ -363,7 +367,7 @@ export default function ReporterReportSupplementScreen() {
       const found = await getOwnReportReal(reportId);
       if (!isCurrent()) return;
       if (found.report.id !== reportId) throw { code: 'source_not_ready' };
-      const request = await readSupplementRequest(reportId);
+      const request = voluntary ? null : await readSupplementRequest(reportId);
       if (!isCurrent()) return;
       setReport(found.report); setLoadedAt(new Date().toISOString());
       setSupplementRequest(request);
@@ -399,7 +403,7 @@ export default function ReporterReportSupplementScreen() {
     submittingRef.current = true; setError(null);
     try {
       const next = await useReporterStore.getState().renewSupplementDraft({
-        draftId: reportDraft.id, reportId, requestId: currentRequestId, isCurrent,
+        draftId: reportDraft.id, reportId, requestId: currentRequestId, voluntary, isCurrent,
       });
       if (!isCurrent()) return;
       setExpectedVersion(next.ifMatch ?? null); setPhase('ready');
@@ -648,7 +652,7 @@ export default function ReporterReportSupplementScreen() {
           </Text> : null}
           <Button
             variant="primary"
-            title={phase === 'submitting' ? (submitProgress?.phase === 'readback' ? 'Đang xác nhận…' : submitProgress?.phase === 'submitting' ? 'Đang gửi…' : submitProgress?.phase === 'uploading' ? `Đang tải ảnh ${submitProgress.index}/${submitProgress.total}${submitProgress.uploadPercent === undefined ? '…' : ` · ${submitProgress.uploadPercent}%`}` : submitProgress?.phase === 'verifying' ? `Đã tải ảnh · Đang xác minh ${submitProgress.index}/${submitProgress.total}…` : submitProgress?.phase === 'verified' ? 'Đang chuẩn bị gửi…' : 'Đang chuẩn bị ảnh…') : readbackOnly ? 'Đối soát hồ sơ đã gửi' : exactW09Replay ? 'Đối soát lần gửi bổ sung' : 'Gửi bổ sung'}
+            title={phase === 'submitting' ? (submitProgress?.phase === 'readback' ? 'Đang xác nhận…' : submitProgress?.phase === 'submitting' ? 'Đang gửi…' : submitProgress?.phase === 'uploading' ? `Đang tải ảnh ${submitProgress.index}/${submitProgress.total}${submitProgress.uploadPercent === undefined ? '…' : ` · ${submitProgress.uploadPercent}%`}` : submitProgress?.phase === 'verifying' ? `Đã tải ảnh · Đang xác minh ${submitProgress.index}/${submitProgress.total}…` : submitProgress?.phase === 'verified' ? 'Đang chuẩn bị gửi…' : 'Đang chuẩn bị ảnh…') : readbackOnly ? 'Đối soát hồ sơ đã gửi' : (exactW09Replay || (voluntary && reportDraft?.commandOutcome === 'UNKNOWN_OUTCOME')) ? 'Đối soát lần gửi bổ sung' : 'Gửi bổ sung'}
             onPress={() => void submit()}
             loading={phase === 'submitting'}
             progressPercent={submitProgress?.phase === 'uploading' ? submitProgress.uploadPercent : undefined}

@@ -16,7 +16,7 @@ test('Crew NORMAL replay rejection cannot prove an earlier timed-out command had
 test('Crew restore truthful labels and shared specialized NORMAL screens',()=>{
  const read=p=>fs.readFileSync(p,'utf8');assert.match(read('src/components/crew/CrewOfflinePanel.tsx'),/Lịch sử đã xác nhận/);
  for(const p of ['progress','complete']){const s=read('app/(crew)/'+p+'.tsx');assert.match(s,/NormalRepairPanel/);assert.match(s,/CrewTaskBoundary operational=\{false\}/);assert.doesNotMatch(s,/dispatchRepair|useEffect|LockedRepairScreen/);}
- const home=read('app/(crew)/home.tsx');assert.match(home,/readPm13Code\(task.wo_code\)/);assert.match(home,/DisplayCodeText value=\{taskCode\}/);
+ const home=read('app/(crew)/home.tsx');assert.match(home,/readCrewTaskCode\(task.wo_code\)/);assert.match(home,/DisplayCodeText value=\{taskCode\}/);
  const tasks=read('app/(crew)/tasks.tsx');assert.match(tasks,/crewTaskDisplayCode\(task\)/);assert.match(tasks,/Clipboard.setString\(taskCode\)/);assert.doesNotMatch(tasks,/Clipboard.setString\([^)]*task\.id/);
 });
 const vm=require('node:vm'),path=require('node:path');

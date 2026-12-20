@@ -64,7 +64,7 @@ export async function putDroneStorageBytes(url: string, bytes: ArrayBuffer | Blo
       if (!inspectCode) void response.body?.cancel().catch(() => {});
       throw Object.assign(new Error('drone_storage_part_rejected'), {
         response: { status: response.status }, storageCode,
-        retryAfterMs: parseDroneRetryAfterMs(response.headers.get('retry-after')),
+        retryAfterMs: parseDroneRetryAfterMs(response.headers?.get?.('retry-after')),
       });
     }
     const etag = response.headers.get('etag');

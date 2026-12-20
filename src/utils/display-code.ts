@@ -44,6 +44,14 @@ export function readPm13Code(value: unknown): string | undefined {
   return /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{5}$/.test(code) ? code : undefined;
 }
 
+// Inspection tasks carry the stored taskCode (up to 80 characters), including pre-PM13 codes.
+export function readCrewTaskCode(value: unknown): string | undefined {
+  if (typeof value !== 'string') return;
+  const code = value.trim();
+  if (!code || code.length > 80 || UUID.test(code) || /^[0-9a-f]{32}$/i.test(code)) return;
+  return /[\x00-\x1f\x7f]/.test(code) ? undefined : code;
+}
+
 export function crewTaskDisplayCode(task: { wo_code?: string | null }): string {
-  return readPm13Code(task.wo_code) ?? 'Nhiệm vụ hiện trường';
+  return readCrewTaskCode(task.wo_code) ?? 'Nhiệm vụ hiện trường';
 }

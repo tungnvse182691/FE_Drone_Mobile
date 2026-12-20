@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { MaterialIcons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import { Button } from '../Button';
@@ -178,13 +179,20 @@ export function SurveyDatasetPanel({ authorize, writable, etag, onSubmitted }: {
 
   return (
     <Card style={styles.panel}>
-      <Text accessibilityRole="header" style={styles.title}>Dữ liệu khảo sát</Text>
+      <View style={styles.panelHeader}>
+        <View style={styles.sectionIcon}><MaterialIcons name="video-library" size={19} color={colors.accentText} /></View>
+        <View style={styles.rowCopy}>
+          <Text accessibilityRole="header" style={styles.panelTitle}>Dữ liệu khảo sát</Text>
+          <Text style={styles.copy}>Chọn tệp, kiểm tra xác minh rồi nộp cùng thiết bị và thời gian ghi hình.</Text>
+        </View>
+      </View>
       {!!message && <Text accessibilityRole="alert" style={styles.copy}>{message}</Text>}
       {draft?.pending === 'other' && <Text style={styles.copy}>Lần nộp trước đang chờ đối soát trong phiên đã gửi.</Text>}
       {draft?.pending === 'current' && <Button variant="secondary" appearance="warm" title="Đối soát lần nộp"
         disabled={busy} onPress={() => submit(true)} />}
       {writable && surveyDatasetAvailable && !draft?.pending && (
         <>
+          <Text style={styles.sectionTitle}>1 · Tệp khảo sát</Text>
           <Button variant="secondary" appearance="warm" title="Chọn video MP4"
             disabled={busy || !draft} onPress={() => pick('SURVEY_VIDEO')} />
           <Button variant="secondary" appearance="warm" title="Chọn nhật ký SRT (tùy chọn)"
@@ -195,10 +203,16 @@ export function SurveyDatasetPanel({ authorize, writable, etag, onSubmitted }: {
             const disabled = busy || (!checked && states[key] !== 'verified');
             return (
               <Pressable key={key} accessibilityRole="checkbox" accessibilityState={{ checked, disabled }}
-                disabled={disabled} style={styles.row}
+                disabled={disabled} style={[styles.row, checked && styles.selectedRow]}
                 onPress={() => setSelected(rows => rows.includes(key) ? rows.filter(row => row !== key) : [...rows, key])}>
-                <Text numberOfLines={2} style={styles.title}>{item.name}</Text>
-                <Text style={styles.copy}>{titles[item.ref.purpose]} · {flags[states[key] ?? 'pending']}</Text>
+                <View style={styles.rowIcon}>
+                  <MaterialIcons name={checked ? 'check-circle' : 'radio-button-unchecked'} size={22}
+                    color={checked ? colors.accentText : colors.secondary} />
+                </View>
+                <View style={styles.rowCopy}>
+                  <Text numberOfLines={2} style={styles.title}>{item.name}</Text>
+                  <Text style={styles.copy}>{titles[item.ref.purpose]} · {flags[states[key] ?? 'pending']}</Text>
+                </View>
               </Pressable>
             );
           })}
@@ -207,21 +221,25 @@ export function SurveyDatasetPanel({ authorize, writable, etag, onSubmitted }: {
           </Text>}
           <Button variant="text" appearance="warm" disabled={busy} title="Kiểm tra trạng thái tệp"
             onPress={() => void run(loadDraft, 'Không đọc được trạng thái tệp. Vui lòng thử lại.')} />
-          <Text style={styles.title}>Thiết bị ghi hình</Text>
+          <Text style={styles.sectionTitle}>2 · Thiết bị ghi hình</Text>
           {drones?.items.map(drone => (
             <Pressable key={drone.id} accessibilityRole="radio" accessibilityState={{ checked: drone.id === deviceId }}
               disabled={busy} onPress={() => setDeviceId(drone.id)} style={styles.row}>
+              <MaterialIcons name={drone.id === deviceId ? 'radio-button-checked' : 'radio-button-unchecked'} size={22}
+                color={drone.id === deviceId ? colors.accentText : colors.secondary} />
               <Text style={styles.copy}>{drone.serialNo}{drone.id === deviceId ? ' · Đã chọn' : ''}</Text>
             </Pressable>
           ))}
           {drones?.items.length === 0 && <Text style={styles.copy}>Chưa có thiết bị khả dụng.</Text>}
           {(!drones || drones.nextCursor) && <Button variant="secondary" appearance="warm" disabled={busy}
             title={drones ? 'Xem thêm thiết bị' : 'Tải danh sách thiết bị'} onPress={loadDrones} />}
-          <Text style={styles.title}>Thời gian ghi hình</Text>
+          <Text style={styles.sectionTitle}>3 · Thời gian ghi hình</Text>
           <RecordingDateTimeField value={recordedAt} onChangeText={setRecordedAt} disabled={busy} />
+          {!canSubmit && !busy && <Text style={styles.helper}>Chọn ít nhất một video đã xác minh, thiết bị và thời gian hợp lệ để nộp.</Text>}
           <Button variant="primary" appearance="warm" disabled={busy || !canSubmit} title="Nộp dữ liệu" onPress={() => submit()} />
         </>
       )}
+      <Text style={styles.sectionTitle}>Dữ liệu đã nộp</Text>
       <Button variant="secondary" appearance="warm" title={datasets ? 'Tải lại dữ liệu đã nộp' : 'Xem dữ liệu đã nộp'}
         disabled={busy} onPress={() => loadDatasets()} />
       {datasets?.items.length === 0 && <Text style={styles.copy}>Chưa có dữ liệu đã nộp.</Text>}
@@ -257,7 +275,15 @@ export function SurveyDatasetPanel({ authorize, writable, etag, onSubmitted }: {
 
 const styles = StyleSheet.create({
   panel: { gap: spacing.sm, marginTop: spacing.md, padding: spacing.md },
-  row: { gap: spacing.xs, padding: spacing.sm, backgroundColor: colors.surfaceAlt, minHeight: 48 },
+  panelHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, paddingBottom: spacing.xs },
+  sectionIcon: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
+  panelTitle: { ...typography.titleMd, color: colors.neutral },
+  sectionTitle: { ...typography.labelLg, color: colors.neutral, marginTop: spacing.xs },
+  helper: { ...typography.caption, color: colors.secondary, lineHeight: 18 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.sm, backgroundColor: colors.surfaceAlt, minHeight: 48 },
+  selectedRow: { backgroundColor: colors.shell, borderWidth: 1, borderColor: colors.accentBorder },
+  rowIcon: { width: 24, alignItems: 'center', justifyContent: 'center' },
+  rowCopy: { flex: 1, minWidth: 0, gap: spacing.xs },
   title: { ...typography.labelLg, color: colors.neutral },
   copy: { ...typography.caption, color: colors.secondary },
 });

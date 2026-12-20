@@ -21,6 +21,7 @@ import { useAuthStore } from '../../src/store/auth';
 import { DroneMissionArt } from '../../src/components/drone/DroneR4Art';
 import { DroneSheet } from '../../src/components/drone/DroneSheet';
 import { operatorAppearance } from '../../src/components/drone/appearance';
+import { displayCode } from '../../src/utils/display-code';
 
 type HomeScopeFilter =
   | { kind: 'initial' }
@@ -485,6 +486,7 @@ export default function DroneHomeScreen() {
                     ) : null}
                   </View>
                   <Text style={styles.taskTitle}>{title}</Text>
+                  <Text style={styles.segmentText}>Mã nhiệm vụ · {displayCode(mission.id)}</Text>
                   <View style={styles.taskFact}>
                     <MaterialIcons name="schedule" size={13} color={colors.muted} />
                     <Text style={styles.segmentText}>{dueLabel}</Text>
@@ -528,6 +530,7 @@ export default function DroneHomeScreen() {
               <MaterialIcons name="inbox" size={22} color={colors.accentText} />
               <View style={styles.taskBody}>
                 <Text style={styles.taskTitle}>{mission.projectName?.trim() || 'Tuyến khảo sát'}</Text>
+                <Text style={styles.segmentText}>Mã nhiệm vụ · {displayCode(mission.id)}</Text>
                 <Text style={styles.segmentText}>
                   {[
                     formatDue(mission.dueAt),

@@ -340,11 +340,15 @@ export async function prepareRecoveredRepairAttempt(i: RepairIdentity, selectedS
   const j = await guarded(i,r,()=>r.journal(i));
   return guarded(i,r,()=>j.prepare({...source,operation:'attempt',key:r.uuid()}));
 }
+function matchesSupplementMode(task:api.FieldTaskViewFact) {
+  return (task.mode==='NORMAL' && task.repairContext?.mode==='NORMAL') ||
+    (task.mode==='CONDITIONAL_FT' && task.repairContext?.mode==='FAST_TRACK');
+}
 /** Prepare API-159 only after a real API-095/096 revision and current SUPPLEMENT review proof. */
 async function supplementSource(i:RepairIdentity,draft:FieldDraft,r:RepairRuntime,task:api.FieldTaskViewFact,alreadyBound=false,sourceIdentity=i) {
   const s=draft.supplement,claim=draft.repairClaim,cmd=draft.command,ctx=task.repairContext,attempt=ctx?.attempt;
   if(!sameRepairIdentity(sourceIdentity,draft)||!s||!claim||cmd?.phase!=='confirmed'||!draft.result||!attempt||
-    task.mode!=='NORMAL'||ctx?.mode!=='NORMAL'||ctx.finalDecision!=null||
+    !matchesSupplementMode(task)||!ctx||ctx.finalDecision!=null||
     claim.assignmentId!==task.assignmentId||cmd.assignmentId!==task.assignmentId||claim.firstStartId!==task.firstStartOriginId||
     cmd.body.startOriginId!==task.firstStartOriginId||claim.bindingId!==ctx.bindingId||claim.packageId!==ctx.packageId||claim.itemId!==ctx.itemId||
     s.attemptId!==attempt.attemptId||cmd.responseId!==draft.result.id||task.latestSubmissionId!==draft.result.id||
@@ -371,8 +375,7 @@ export async function prepareRepairSupplement(i: RepairIdentity, draft: FieldDra
   const response=await guarded(i,r,()=>r.api.getFieldInspectionTaskDetailReal(i.projectId,i.taskId));
   r.api.validateCrewTaskDetail(response.data,response.etag,i.projectId,i.taskId,i.actor);
   const task=response.data,ctx=task.repairContext,attempt=ctx?.attempt;
-  if(task.mode==='CONDITIONAL_FT') throw Error('repair_fasttrack_mutation_disabled');
-  if(!ctx||ctx.mode!=='NORMAL'||!api.isCrewResourceId(task.assignmentId)||!api.isCrewResourceId(ctx.packageId)||
+  if(!ctx||!matchesSupplementMode(task)||!api.isCrewResourceId(task.assignmentId)||!api.isCrewResourceId(ctx.packageId)||
     !api.isCrewResourceId(ctx.itemId)||!api.isCrewResourceId(ctx.bindingId)||!api.isRepairItemVersion(ctx.itemVersion)||
     !attempt||!api.isCrewResourceId(attempt.attemptId)||!api.isCrewResourceId(attempt.effectiveSubmissionId)||
     draft.command.body.parentSubmissionId!==attempt.effectiveSubmissionId||
@@ -466,7 +469,7 @@ export async function dispatchRepair(i: RepairIdentity,key: string,r=repairRunti
       }
     } else if(c.operation==='supplement') {
       const ctx=task.repairContext,attempt=ctx?.attempt;
-      if(task.mode==='CONDITIONAL_FT'||!ctx||ctx.mode!=='NORMAL'||!attempt||
+      if(!matchesSupplementMode(task)||!ctx||!attempt||
         (c.phase==='PREPARED' && c.payload.fieldSubmissionId===attempt.effectiveSubmissionId)||
         (c.phase==='PREPARED' && (!attempt.review||attempt.review.decision!=='SUPPLEMENT')) ||
         (c.phase!=='PREPARED' && !attempt.review && attempt.effectiveSubmissionId!==c.payload.fieldSubmissionId))

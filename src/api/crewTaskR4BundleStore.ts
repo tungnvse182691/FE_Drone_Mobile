@@ -90,7 +90,10 @@ export interface CrewR4EvidenceSyncResult {
   offlineReady: boolean;
   missingFileIds: string[];
   mismatchedFileIds: string[];
+  failures: Partial<Record<CrewR4EvidenceFailureStage, number>>;
 }
+
+type CrewR4EvidenceFailureStage = 'metadata' | 'download' | 'checksum' | 'write' | 'readback';
 
 const BUNDLE_DRAFT_KIND = 'crew_r4_bundle';
 const EVIDENCE_DRAFT_KIND = 'crew_r4_evidence';
@@ -413,14 +416,15 @@ export function createDefaultCrewR4LocalFileWriter(
   assignmentId: string,
   round: number,
 ): (fileId: string, bytes: Uint8Array, mediaType: string) => Promise<string> {
+  let scopeTag: string | undefined;
   return async (fileId, bytes, mediaType) => {
     const safeExt = mediaType.includes('png') ? 'png' : mediaType.includes('webp') ? 'webp' : 'jpg';
-    const scopeTag = (await sha256BytesStrict(new TextEncoder().encode(accountScope))).slice(0, 16);
+    scopeTag ??= (await sha256BytesStrict(new TextEncoder().encode(accountScope))).slice(0, 16);
     const { Paths, Directory, File } = require('expo-file-system') as typeof import('expo-file-system');
     const dir = new Directory(Paths.document, 'crew-r4-cache', scopeTag, projectId, taskId, assignmentId, `r${round}`);
     if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
     const file = new File(dir, `${fileId}.${safeExt}`);
-    file.write(bytes);
+    await file.write(bytes);
     return file.uri;
   };
 }
@@ -434,7 +438,7 @@ export async function openCrewR4PreparationFiles(scope: string) {
   return {
     write(fileId: string, bytes: Uint8Array) {
       if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
-      file(fileId).write(bytes);
+      return file(fileId).write(bytes);
     },
     read(fileId: string) {
       return file(fileId).bytes();
@@ -443,10 +447,13 @@ export async function openCrewR4PreparationFiles(scope: string) {
 }
 
 export async function decryptCrewR4PreparedEvidence(bytes: Uint8Array, activationKey: string) {
+  const nonceLength = 12;
+  const tagLength = 16;
+  if (bytes.byteLength <= nonceLength + tagLength) throw Error('crew_r4_preparation_file_invalid');
   const { AESEncryptionKey, AESSealedData, aesDecryptAsync } = require('expo-crypto') as typeof import('expo-crypto');
   const key = await AESEncryptionKey.import(activationKey, 'base64');
-  // R4 ciphertext is nonce (12 bytes), GCM tag (16 bytes), then the encrypted file.
-  const sealed = AESSealedData.fromParts(bytes.slice(0, 12), bytes.slice(28), bytes.slice(12, 28));
+  // R4 sends the nonce followed by ciphertext with the GCM tag appended.
+  const sealed = AESSealedData.fromParts(bytes.slice(0, nonceLength), bytes.slice(nonceLength), tagLength);
   return aesDecryptAsync(sealed, key);
 }
 
@@ -815,10 +822,6 @@ async function defaultVerifyLocalFileStatus(
   }
 }
 
-async function defaultVerifyLocalFile(localPath: string, expectedSha256: string): Promise<boolean> {
-  return (await defaultVerifyLocalFileStatus(localPath, expectedSha256)) === 'OK';
-}
-
 async function upsertLocalDraft(
   port: CrewR4SqlitePort,
   id: string,
@@ -1036,6 +1039,7 @@ async function syncCrewR4StoredEvidence(
 
   const check = () => deps.assertCurrent?.();
   const mismatchedFileIds: string[] = [];
+  const failuresByFile = new Map<string, CrewR4EvidenceFailureStage>();
   const total = existing.bundle.evidenceRefs.length;
 
   // Each durable file can be reused after losing connectivity or restarting. Verify
@@ -1070,11 +1074,13 @@ async function syncCrewR4StoredEvidence(
     if (cached.verifiedEvidence[ref.fileId]) continue;
     check();
     let record: CrewR4VerifiedEvidenceRecord;
+    let stage: CrewR4EvidenceFailureStage = 'metadata';
     try {
       let meta = await deps.fetchEvidenceMeta(projectId, taskId, ref.fileId);
       check();
       const context = { projectId, taskId, fileId: ref.fileId };
       const refresh = async () => {
+        stage = 'metadata';
         check();
         const next = await deps.fetchEvidenceMeta(projectId, taskId, ref.fileId);
         check();
@@ -1082,42 +1088,59 @@ async function syncCrewR4StoredEvidence(
       };
       const renewed = Date.parse(meta.expiresAt) <= Date.now();
       if (renewed) meta = await refresh();
+      stage = 'checksum';
       let expectedHash = normalizeSha256(meta.checksumSha256);
       let bytes = expectedHash ? await deps.readPreparedEvidence?.(ref.fileId) : null;
       check();
       let actualHash = bytes?.byteLength ? normalizeSha256(await deps.sha256Bytes(bytes)) : null;
       check();
       if (!bytes?.byteLength || actualHash !== expectedHash) {
+        stage = 'download';
         try {
           bytes = await deps.downloadBytes(meta.contentUrl, context);
         } catch (error) {
           // A 404 can mean the proof expired. M06 checks authority again and renews it once.
           if (renewed || statusOf(error) !== 404) throw error;
           meta = await refresh();
+          stage = 'download';
           bytes = await deps.downloadBytes(meta.contentUrl, context);
         }
         check();
+        stage = 'checksum';
         expectedHash = normalizeSha256(meta.checksumSha256);
         actualHash = normalizeSha256(await deps.sha256Bytes(bytes));
       }
       check();
       if (!expectedHash || !bytes.byteLength || expectedHash !== actualHash) {
         mismatchedFileIds.push(ref.fileId);
+        failuresByFile.set(ref.fileId, 'checksum');
         continue;
       }
+      stage = 'write';
       const localPath = await deps.writeLocalFile(ref.fileId, bytes, meta.mediaType);
       check();
-      const intact = deps.verifyFile ? await deps.verifyFile(localPath, actualHash)
-        : deps.fileExists ? await deps.fileExists(localPath) : await defaultVerifyLocalFile(localPath, actualHash);
-      if (!intact) continue;
+      stage = 'readback';
+      const verification = deps.verifyFile
+        ? ((await deps.verifyFile(localPath, actualHash)) ? 'OK' : 'MISSING')
+        : deps.fileExists
+          ? ((await deps.fileExists(localPath)) ? 'OK' : 'MISSING')
+          : await defaultVerifyLocalFileStatus(localPath, actualHash);
+      check();
+      if (verification !== 'OK') {
+        if (verification === 'CHECKSUM_MISMATCH') mismatchedFileIds.push(ref.fileId);
+        failuresByFile.set(ref.fileId, verification === 'CHECKSUM_MISMATCH' ? 'checksum' : 'readback');
+        continue;
+      }
       record = { fileId: ref.fileId, sourceId: ref.sourceId ?? null, mediaType: meta.mediaType,
         checksumSha256: actualHash, localPath, sizeBytes: bytes.byteLength, verifiedAt: new Date().toISOString() };
     } catch (error) {
       check();
       const status = statusOf(error);
       if (status === 401 || status === 404) throw error;
-      if (status === 403 || (error as Error)?.message === 'assignment_revoked')
+      const code = (error as { response?: { data?: { code?: string } } })?.response?.data?.code;
+      if (status === 403 || code === 'assignment_revoked' || (error as Error)?.message === 'assignment_revoked')
         throw Error('assignment_revoked');
+      failuresByFile.set(ref.fileId, stage);
       continue;
     }
     await withTransaction(port, async (tx) => {
@@ -1139,6 +1162,11 @@ async function syncCrewR4StoredEvidence(
     const persistedMismatches = readiness.missingFileIds.filter(id => failedDownloads.has(id));
     const mismatchedSet = new Set([...persistedMismatches, ...readiness.mismatchedFileIds]);
     const missingFileIds = readiness.missingFileIds.filter((id) => !mismatchedSet.has(id));
+    const failures: CrewR4EvidenceSyncResult['failures'] = {};
+    for (const id of readiness.missingFileIds) {
+      const stage = failuresByFile.get(id) ?? (readiness.mismatchedFileIds.includes(id) ? 'checksum' : 'readback');
+      failures[stage] = (failures[stage] ?? 0) + 1;
+    }
     const offlineReady = readiness.offlineReady;
     const readinessStatus: CrewR4OfflineReadiness = offlineReady ? 'OFFLINE_READY' : 'INCOMPLETE';
 
@@ -1159,6 +1187,7 @@ async function syncCrewR4StoredEvidence(
       offlineReady,
       missingFileIds,
       mismatchedFileIds: [...mismatchedSet],
+      failures,
     };
   });
   check();

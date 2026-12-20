@@ -1,16 +1,6 @@
-/**
- * reporterR4Api.ts — RoadGuard R4 Reporter API & Domain Layer
- *
- * Operations covered (preserving exact R4 operationId names):
- *   - be_get_reports: GET  /api/v1/reports (cursor pagination)
- *   - M11:            POST /api/v1/reports (1 Report = 1 defect = 1 GPS point at evidence[0], capture order lock)
- *   - M12:            GET  /api/v1/reports/{reportId} (strict UNASSIGNED | ASSIGNED + strong ETag)
- *   - M13:            GET  /api/v1/me/reports/{reportId}/progress (immediate W09 supplementRequest vs W45 public repair progress)
- *   - M14:            POST /api/v1/reports/{reportId}/supplements (W09 fresh CAPTURE 0–60m, 412 single reload, 409 post-W08 disable)
- *   - M20–M24:        Reporter evidence upload helpers (no projectId/purpose/targetId, distinct uploadId/fileId/fileVersion, VERIFIED gate)
- *   - Map sanitizer:  Reporter map props (appearance='reporter', 60m ring, NEVER routeCoordinates or edgeLines)
+/** Reporter domain helpers. Current report HTTP operations live in reporterApi.ts.
+ * The separate progress reader is for legacy W09 request lineage only.
  */
-
 import { apiClient } from './client';
 import { readReporterAfterPhotoIds, readReporterPublicStatus } from './reporterProgress';
 import { uuidv4 } from '../utils/uuid';
@@ -23,9 +13,7 @@ import {
 import type {
   CreateReporterReportRequestDto,
   OwnReportDto,
-  OwnReportPageDto,
   ReportEvidenceInputDto,
-  ReporterReportResponseDto,
   ReporterPublicStatus,
 } from '../types/reporterReport';
 import type { MapCircle, MapMarker } from '../components/map/RoadGuardMapLibre';
@@ -59,12 +47,6 @@ export interface ReporterProgressResponseDto {
   complete: boolean;
   publicStatus?: ReporterPublicStatus;
   afterPhotoIds?: string[];
-}
-
-export interface M12ReportResult {
-  report: OwnReportDto;
-  routingStatus: M12RoutingStatus | null;
-  etag: string;
 }
 
 export interface ReporterDraftEnvelope {
@@ -110,37 +92,6 @@ export interface ReporterProgressView {
   timeline: ReporterTimelineStep[];
 }
 
-export interface M14SubmitGuardInput {
-  reportId: string;
-  ifMatch: string;
-  idempotencyKey: string;
-  request: CreateReporterReportRequestDto;
-  requiresFreshCaptureGps?: boolean;
-  existingEvidenceFileIds?: readonly string[];
-}
-
-export type M14SubmitGuardResult =
-  | {
-      outcome: 'SUBMITTED';
-      report: OwnReportDto;
-      etag: string;
-      supplementDisabled: boolean;
-    }
-  | {
-      outcome: 'PRECONDITION_RELOADED';
-      report: OwnReportDto;
-      routingStatus: M12RoutingStatus | null;
-      etag: string;
-      progress: ReporterProgressResponseDto | null;
-      supplementDisabled: boolean;
-      message: string;
-    }
-  | {
-      outcome: 'DISPATCHED_CONFLICT';
-      supplementDisabled: true;
-      message: string;
-    };
-
 // ---------------------------------------------------------------------------
 // ETag & RoutingStatus Helpers (M12)
 // ---------------------------------------------------------------------------
@@ -156,20 +107,6 @@ export function formatStrongReportEtag(raw: string | null | undefined): string {
   return trimmed.startsWith('"') && trimmed.endsWith('"') ? trimmed : `"${trimmed}"`;
 }
 
-function extractHeaderEtag(headers: unknown, fallbackVersion?: string | null): string {
-  if (headers && typeof headers === 'object') {
-    const h = headers as Record<string, unknown> & { get?: (k: string) => unknown };
-    const raw = typeof h.get === 'function' ? h.get('etag') : (h.etag ?? h.ETag);
-    if (typeof raw === 'string' && raw.trim()) {
-      return formatStrongReportEtag(raw);
-    }
-  }
-  if (typeof fallbackVersion === 'string' && fallbackVersion.trim()) {
-    return formatStrongReportEtag(fallbackVersion);
-  }
-  return '';
-}
-
 /**
  * M12 strictly exposes `UNASSIGNED` or `ASSIGNED`.
  * Never invent extra routingStatus values (e.g. NEEDS_SUPPLEMENT or IN_PROGRESS).
@@ -179,40 +116,6 @@ export function parseM12RoutingStatus(raw: unknown): M12RoutingStatus | null {
     return raw;
   }
   return null;
-}
-
-// ---------------------------------------------------------------------------
-// be_get_reports: GET /api/v1/reports (cursor pagination)
-// ---------------------------------------------------------------------------
-
-export async function be_get_reports(options?: {
-  cursor?: string | null;
-  pageSize?: number;
-  search?: string | null;
-  signal?: AbortSignal;
-}): Promise<OwnReportPageDto> {
-  const params: Record<string, string | number> = {};
-  if (options?.cursor) params.cursor = options.cursor;
-  if (options?.pageSize) params.pageSize = options.pageSize;
-  const search = typeof options?.search === 'string' ? options.search.trim() : '';
-  if (search) params.search = search;
-  const response = await apiClient.get<OwnReportPageDto>('/reports', {
-    params,
-    signal: options?.signal,
-  });
-  return response.data;
-}
-
-export function mergeReportPagesR4(pages: readonly OwnReportPageDto[]): OwnReportDto[] {
-  const byId = new Map<string, OwnReportDto>();
-  for (const page of pages) {
-    for (const item of page.items ?? []) {
-      if (!byId.has(item.id)) {
-        byId.set(item.id, item);
-      }
-    }
-  }
-  return Array.from(byId.values());
 }
 
 // ---------------------------------------------------------------------------
@@ -283,44 +186,6 @@ export function createIndependentReporterDraft(): ReporterDraftEnvelope {
     draftId: uuidv4(),
     idempotencyKey: uuidv4(),
     createdAt: new Date().toISOString(),
-  };
-}
-
-export async function M11_createReport(
-  request: CreateReporterReportRequestDto,
-  idempotencyKey: string,
-): Promise<{ report: ReporterReportResponseDto; etag: string }> {
-  const err = validateM11PrimaryEvidence(request.evidence);
-  if (err) {
-    throw Object.assign(new Error(err), { code: 'validation_error', status: 400 });
-  }
-  const response = await apiClient.post<ReporterReportResponseDto>('/reports', request, {
-    headers: { 'Idempotency-Key': idempotencyKey },
-  });
-  return {
-    report: response.data,
-    etag: extractHeaderEtag(response.headers, response.data?.version),
-  };
-}
-
-// ---------------------------------------------------------------------------
-// M12: GET /api/v1/reports/{reportId}
-// ---------------------------------------------------------------------------
-
-export async function M12_getReport(
-  reportId: string,
-  signal?: AbortSignal,
-): Promise<M12ReportResult> {
-  const response = await apiClient.get<OwnReportDto>(
-    `/reports/${encodeURIComponent(reportId)}`,
-    { signal },
-  );
-  const routingStatus = parseM12RoutingStatus(response.data?.routingStatus);
-  const etag = extractHeaderEtag(response.headers, response.data?.version);
-  return {
-    report: response.data,
-    routingStatus,
-    etag,
   };
 }
 
@@ -471,74 +336,6 @@ export function validateM14SupplementRequest(
     return 'Bổ sung theo yêu cầu phải dùng ảnh chụp mới, không dùng lại tệp ảnh cũ.';
   }
   return null;
-}
-
-/**
- * M14 with bounded 412 reload (at most 1 reload of M12+M13, never infinite loop)
- * and clean 409 post-W08 disable.
- */
-export async function M14_submitSupplementWithGuard(
-  input: M14SubmitGuardInput,
-): Promise<M14SubmitGuardResult> {
-  const validationErr = validateM14SupplementRequest(input.request, {
-    requiresFreshCaptureGps: input.requiresFreshCaptureGps,
-    existingEvidenceFileIds: input.existingEvidenceFileIds,
-  });
-  if (validationErr) {
-    throw Object.assign(new Error(validationErr), { code: 'validation_error', status: 400 });
-  }
-  const strongIfMatch = formatStrongReportEtag(input.ifMatch);
-
-  try {
-    const response = await apiClient.post<OwnReportDto>(
-      `/reports/${encodeURIComponent(input.reportId)}/supplements`,
-      input.request,
-      {
-        headers: {
-          'Idempotency-Key': input.idempotencyKey,
-          'If-Match': strongIfMatch,
-        },
-      },
-    );
-    const routingStatus = parseM12RoutingStatus(response.data?.routingStatus);
-    return {
-      outcome: 'SUBMITTED',
-      report: response.data,
-      etag: extractHeaderEtag(response.headers, response.data?.version),
-      supplementDisabled: routingStatus === 'ASSIGNED',
-    };
-  } catch (err: unknown) {
-    const status = (err as { response?: { status?: number }; status?: number })?.response?.status
-      ?? (err as { status?: number })?.status;
-
-    if (status === 412) {
-      // Reload M12 + M13 exactly once before caller decides to retry (NO infinite retry loop)
-      const [latestReport, latestProgress] = await Promise.all([
-        M12_getReport(input.reportId),
-        M13_getReportProgress(input.reportId).catch(() => null),
-      ]);
-      const supplementDisabled = latestReport.routingStatus === 'ASSIGNED' && !latestProgress?.supplementRequest;
-      return {
-        outcome: 'PRECONDITION_RELOADED',
-        report: latestReport.report,
-        routingStatus: latestReport.routingStatus,
-        etag: latestReport.etag,
-        progress: latestProgress,
-        supplementDisabled,
-        message: 'Phiên bản phản ánh đã thay đổi. Đã tải lại trạng thái mới nhất; vui lòng kiểm tra trước khi gửi lại.',
-      };
-    }
-
-    if (status === 409) {
-      return {
-        outcome: 'DISPATCHED_CONFLICT',
-        supplementDisabled: true,
-        message: 'Phản ánh đã được điều phối xử lý, không thể gửi bổ sung thêm.',
-      };
-    }
-
-    throw err;
-  }
 }
 
 // ---------------------------------------------------------------------------

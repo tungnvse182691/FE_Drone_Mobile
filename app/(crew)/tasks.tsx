@@ -14,7 +14,7 @@ import { useAuthStore } from '../../src/store/auth';
 import { apiClient } from '../../src/api/client';
 import { passwordSessionIdentity } from '../../src/api/authApi';
 import {
-  crewAssignmentCanOpen, crewLocalReadUnavailable, inspectCrewListQuery, isCrewResourceId,
+  collectCrewAssignments, crewAssignmentCanOpen, crewInboxOptions, crewLocalReadUnavailable, inspectCrewListQuery, isCrewResourceId,
   type CrewListQuery, type CrewTask,
 } from '../../src/api/crewApi';
 import {
@@ -26,12 +26,9 @@ import {
 } from '../../src/api/crewTaskR4Api';
 import {
   buildCrewR4AccountScope,
-  listCrewR4CompletionCandidates,
   listStoredCrewR4TaskBundles,
   openDefaultCrewR4SqlitePort,
-  type CrewR4CompletionCandidate,
 } from '../../src/api/crewTaskR4BundleStore';
-import { readCrewR4TaskAuthority } from '../../src/api/crewTaskR4AuthorityRead';
 import {
   currentQueueIdentity,
   sameQueueIdentity,
@@ -40,7 +37,7 @@ import {
 import { crewTaskFromR4Summary, detectCrewR4Online } from '../../src/hooks/useCrewR4TaskFlow';
 import { useVietnamMidnightRefresh } from '../../src/hooks/useVietnamMidnightRefresh';
 import { RoleCode } from '../../src/types/enums';
-import { CREW_ASSIGNMENT_ENDED, isCrewAssignmentEnded } from '../../src/api/crewAssignmentAuthority';
+import { isCrewAssignmentEnded } from '../../src/api/crewAssignmentAuthority';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { CrewPressable } from '../../src/components/crew/CrewMotion';
 import { CrewHomeTaskPressable } from '../../src/components/crew/CrewHomeTaskPressable';
@@ -48,8 +45,8 @@ import { CREW_R4_TASK_KINDS, crewTaskKindPresentation, crewTaskScopeLabel } from
 import { crewTaskLocationLabel } from '../../src/utils/crew-task-location';
 import { CrewTaskStatus } from '../../src/components/CrewTaskStatus';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { CREW_NOTIFICATIONS } from '../../src/constants/routes';
-import { crewTaskDisplayCode, displayCode, readPm13Code } from '../../src/utils/display-code';
+import { CREW_GROUP_BATCHES, CREW_NOTIFICATIONS } from '../../src/constants/routes';
+import { crewTaskDisplayCode, displayCode, readCrewTaskCode } from '../../src/utils/display-code';
 export type { CrewTask, OperationalCrewTask } from '../../src/api/crewApi';
 
 type TaskSegment = 'active' | 'done' | 'other';
@@ -123,13 +120,6 @@ function matchesCrewR4Filters(task: CrewTask, filters: CrewR4InboxFilters): bool
   if (filters.kind && task.rawMode !== filters.kind) return false;
   if (filters.acceptance && task.acceptanceOutcome !== filters.acceptance) return false;
   return true;
-}
-
-function matchesOfflineCrewSearch(task: CrewTask, search: string): boolean {
-  if (!search) return true;
-  const compactId = task.id.replaceAll('-', '').toLowerCase();
-  const query = search.toLowerCase();
-  return query === task.id.toLowerCase() || query === compactId || readPm13Code(task.wo_code) === search.toUpperCase();
 }
 
 type R4InboxPage = M01CrewTaskListResponse & { asOf: string };
@@ -255,43 +245,71 @@ export function isCrewInboxOfflineFallbackError(error: unknown): boolean {
   return crewLocalReadUnavailable(error) || status === 408 || status === 429 || (status != null && status >= 500);
 }
 
-const COMPLETED_PAGE_SIZE = 4;
-type CompletedCursor = { candidates: CrewR4CompletionCandidate[]; offset: number };
-type CompletedPage = { tasks: CrewTask[]; next?: CompletedCursor; asOf: string };
-
-async function readCompletedCrewTasks(identity: QueueIdentity, signal: AbortSignal, cursor?: CompletedCursor): Promise<CompletedPage> {
-  const check = () => {
-    signal.throwIfAborted();
-    if (!sameQueueIdentity(identity)) throw Error('crew_inbox_session_changed');
-  };
-  check();
-  if (!detectCrewR4Online()) throw Error('crew_completed_offline');
-  const offset = cursor?.offset ?? 0;
-  let candidates = cursor?.candidates;
-  if (!candidates) {
-    const port = await openDefaultCrewR4SqlitePort();
-    check();
-    candidates = await listCrewR4CompletionCandidates(port, { ...identity, actorId: identity.actor });
-    check();
-  }
-  const nextOffset = offset + COMPLETED_PAGE_SIZE;
-  const tasks = await Promise.all(candidates.slice(offset, nextOffset).map(async ({ projectId, taskId, assignmentIds }) => {
-    try {
-      const { data } = await readCrewR4TaskAuthority(identity, projectId, taskId);
-      check();
-      if (data.state !== 'COMPLETED' || !isCrewResourceId(data.assignmentId) ||
-          !assignmentIds.has(data.assignmentId.toLowerCase())) return null;
-      return crewTaskFromR4Summary(data);
-    } catch (error) {
-      check();
-      const failure = classifyCrewR4Error(error);
-      if (failure.status === 403 || failure.status === 404 || failure.code === 'assignment_revoked') return null;
-      throw error;
+export function useCrewInspectionInbox(identity: ReturnType<typeof useCrewIdentity>, filters: CrewListQuery = {}, searchPending = false) {
+  const { scope, user, enabled } = identity;
+  const client = useQueryClient();
+  const environment = apiClient.defaults?.baseURL ?? '';
+  const sessionKey = JSON.stringify([scope, environment]);
+  const inCurrentSession = useCallback(() => isCrewInboxSessionCurrent(scope, environment), [scope, environment]);
+  const { statusGroup, status, mode, acceptance, search } = filters;
+  const options = useMemo(() => crewInboxOptions(sessionKey, {
+    actorId: user?.id ?? '',
+    exactTaskIdentitySearch: true,
+    assertCurrent() {
+      if (!inCurrentSession()) throw Error('crew_inbox_session_changed');
+    },
+  }, { statusGroup, status, mode, acceptance, search }),
+  [sessionKey, user?.id, inCurrentSession, statusGroup, status, mode, acceptance, search]);
+  const readEnabled = enabled && options.enabled && !searchPending;
+  const query = useInfiniteQuery({
+    ...options,
+    enabled: readEnabled,
+    queryFn: async context => {
+      if (!detectCrewR4Online()) throw Error('crew_inspection_inbox_offline');
+      let sessionChanged = false;
+      const unsubscribe = useAuthStore.subscribe(() => {
+        if (!inCurrentSession()) sessionChanged = true;
+      });
+      try {
+        const page = await options.queryFn(context);
+        if (sessionChanged || !inCurrentSession()) throw Error('crew_inbox_session_changed');
+        // API-037 supplies assignment summaries. Ignore enrichment from other contracts.
+        const items = page.items.map(item => ({ ...item, fieldTaskRead: undefined }));
+        return { ...page, tasks: collectCrewAssignments([{ items }], user!.id) };
+      } finally {
+        unsubscribe();
+      }
+    },
+  });
+  const { refetch } = query;
+  useFocusEffect(useCallback(() => {
+    if (readEnabled && inCurrentSession() && client.getQueryState?.(options.queryKey)?.dataUpdatedAt) {
+      void refetch({ cancelRefetch: false });
     }
-  }));
-  check();
-  return { tasks: tasks.filter(task => task !== null),
-    next: nextOffset < candidates.length ? { candidates, offset: nextOffset } : undefined, asOf: new Date().toISOString() };
+  }, [readEnabled, inCurrentSession, options.queryKey, client, refetch]));
+  useVietnamMidnightRefresh(readEnabled, () => {
+    if (inCurrentSession()) void refetch({ cancelRefetch: false });
+  });
+  const error = !enabled ? 'Vui lòng đăng nhập bằng tài khoản đội sửa chữa.'
+    : query.isError ? query.error?.message === 'crew_inspection_inbox_offline'
+      ? 'Cần kết nối mạng để tải nhiệm vụ.' : crewReadError(query.error)
+      : null;
+  const rows = new Map<string, CrewTask>();
+  if (readEnabled && !error && inCurrentSession()) {
+    for (const page of query.data?.pages ?? []) {
+      for (const task of page.tasks) {
+        const id = task.assignmentId!.toLowerCase();
+        if (!rows.has(id)) rows.set(id, task);
+      }
+    }
+  }
+  return {
+    query, enabled, validationMessage: options.validationMessage, error, tasks: [...rows.values()],
+    sessionKey, inCurrentSession, stale: false,
+    refresh: () => (query.error as { response?: { status?: number } } | null)?.response?.status === 400
+      ? client.resetQueries({ queryKey: options.queryKey, exact: true })
+      : refetch({ cancelRefetch: false }),
+  };
 }
 
 export async function loadScopedOfflineCrewTasks(
@@ -330,7 +348,9 @@ export async function loadScopedOfflineCrewTasks(
   }
   return [...tasks.values()];
 }
-function renderCrewInboxNotice(inbox: ReturnType<typeof useCrewInbox>, retry = false) {
+type CrewInboxPresentation = ReturnType<typeof useCrewInbox> | ReturnType<typeof useCrewInspectionInbox>;
+
+function renderCrewInboxNotice(inbox: CrewInboxPresentation, retry = false) {
   if (!inbox.stale && !inbox.error) return null;
   return <View style={styles.inboxNotice}>
     <View style={styles.inboxNoticeMessage}>
@@ -347,7 +367,7 @@ function renderCrewInboxNotice(inbox: ReturnType<typeof useCrewInbox>, retry = f
     </CrewPressable> : null}
   </View>;
 }
-export function CrewInboxState({ inbox, presentation = 'default' }: { inbox: ReturnType<typeof useCrewInbox>; presentation?: 'default' | 'tasks' | 'home' }) {
+export function CrewInboxState({ inbox, presentation = 'default' }: { inbox: CrewInboxPresentation; presentation?: 'default' | 'tasks' | 'home' }) {
   const tasksPresentation = presentation === 'tasks';
   const homePresentation = presentation === 'home';
   if (homePresentation && !inbox.stale && !inbox.error && !inbox.query.isPending && inbox.tasks.length > 0 && !inbox.query.hasNextPage) return null;
@@ -385,9 +405,14 @@ export function CrewInboxState({ inbox, presentation = 'default' }: { inbox: Ret
 type TaskKindFilter = 'ALL' | CrewR4TaskKind;
 const TASK_KIND_FILTERS: TaskKindFilter[] = ['ALL', ...(Object.keys(CREW_R4_TASK_KINDS) as CrewR4TaskKind[])];
 
-function renderCrewTaskKindFilters(value: TaskKindFilter, onChange: (kind: TaskKindFilter) => void) {
-  return <View style={v2.chips}>{TASK_KIND_FILTERS.map(kind => {
-    const label = kind === 'ALL' ? 'Tất cả' : CREW_R4_TASK_KINDS[kind].label;
+type InspectionModeFilter = 'ALL' | NonNullable<CrewListQuery['mode']>;
+const INSPECTION_MODE_FILTERS: readonly InspectionModeFilter[] = ['ALL', 'MEASURE_ONLY', 'NORMAL', 'CONDITIONAL_FT'];
+
+function renderCrewTaskKindFilters<T extends TaskKindFilter | InspectionModeFilter>(
+  value: T, onChange: (kind: T) => void, filters: readonly T[],
+) {
+  return <View style={v2.chips}>{filters.map(kind => {
+    const label = kind === 'ALL' ? 'Tất cả' : crewTaskKindPresentation({ rawMode: kind, title: '' }).label;
     const selected = value === kind;
     return <Pressable key={kind} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected }}
       android_ripple={{ color: colors.overlay }} onPress={() => onChange(kind)} style={[v2.chip, selected && v2.chipSelected]}>
@@ -433,7 +458,8 @@ function crewDueTime(value?: string | null) {
   return Number.isFinite(time) ? time : Infinity;
 }
 
-export function CrewReceivingChoices({ tasks, hasMore, loading, unavailable, onSelect, onClose }: {
+export function CrewReceivingChoices({ tasks, hasMore, loading, unavailable, onSelect, onClose, readOnly = false }: {
+  readOnly?: boolean;
   tasks: readonly CrewTask[];
   hasMore: boolean;
   loading: boolean;
@@ -442,19 +468,19 @@ export function CrewReceivingChoices({ tasks, hasMore, loading, unavailable, onS
   onClose: () => void;
 }) {
   const insets = useSafeAreaInsets();
-  const [kindFilter, setKindFilter] = useState<TaskKindFilter>('ALL');
+  const [kindFilter, setKindFilter] = useState<TaskKindFilter | InspectionModeFilter>('ALL');
   const ordered = tasks.filter(task => kindFilter === 'ALL' || task.rawMode === kindFilter)
     .sort((left, right) => crewDueTime(left.due_label) - crewDueTime(right.due_label));
   return <View style={[v2.sheet, { marginBottom: Math.max(insets.bottom, 8) }]} accessibilityViewIsModal>
     <View style={v2.choiceHeader}>
-      <Text accessibilityRole="header" style={[typography.titleLg, v2.groupTitle]}>Nhận việc</Text>
+      <Text accessibilityRole="header" style={[typography.titleLg, v2.groupTitle]}>{readOnly ? 'Việc chờ tiếp nhận' : 'Nhận việc'}</Text>
       <Pressable accessibilityRole="button" accessibilityLabel="Đóng bảng nhận việc" style={v2.iconButton} onPress={onClose}>
         <MaterialIcons name="close" size={22} color={colors.neutral} />
       </Pressable>
     </View>
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={v2.choiceContent}>
-      <Text style={[typography.subtitle, v2.muted]}>Hạn gần nhất xếp trước. Chọn việc để xem và nhận.</Text>
-      {tasks.length > 0 ? renderCrewTaskKindFilters(kindFilter, setKindFilter) : null}
+      <Text style={[typography.subtitle, v2.muted]}>Hạn gần nhất xếp trước. {readOnly ? 'Chọn việc để xem chi tiết.' : 'Chọn việc để xem và nhận.'}</Text>
+      {tasks.length > 0 ? renderCrewTaskKindFilters(kindFilter, setKindFilter, readOnly ? INSPECTION_MODE_FILTERS : TASK_KIND_FILTERS) : null}
       {loading ? <ActivityIndicator accessibilityLabel="Đang tải phân công" color={colors.primary} /> : null}
       {unavailable ? <Text accessibilityLiveRegion="polite" style={[typography.subtitle, v2.muted]}>Chưa cập nhật được phân công. Cần kết nối để nhận việc.</Text> : null}
       {hasMore ? <Text style={[typography.subtitle, v2.muted]}>Chỉ hiển thị phần đã tải. Xem Công việc để tải thêm.</Text> : null}
@@ -503,16 +529,16 @@ export default function CrewTasksScreen() {
   const stackTabs = textWidth < 255;
   const [segment, setSegment] = useState<TaskSegment>('active');
   const showingCompleted = segment === 'done';
-  const [completedVisit, setCompletedVisit] = useState<number | null>(null);
-  const completedVisitNumber = useRef(0);
-  const [kindFilter, setKindFilter] = useState<TaskKindFilter>('ALL');
+  const [kindFilter, setKindFilter] = useState<InspectionModeFilter>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'SUPPLEMENTREQUIRED'>('ALL');
   const [acceptance, setAcceptance] = useState<'ALL' | 'PENDING' | 'ACCEPTED' | 'REJECTED'>('ALL');
   const [filterOpen, setFilterOpen] = useState(false);
   const [receivingOpen, setReceivingOpen] = useState(false);
-  const [selectedDetail, setSelectedDetail] = useState<{ id: string; projectId: string; sessionKey: string } | null>(null);
+  const [normalSession,setNormalSession]=useState<string>();
+  const [selectedDetail, setSelectedDetail] = useState<{ id: string; projectId: string; assignmentId: string; sessionKey: string } | null>(null);
   const [reduceMotion, setReduceMotion] = useState(true);
-  const { scope } = useCrewIdentity();
+  const identity = useCrewIdentity();
+  const { scope } = identity;
   const environment = apiClient.defaults?.baseURL ?? '';
   const inboxSessionKey = JSON.stringify([scope, environment]);
   type ScopedSearch = { sessionKey: string; value: string };
@@ -534,7 +560,6 @@ export default function CrewTasksScreen() {
     if (!value.trim()) setSettledSearch(latestSearch.current);
   };
   const insets = useSafeAreaInsets();
-  const client = useQueryClient();
   useEffect(() => {
     let active = true, changed = false;
     const subscription = AccessibilityInfo.addEventListener('reduceMotionChanged', value => {
@@ -563,51 +588,13 @@ export default function CrewTasksScreen() {
       unsubscribe();
     };
   }, [scope, inboxSessionKey, searchPending, trimmedSearch, inCurrentSession, currentInput]);
-  const inbox = useCrewInbox({
-    statusGroup: segment === 'active' ? 'INCOMPLETE' : 'OTHER',
+  const inbox = useCrewInspectionInbox(identity, {
+    statusGroup: segment === 'active' ? 'INCOMPLETE' : showingCompleted ? 'COMPLETED' : 'OTHER',
     status: statusFilter === 'ALL' ? undefined : statusFilter,
-    kind: kindFilter === 'ALL' ? undefined : kindFilter,
-    acceptance: acceptance === 'ALL' ? undefined : acceptance, search: debouncedSearch,
-  }, true, searchPending, !showingCompleted);
-  const queueIdentity = useMemo(
-    () => (inbox.enabled ? currentQueueIdentity() : null),
-    [inbox.enabled, inbox.scope, inbox.environment, inbox.user?.id],
-  );
-  const queueIdentityKey = queueIdentity ? JSON.stringify(queueIdentity) : '';
-  useFocusEffect(useCallback(() => {
-    if (!showingCompleted) return;
-    setCompletedVisit(++completedVisitNumber.current);
-    return () => setCompletedVisit(null);
-  }, [showingCompleted]));
-  const completed = useInfiniteQuery<CompletedPage>({
-    queryKey: ['crew-r4-completed', queueIdentityKey, completedVisit],
-    initialPageParam: undefined as CompletedCursor | undefined,
-    enabled: showingCompleted && completedVisit !== null && queueIdentity?.role === RoleCode.REPAIR_CREW,
-    queryFn: ({ pageParam, signal }) => {
-      if (!queueIdentity) throw Error('crew_inbox_session_changed');
-      return readCompletedCrewTasks(queueIdentity, signal, pageParam as CompletedCursor | undefined);
-    },
-    getNextPageParam: lastPage => lastPage.next,
-    staleTime: Infinity,
-    gcTime: 0,
-    retry: false,
-    networkMode: 'always',
-  });
-  const [offlineTasks, setOfflineTasks] = useState<CrewTask[]>([]);
-  const [offlineScopeKey, setOfflineScopeKey] = useState('');
-  const awaitingFirstInbox = inbox.query.isPending && !inbox.query.data;
-  const offlineInboxError = inbox.query.isError && isCrewInboxOfflineFallbackError(inbox.query.error);
-  const inboxDeniesSavedTasks = inbox.foreign || (inbox.query.isError && !offlineInboxError);
-  const offlineFallbackEligible =
-    !showingCompleted &&
-    inbox.enabled &&
-    !!queueIdentity &&
-    queueIdentity.role === RoleCode.REPAIR_CREW &&
-    !inbox.validationMessage &&
-    !inboxDeniesSavedTasks &&
-    !inbox.stale &&
-    (awaitingFirstInbox || offlineInboxError) &&
-    inbox.tasks.length === 0;
+    mode: kindFilter === 'ALL' ? undefined : kindFilter,
+    acceptance: acceptance === 'ALL' ? undefined : acceptance,
+    search: debouncedSearch,
+  }, searchPending);
   useEffect(() => {
     if (latestSearch.current?.sessionKey !== inboxSessionKey) latestSearch.current = null;
     setSearchInput(previous => previous?.sessionKey === inboxSessionKey ? previous : null);
@@ -615,62 +602,35 @@ export default function CrewTasksScreen() {
     setSelectedDetail(null);
     setReceivingOpen(false);
   }, [inboxSessionKey]);
+  const { query: listQuery, error: onlineError, validationMessage } = inbox;
+  const [downloads, setDownloads] = useState<{ session: string; rows: import('../../src/api/crewOfflineInbox').SavedCrewTask[] }>();
+  const [downloadRevision, setDownloadRevision] = useState(0);
+  const denied = [401, 403].includes((listQuery.error as {response?:{status?:number}})?.response?.status ?? 0);
+  const fallback = inbox.enabled && !denied && !listQuery.data && segment === 'active' &&
+    kindFilter === 'ALL' && statusFilter === 'ALL' && acceptance === 'ALL' &&
+    (listQuery.isPending || (listQuery.isError && (listQuery.error?.message === 'crew_inspection_inbox_offline' ||
+      isCrewInboxOfflineFallbackError(listQuery.error))));
   useEffect(() => {
-    if (!showingCompleted && inboxDeniesSavedTasks) setSelectedDetail(null);
-  }, [inboxDeniesSavedTasks, showingCompleted]);
-  useFocusEffect(useCallback(() => {
-    if (!offlineFallbackEligible || !queueIdentity) {
-      setOfflineTasks([]);
-      setOfflineScopeKey('');
-      return;
-    }
-    // Recheck M02 authority when returning from Notifications, Map, or the detail sheet.
-    if (selectedDetail) return;
-    setOfflineScopeKey('');
-    let cancelled = false;
-    const targetKey = queueIdentityKey;
-    void loadScopedOfflineCrewTasks(queueIdentity)
-      .then(tasks => {
-        if (!cancelled && sameQueueIdentity(queueIdentity)) {
-          setOfflineTasks(tasks);
-          setOfflineScopeKey(targetKey);
-        }
-      })
-      .catch(() => {
-        if (!cancelled && sameQueueIdentity(queueIdentity)) {
-          setOfflineTasks([]);
-          setOfflineScopeKey(targetKey);
-        }
-      });
-    return () => {
-      cancelled = true;
+    let live = true;
+    setDownloads(undefined);
+    if (!fallback || !inCurrentSession()) return;
+    const account = currentQueueIdentity();
+    if (!account || account.scope !== scope || account.environment !== environment) return;
+    const signed = async () => {
+      if (listQuery.isPending) return [];
+      const { signedInbox } = require('../../src/api/crewOfflineInbox') as typeof import('../../src/api/crewOfflineInbox');
+      return signedInbox(account);
     };
-  }, [offlineFallbackEligible, queueIdentityKey, inbox.query.dataUpdatedAt, inbox.query.errorUpdatedAt, selectedDetail]));
-  const scopedOfflineTasks = queueIdentityKey && offlineScopeKey === queueIdentityKey ? offlineTasks : [];
-  const usingOfflineFallback = offlineFallbackEligible && scopedOfflineTasks.length > 0;
-  const filteredOfflineTasks = useMemo(
-    () => (usingOfflineFallback
-      ? scopedOfflineTasks.filter(task => matchesOfflineCrewSearch(task, debouncedSearch) && matchesCrewR4Filters(task, {
-        statusGroup: segment === 'active' ? 'INCOMPLETE' : 'OTHER',
-        status: statusFilter === 'ALL' ? undefined : statusFilter,
-        kind: kindFilter === 'ALL' ? undefined : kindFilter,
-        acceptance: acceptance === 'ALL' ? undefined : acceptance,
-      }))
-      : []),
-    [usingOfflineFallback, scopedOfflineTasks, segment, statusFilter, kindFilter, acceptance, debouncedSearch],
-  );
-  const completedOnline = detectCrewR4Online();
-  const validationMessage = inbox.validationMessage;
-  const completedTasks = showingCompleted && completedVisit !== null && !completed.isError && completedOnline && queueIdentity && sameQueueIdentity(queueIdentity)
-    ? (completed.data?.pages ?? []).flatMap(page => page.tasks) : [];
-  const completedList = completedTasks.filter(task => matchesOfflineCrewSearch(task, debouncedSearch) && matchesCrewR4Filters(task, {
-    kind: kindFilter === 'ALL' ? undefined : kindFilter,
-    acceptance: acceptance === 'ALL' ? undefined : acceptance,
-  }));
-  const completedError = !queueIdentity ? 'Vui lòng đăng nhập bằng tài khoản đội sửa chữa.'
-    : !completedOnline ? 'Cần kết nối mạng để xác nhận hồ sơ đã hoàn thành.'
-    : completed.isError ? crewReadError(completed.error) : null;
-  const asOf = showingCompleted ? (!completedError ? completed.data?.pages.at(-1)?.asOf : undefined) : inbox.query.data?.pages[0]?.asOf;
+    void Promise.all([loadScopedOfflineCrewTasks(account).catch(() => []), signed().catch(() => [])]).then(([bundles, snapshots]) => {
+      const rows = [...snapshots, ...bundles.filter(t => !snapshots.some(s => s.projectId === t.projectId && s.id === t.id))];
+      if (live && inCurrentSession() && sameQueueIdentity(account))
+        setDownloads({ session: inboxSessionKey, rows: rows.filter(crewAssignmentCanOpen) });
+    }).catch(() => { /* Leave the authoritative inbox error visible. */ });
+    return () => { live = false; };
+  }, [fallback, listQuery.isPending, inboxSessionKey, downloadRevision, inCurrentSession, scope, environment]);
+  const local = fallback && downloads?.session === inboxSessionKey && inCurrentSession() && downloads.rows.length > 0;
+  const listError = local ? null : onlineError;
+  const asOf = !listError ? listQuery.data?.pages[0]?.asOf : undefined;
   const loadedTime = asOf && Number.isFinite(Date.parse(asOf))
     ? new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(asOf)) : '—';
   const segments: { key: TaskSegment; label: string }[] = [
@@ -678,68 +638,49 @@ export default function CrewTasksScreen() {
     { key: 'done', label: 'Hoàn thành' },
     { key: 'other', label: 'Khác' },
   ];
-  // Show scoped downloads while the first M01 result is pending or temporarily unavailable.
-  const list = searchPending ? [] : showingCompleted ? completedList : usingOfflineFallback ? filteredOfflineTasks : inbox.tasks;
+  const list = local ? downloads.rows.filter(t => !debouncedSearch ||
+    t.wo_code?.toLowerCase() === debouncedSearch.toLowerCase() ||
+    t.id.replace(/-/g, '').toLowerCase() === debouncedSearch.replace(/-/g, '').toLowerCase()) : inbox.tasks;
   const groups = crewTasksDueGroups(list, Date.now(), segment);
-  const tabCount = (key: TaskSegment) => {
-    if (searchPending) return '—';
-    if (key === 'done') return showingCompleted && !completedError && !validationMessage && !completed.isPending && !completed.hasNextPage ? list.length : '—';
-    const targetFilters: CrewR4InboxFilters = {
-      statusGroup: key === 'active' ? 'INCOMPLETE' : 'OTHER',
-      status: key === 'active' && statusFilter !== 'ALL' ? statusFilter : undefined,
-      kind: kindFilter === 'ALL' ? undefined : kindFilter,
-      acceptance: acceptance === 'ALL' ? undefined : acceptance,
-    };
-    if (usingOfflineFallback) {
-      const matched = scopedOfflineTasks.filter(task => matchesOfflineCrewSearch(task, debouncedSearch) && matchesCrewR4Filters(task, targetFilters));
-      return crewTaskTabCount(key, segment, list, matched, true);
-    }
-    const cached = inbox.enabled && !inboxDeniesSavedTasks ? (debouncedSearch ? inbox.query.data
-      : client.getQueryData?.<NonNullable<typeof inbox.query.data>>(
-        ['crew-r4-inbox', inbox.scope ?? '', inbox.environment]) ?? inbox.query.data) : undefined;
-    const assignments = new Map<string, CrewTask>();
-    for (const page of cached?.pages ?? []) {
-      for (const item of (page.items ?? []) as CrewR4TaskSummary[]) {
-        if (item.crewId?.toLowerCase() === inbox.user?.id.toLowerCase() && isCrewResourceId(item.assignmentId) && isCrewResourceId(item.taskId)) {
-          const mapped = crewTaskFromR4Summary(item);
-          if (matchesCrewR4Filters(mapped, targetFilters)) {
-            assignments.set(item.assignmentId.toLowerCase(), mapped);
-          }
-        }
-      }
-    }
-    return crewTaskTabCount(key, segment, list, cached?.pages.length ? [...assignments.values()] : undefined,
-      inbox.enabled && !inbox.query.isPending);
-  };
+  const tabCount = (key: TaskSegment) => crewTaskTabCount(key, segment, list, undefined,
+    !searchPending && !listError && !validationMessage && !listQuery.isPending && !listQuery.hasNextPage);
   const ripple = { color: colors.overlay };
   const dateLabel = new Intl.DateTimeFormat('vi-VN', { weekday: 'long', day: 'numeric', month: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
   const filtersApplied = kindFilter !== 'ALL' || statusFilter !== 'ALL' || acceptance !== 'ALL';
-  const waiting = !usingOfflineFallback && segment === 'active' && !filtersApplied && !search.trim()
+  const waiting = segment === 'active' && !filtersApplied && !search.trim()
     ? list.filter(task => !task.isHistory && ['OFFERED', 'NEWASSIGNED', 'ASSIGNED'].includes(task.status.toUpperCase())) : [];
   const nextDue = Math.min(...waiting.map(task => crewDueTime(task.due_label)));
   const closeTaskSheet = () => { setSelectedDetail(null); setReceivingOpen(false); };
   const openTask = (task: CrewTask) => {
-    if (!canUseSearchResults() || !crewAssignmentCanOpen(task)) return;
-    if (showingCompleted && (!detectCrewR4Online() || !queueIdentity || !sameQueueIdentity(queueIdentity))) return;
-    if (usingOfflineFallback && queueIdentity && !sameQueueIdentity(queueIdentity)) return;
-    setSelectedDetail({ id: task.id, projectId: task.projectId, sessionKey: inboxSessionKey });
+    if (!canUseSearchResults() || !crewAssignmentCanOpen(task) || !task.assignmentId || listError) return;
+    if (local && 'signedSnapshotId' in task && typeof task.signedSnapshotId === 'string') {
+      router.push({ pathname: '/(crew)/wo-detail', params: { projectId: task.projectId, id: task.id,
+        assignmentId: task.assignmentId, snapshotId: task.signedSnapshotId, offline: '1' } });
+      return;
+    }
+    setSelectedDetail({ id: task.id, projectId: task.projectId, assignmentId: task.assignmentId, sessionKey: inboxSessionKey });
   };
   const refresh = () => {
-    if (!canUseSearchResults()) return;
-    if (showingCompleted) {
-      setSelectedDetail(null);
-      setCompletedVisit(++completedVisitNumber.current);
-    } else void inbox.refresh();
+    if (canUseSearchResults() && !validationMessage) void inbox.refresh();
   };
-  const listQuery = showingCompleted ? completed : inbox.query;
-  const listError = showingCompleted ? completedError : inbox.error;
-  const listPending = !listError && listQuery.isPending && inbox.enabled && !usingOfflineFallback;
-  const refreshDisabled = !inbox.enabled || listQuery.isFetching || searchPending;
-  const searchLabel = 'Nhập đúng mã nhiệm vụ hoặc UUID';
+  const listPending = !local && !listError && listQuery.isPending && inbox.enabled;
+  const refreshDisabled = !inbox.enabled || listQuery.isFetching || searchPending || !!validationMessage;
+  const searchLabel = 'Tìm theo mã nhiệm vụ hoặc UUID';
 
   return <View style={styles.screen}>
     <SafeAreaScreen appearance="crew" scroll contentContainerStyle={v2.page} header={<AppHeader title="Công việc" subtitle={dateLabel} onNotifications={() => router.push(CREW_NOTIFICATIONS)} />}>
       <View style={v2.controls}>
+        <Button appearance="warm" variant="secondary" title="Lô đo" onPress={() => router.push(CREW_GROUP_BATCHES)}
+          icon={<MaterialIcons name="format-list-bulleted" size={20} color={colors.accentText} />} />
+        {inbox.enabled && !denied && !local && <Button appearance="warm" variant="secondary"
+          title={normalSession===inboxSessionKey?'Đóng nhóm sửa chữa':'Nhóm sửa chữa'}
+          onPress={()=>setNormalSession(normalSession===inboxSessionKey?undefined:inboxSessionKey)}/>}
+        {normalSession===inboxSessionKey && inbox.enabled && !denied && !local && inCurrentSession() && (() => {
+          const owner=currentQueueIdentity();
+          if (!owner || owner.role!=='REPAIR_CREW') return null;
+          const {CrewNormalDispatch}=require('../../src/components/crew/CrewNormalDispatch') as typeof import('../../src/components/crew/CrewNormalDispatch');
+          return <CrewNormalDispatch key={inboxSessionKey} owner={owner}/>;
+        })()}
         {waiting.length > 0 ? <Pressable accessibilityRole="button" accessibilityLabel="Xem việc chờ nhận"
           accessibilityState={{ expanded: receivingOpen }} onPress={() => setReceivingOpen(true)} style={v2.intake}>
           <View style={v2.intakeIcon}><MaterialIcons name="inbox" size={22} color={colors.accentText} /></View>
@@ -774,47 +715,38 @@ export default function CrewTasksScreen() {
             return <Pressable key={item.key} accessibilityRole="tab" accessibilityLabel={item.label}
               accessibilityState={{ selected }} accessibilityValue={{ text: count === '—' ? 'Chưa có số lượng' : count + ' nhiệm vụ' }}
               android_ripple={ripple} style={[v2.tab, selected && v2.tabActive]}
-              onPress={() => { setSegment(item.key); if (item.key !== 'active') setStatusFilter('ALL'); }}>
+              onPress={() => {
+                setSegment(item.key);
+                if (item.key !== 'active') setStatusFilter('ALL');
+                if (item.key !== 'other' && acceptance === 'REJECTED') setAcceptance('ALL');
+              }}>
               <Text style={[typography.labelLg, v2.tabText, selected && v2.tabTextActive]}>{item.label}</Text>
             </Pressable>;
           })}
         </View>
-        {(showingCompleted || filtersApplied || inbox.stale) && <Text style={[typography.caption, v2.summaryCaption]}>
-          {showingCompleted ? 'Lịch sử từ nhiệm vụ đã lưu trên thiết bị này' : 'Đã tải theo bộ lọc'}
-          {loadedTime === '—' ? (showingCompleted ? '' : ' · Chưa có thời gian tải') : ' · Tải lúc ' + loadedTime}
+        {!listError && (showingCompleted || filtersApplied) && <Text style={[typography.caption, v2.summaryCaption]}>
+          {showingCompleted ? 'Nhiệm vụ hoàn thành từ máy chủ' : 'Đã tải theo bộ lọc'}
+          {loadedTime === '—' ? '' : ' · Tải lúc ' + loadedTime}
         </Text>}
         {validationMessage ? <Text accessibilityLiveRegion="polite" style={[typography.bodyMd, { color: colors.error }]}>{validationMessage}</Text> : null}
       </View>
+      {local && <Text style={[typography.bodyMd, v2.notice]}>{listQuery.isPending ? 'Đang cập nhật phân công' :
+        'Đang ngoại tuyến · hiển thị nhiệm vụ đã tải trên thiết bị'}</Text>}
       {acceptance === 'REJECTED' ? <Text style={[typography.bodyMd, v2.notice]}>Lịch sử phân công đã từ chối</Text> : null}
-      {showingCompleted || searchPending ? null : usingOfflineFallback ? <View style={styles.inboxNotice}>
-        <View style={styles.inboxNoticeMessage}>
-          <MaterialIcons name={awaitingFirstInbox ? 'cloud-download' : 'cloud-off'} size={20} color={colors.secondary} />
-          <Text style={[typography.bodyMd, styles.inboxNoticeText]} accessibilityLiveRegion="polite">
-            {awaitingFirstInbox ? 'Đang cập nhật phân công · hiển thị nhiệm vụ đã tải trên thiết bị.'
-              : crewLocalReadUnavailable(inbox.query.error) ? 'Đang ngoại tuyến · hiển thị nhiệm vụ đã tải trên thiết bị.'
-                : 'Chưa cập nhật được phân công · hiển thị nhiệm vụ đã tải trên thiết bị.'}
-          </Text>
-        </View>
-        <CrewPressable accessibilityRole="button" accessibilityLabel="Thử lại"
-          accessibilityState={{ busy: !!inbox.query.isFetching, disabled: refreshDisabled }}
-          disabled={refreshDisabled} style={styles.inboxRetry} onPress={refresh}>
-          {inbox.query.isFetching ? <ActivityIndicator color={colors.secondary} /> : <MaterialIcons name="refresh" size={20} color={colors.secondary} />}
-          <Text style={[typography.labelSm, styles.inboxNoticeText]}>{inbox.query.isFetching ? 'Đang tải…' : 'Thử lại'}</Text>
-        </CrewPressable>
-      </View> : inbox.stale || (inbox.error && list.length > 0) ? renderCrewInboxNotice(inbox) : null}
       {searchPending || (!validationMessage && listPending) ? <View accessibilityLabel="Đang tải nhiệm vụ" accessibilityState={{ busy: true }}>
         {[0, 1, 2].map(index => <View key={index} style={v2.skeletonRow} importantForAccessibility="no-hide-descendants">
           {[38, 88, 65, 76, 45].map((width, line) => <View key={line} style={[v2.skeletonLine, { width: `${width}%` }]} />)}
         </View>)}
-      </View> : validationMessage ? null : listError && !usingOfflineFallback && !list.length ? <EmptyState icon="error-outline" title="Lỗi tải danh sách nhiệm vụ" message={listError} actionLabel="Thử lại" onAction={refresh} />
+      </View> : validationMessage ? null : listError ? <EmptyState icon="error-outline" title="Lỗi tải danh sách nhiệm vụ" message={listError} actionLabel="Thử lại" onAction={refresh} />
         : !list.length ? <EmptyState icon="check-circle"
           title={showingCompleted ? 'Chưa thấy công việc đã hoàn thành' : 'Không có công việc trong bộ lọc này'}
-          message={showingCompleted ? (completed.hasNextPage ? 'Tải thêm để kiểm tra các hồ sơ còn lại trên thiết bị.' : 'Không có hồ sơ đã lưu phù hợp với tìm kiếm hoặc bộ lọc.') : 'Chuyển sang bộ lọc khác để xem danh sách công việc.'} />
+          message={listQuery.hasNextPage ? 'Tải thêm để xem các nhiệm vụ ở trang tiếp theo.' : 'Chưa có nhiệm vụ phù hợp với tìm kiếm hoặc bộ lọc.'} />
         : groups.map(group => <View key={group.label}>
           <View style={v2.groupHeading}><Text style={[typography.titleMd, v2.groupTitle, group.label === "Quá hạn" && v2.dueTextUrgent]}>{group.label}</Text><View style={v2.groupCount}><Text style={[typography.labelSm, v2.codeText]}>{group.tasks.length}</Text></View></View>
           {group.tasks.map(task => {
             const kind = crewTaskKindPresentation(task);
-            const taskCode = readPm13Code(task.wo_code);
+            const taskCode = readCrewTaskCode(task.wo_code);
+            const taskCodeLabel = taskCode ? displayCode(taskCode, { prefix: 'FIELD' }) : null;
             const scopeLabel = crewTaskScopeLabel(task);
             const showKind = kind.label !== kind.title;
             const dueLabel = Number.isFinite(crewDueTime(task.due_label)) ? crewDateTime(task.due_label) : null;
@@ -833,7 +765,7 @@ export default function CrewTasksScreen() {
                   Clipboard.setString(taskCode);
                   AccessibilityInfo.announceForAccessibility('Đã sao chép mã nhiệm vụ');
                 }}>
-                <Text style={[typography.labelSm, v2.codeText]}>{taskCode}</Text>
+                <Text style={[typography.labelSm, v2.codeText]}>{taskCodeLabel}</Text>
               </Pressable> : <View style={v2.copyCode}>
                 <Text style={[typography.labelSm, v2.codeText]}>{crewTaskDisplayCode(task)}</Text>
               </View>}
@@ -861,7 +793,7 @@ export default function CrewTasksScreen() {
               <View style={v2.taskMetadata}>
               {scopeLabel ? <Text style={[typography.caption, v2.acceptance]}>{scopeLabel}</Text> : null}
               {task.isHistory ? <Text style={[typography.bodyMd, v2.muted]}>Lịch sử từ chối. Không mở hồ sơ hiện hành.</Text> : !crewAssignmentCanOpen(task) ? <Text style={[typography.bodyMd, v2.muted]}>Thiếu dự án hoặc phiên bản; chưa thể mở nhiệm vụ.</Text> : null}
-              {task.defect_type_code || (task.batch_size ?? 0) > 1 || task.rawMode === 'NORMAL' ? <Text style={[typography.caption, v2.acceptance]}>{[task.defect_type_code ? defectTypeLabel(task.defect_type_code) : null, (task.batch_size ?? 0) > 1 ? `Đợt gom ${task.batch_size} vị trí` : null, task.rawMode === 'NORMAL' ? 'Sau sửa' : null].filter(Boolean).join(' · ')}</Text> : null}
+              {task.defect_type_code || (task.batch_size ?? 0) > 1 ? <Text style={[typography.caption, v2.acceptance]}>{[task.defect_type_code ? defectTypeLabel(task.defect_type_code) : null, (task.batch_size ?? 0) > 1 ? `Đợt gom ${task.batch_size} vị trí` : null].filter(Boolean).join(' · ')}</Text> : null}
               </View>
               <View style={v2.taskCardFooter}>
                 <View style={v2.footerLeftMeta}>{eventLabel ? <Text style={[typography.caption, v2.acceptance]}>{eventLabel}</Text> : null}{task.distance_label && task.distance_label !== '—' ? <Text style={[typography.caption, v2.dueText]}>{task.distance_label}</Text> : null}</View>
@@ -875,15 +807,20 @@ export default function CrewTasksScreen() {
       {!searchPending && !validationMessage && listQuery.hasNextPage && !listError ? <View style={styles.listMore}><Button appearance="warm" variant="secondary" title="Tải thêm" loading={listQuery.isFetchingNextPage} disabled={listQuery.isFetching}
         onPress={() => { if (canUseSearchResults()) void listQuery.fetchNextPage({ cancelRefetch: false }); }} /></View> : null}
     </SafeAreaScreen>
-    {selectedDetail && selectedDetail.sessionKey === inboxSessionKey && inbox.enabled &&
-      (showingCompleted ? !completedError && completedVisit !== null : !inboxDeniesSavedTasks) ? (() => {
-      const { CrewR4TaskWorkflowPanel } = require('../../src/components/crew/CrewR4TaskWorkflowPanel') as typeof import('../../src/components/crew/CrewR4TaskWorkflowPanel');
-      return <CrewR4TaskWorkflowPanel projectId={selectedDetail.projectId} taskId={selectedDetail.id}
-        presentation="sheet" reduceMotion={reduceMotion} onClose={closeTaskSheet} />;
+    {selectedDetail && selectedDetail.sessionKey === inboxSessionKey && inbox.enabled && !listError &&
+      list.some(t => t.id === selectedDetail.id && t.projectId === selectedDetail.projectId && t.assignmentId === selectedDetail.assignmentId) ? (() => {
+      if (local) {
+        const { CrewR4TaskWorkflowPanel } = require('../../src/components/crew/CrewR4TaskWorkflowPanel') as typeof import('../../src/components/crew/CrewR4TaskWorkflowPanel');
+        return <CrewR4TaskWorkflowPanel projectId={selectedDetail.projectId} taskId={selectedDetail.id}
+          presentation="sheet" reduceMotion={reduceMotion} onClose={() => { closeTaskSheet(); setDownloadRevision(n => n + 1); }} />;
+      }
+      const { CrewInspectionTaskReadPanel } = require('../../src/components/crew/CrewR4TaskWorkflowPanel') as typeof import('../../src/components/crew/CrewR4TaskWorkflowPanel');
+      return <CrewInspectionTaskReadPanel projectId={selectedDetail.projectId} taskId={selectedDetail.id}
+        assignmentId={selectedDetail.assignmentId} presentation="sheet" reduceMotion={reduceMotion} onClose={closeTaskSheet} />;
     })() : receivingOpen ? <Modal visible transparent animationType={reduceMotion ? 'none' : 'slide'} onRequestClose={closeTaskSheet}>
       <View style={v2.modalRoot}>
         <Pressable style={StyleSheet.absoluteFill} accessible={false} onPress={closeTaskSheet} />
-        <CrewReceivingChoices tasks={waiting} hasMore={!!inbox.query.hasNextPage} loading={!!inbox.query.isPending}
+        <CrewReceivingChoices readOnly tasks={waiting} hasMore={!!inbox.query.hasNextPage} loading={!!inbox.query.isPending}
           unavailable={!!inbox.error} onClose={closeTaskSheet}
           onSelect={openTask} />
       </View>
@@ -910,14 +847,16 @@ export default function CrewTasksScreen() {
                     setSegment('active');
                   } else {
                     setAcceptance(item.key);
-                    if (item.key === 'REJECTED') setSegment('other');
+                    if (item.key === 'REJECTED') { setSegment('other'); setKindFilter('ALL'); }
                     if (item.key === 'PENDING') setSegment('active');
                     setStatusFilter('ALL');
                   }
                 }} style={[v2.chip, selected && v2.chipSelected]}><Text style={[typography.bodyMd, v2.chipText, selected && v2.chipTextSelected]}>{item.label}</Text></Pressable>;
             })}</View>
-            <Text style={[typography.titleMd, v2.filterHeading]}>Loại công việc</Text>
-            {renderCrewTaskKindFilters(kindFilter, setKindFilter)}
+            {acceptance !== 'REJECTED' ? <>
+              <Text style={[typography.titleMd, v2.filterHeading]}>Loại công việc</Text>
+              {renderCrewTaskKindFilters(kindFilter, setKindFilter, INSPECTION_MODE_FILTERS)}
+            </> : null}
           </ScrollView>
           <View style={v2.sheetActions}>
             <Pressable accessibilityRole="button" accessibilityLabel="Xóa lọc" android_ripple={ripple} style={[v2.sheetButton, v2.resetButton]} onPress={() => { setAcceptance('ALL'); setKindFilter('ALL'); setStatusFilter('ALL'); }}><Text style={[typography.labelLg, v2.chipText]}>Xóa lọc</Text></Pressable>

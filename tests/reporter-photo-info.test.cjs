@@ -40,7 +40,7 @@ test('gallery binds preview and metadata to the same item, preserving two column
 });
 test('detail groups evidence by supplement identity without losing orphan records',()=>{
  const report={id:'r',evidence:[{id:'original'},{id:'s-photo',supplementId:'s1'},{id:'orphan',supplementId:'missing'}],supplements:[{id:'s1',description:'Extra'}],publicUpdates:[]};
- const s=screen('app/(reporter)/report-detail.tsx',{modules:{'../../src/components/Card':{Card:'Card'},'../../src/api/authApi':{passwordSessionIdentity:()=> 'owner'},'@tanstack/react-query':{useQuery:()=>({data:{report},refetch(){}})}}});s.h.login();s.render();
+ const s=screen('app/(reporter)/report-detail.tsx',{params:{reportId:report.id},modules:{'../../src/components/Card':{Card:'Card'},'../../src/api/authApi':{passwordSessionIdentity:()=> 'owner'},'@tanstack/react-query':{useQuery:()=>({data:{report,etag:'"v1"'},refetch(){}})}}});s.h.login();s.render();
  const galleries=s.nodes().filter(n=>n.type?.name==='EvidenceGallery');assert.equal(galleries.length,2);
  assert.deepEqual(galleries.map(n=>Array.from(n.props.items,e=>e.id)),[['original','orphan'],['s-photo']]);
  assert.doesNotMatch(text(s),/Vị trí & thông tin ảnh/);s.unmount();

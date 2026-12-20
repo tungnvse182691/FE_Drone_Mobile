@@ -12,10 +12,9 @@ import { crewTaskKindPresentation, crewTaskScopeLabel } from '../../src/componen
 import { CrewTaskStatus } from '../../src/components/CrewTaskStatus';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { crewAdaptiveLayout } from '../../src/components/crew/crewAdaptiveLayout';
-import { useAuthStore } from '../../src/store/auth';
-import { crewTaskDisplayCode, readPm13Code } from '../../src/utils/display-code';
+import { crewTaskDisplayCode, displayCode, readCrewTaskCode } from '../../src/utils/display-code';
 import { DisplayCodeText } from '../../src/components/DisplayCodeText';
-import { useCrewInbox, CrewInboxState, CrewReceivingChoices, crewStatusLabel, crewDateTime } from './tasks';
+import { useCrewIdentity, useCrewInspectionInbox, CrewInboxState, CrewReceivingChoices, crewStatusLabel, crewDateTime } from './tasks';
 import { crewAssignmentCanOpen, crewTaskIsComplete, type CrewTask } from '../../src/api/crewApi';
 import { crewTaskLocationLabel } from '../../src/utils/crew-task-location';
 import { CREW_NOTIFICATIONS } from '../../src/constants/routes';
@@ -58,8 +57,9 @@ function normalizeName(raw: string | undefined, fallback: string): string {
 
 export default function CrewHomeScreen() {
   const router = useRouter();
-  const user = useAuthStore((state) => state.user);
-  const inbox = useCrewInbox();
+  const identity = useCrewIdentity();
+  const { user } = identity;
+  const inbox = useCrewInspectionInbox(identity);
   const { width, fontScale } = useWindowDimensions();
   const { inset } = crewAdaptiveLayout(width, fontScale);
   const dark = useColorScheme?.() === 'dark';
@@ -74,13 +74,20 @@ export default function CrewHomeScreen() {
   const stacked = width / fontScale < 260;
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
   const [weekOffset, setWeekOffset] = useState(0);
-  const [selectedDetail, setSelectedDetail] = useState<{ id: string; projectId: string } | null>(null);
+  const [selectedDetail, setSelectedDetail] = useState<{ id: string; projectId: string; assignmentId: string; sessionKey: string } | null>(null);
   const [reduceMotion, setReduceMotion] = useState(true);
-  const [receivingOpen, setReceivingOpen] = useState(false);
-  const closeTaskSheet = () => { setSelectedDetail(null); setReceivingOpen(false); };
+  const [receivingSession, setReceivingSession] = useState<string | null>(null);
+  const canReadInbox = inbox.enabled && !inbox.error && inbox.inCurrentSession();
+  const receivingOpen = canReadInbox && receivingSession === inbox.sessionKey;
+  const closeTaskSheet = () => { setSelectedDetail(null); setReceivingSession(null); };
   const openTask = (task: CrewTask) => {
-    setSelectedDetail({ id: task.id, projectId: task.projectId });
+    if (!canReadInbox || !inbox.inCurrentSession() || !crewAssignmentCanOpen(task) || !task.assignmentId) return;
+    setSelectedDetail({ id: task.id, projectId: task.projectId, assignmentId: task.assignmentId, sessionKey: inbox.sessionKey });
   };
+  useEffect(() => {
+    setSelectedDetail(null);
+    setReceivingSession(null);
+  }, [inbox.sessionKey]);
 
   useEffect(() => {
     let active = true;
@@ -101,7 +108,7 @@ export default function CrewHomeScreen() {
     !t.isHistory && !['DECLINED', 'REJECTED', 'CANCELLED', 'EXPIRED', 'AWAITING_REPLACEMENT'].includes(t.status.toUpperCase())
   ), [inbox.tasks]);
   const openTasks = useMemo(() => allTasks.filter((t) => !crewTaskIsComplete(t)), [allTasks]);
-  // M01 is a loaded inbox. A submission is not a final review decision.
+  // Counts describe only the assignments loaded from API-037.
   const submittedTasks = useMemo(() => allTasks.filter(t =>
     t.status.toUpperCase() === 'SUBMITTED' || crewTaskIsComplete(t)
   ), [allTasks]);
@@ -299,8 +306,9 @@ export default function CrewHomeScreen() {
           <View testID="crew-home-actions" style={[styles.quickLinksRow, stacked && styles.stack]}>
             <CrewPressable
               style={({ pressed }) => [styles.quickLink, styles.quickLinkPrimary, pressed && styles.pressed]}
-              onPress={() => setReceivingOpen(true)}
-              accessibilityState={{ selected: receivingOpen, expanded: receivingOpen }}
+              onPress={() => { if (canReadInbox && inbox.inCurrentSession()) setReceivingSession(inbox.sessionKey); }}
+              disabled={!canReadInbox}
+              accessibilityState={{ selected: receivingOpen, expanded: receivingOpen, disabled: !canReadInbox }}
               accessibilityRole="button"
               accessibilityLabel="Nhận việc"
             >
@@ -374,7 +382,7 @@ export default function CrewHomeScreen() {
                 const kind = crewTaskKindPresentation(task);
                 const scopeLabel = crewTaskScopeLabel(task);
                 const canOpen = crewAssignmentCanOpen(task);
-                const taskCode = readPm13Code(task.wo_code);
+                const taskCode = readCrewTaskCode(task.wo_code);
                 return (
                   <CrewHomeTaskPressable
                     key={task.assignmentId || task.id}
@@ -397,7 +405,7 @@ export default function CrewHomeScreen() {
                       <View style={styles.taskInfo}>
                         <View style={styles.taskIdentity}>
                           {taskCode
-                            ? <DisplayCodeText value={taskCode} label={taskCode} style={[typography.labelSm, styles.woCodeText]} />
+                            ? <DisplayCodeText value={taskCode} label={displayCode(taskCode, { prefix: 'FIELD' })} style={[typography.labelSm, styles.woCodeText]} />
                             : <Text style={[typography.labelSm, styles.woCodeText]}>{crewTaskDisplayCode(task)}</Text>}
                           <CrewTaskStatus status={task.status} label={crewStatusLabel(task.status)} />
                         </View>
@@ -429,9 +437,9 @@ export default function CrewHomeScreen() {
         </View>
       </SafeAreaScreen>
 
-      {selectedDetail ? (() => {
-        const { CrewR4TaskWorkflowPanel } = require('../../src/components/crew/CrewR4TaskWorkflowPanel') as typeof import('../../src/components/crew/CrewR4TaskWorkflowPanel');
-        return <CrewR4TaskWorkflowPanel projectId={selectedDetail.projectId} taskId={selectedDetail.id}
+      {selectedDetail && selectedDetail.sessionKey === inbox.sessionKey && canReadInbox ? (() => {
+        const { CrewInspectionTaskReadPanel } = require('../../src/components/crew/CrewR4TaskWorkflowPanel') as typeof import('../../src/components/crew/CrewR4TaskWorkflowPanel');
+        return <CrewInspectionTaskReadPanel projectId={selectedDetail.projectId} taskId={selectedDetail.id} assignmentId={selectedDetail.assignmentId}
           presentation="sheet" reduceMotion={reduceMotion} onClose={closeTaskSheet} />;
       })() : receivingOpen ? (
         <Modal
@@ -446,7 +454,7 @@ export default function CrewHomeScreen() {
               accessible={false}
               onPress={closeTaskSheet}
             />
-            <CrewReceivingChoices tasks={lists.offered} hasMore={!!inbox.query.hasNextPage} loading={!!inbox.query.isPending}
+            <CrewReceivingChoices readOnly tasks={lists.offered} hasMore={!!inbox.query.hasNextPage} loading={!!inbox.query.isPending}
               unavailable={!!inbox.error} onClose={closeTaskSheet}
               onSelect={openTask} />
           </View>

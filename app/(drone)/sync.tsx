@@ -14,16 +14,13 @@ import { currentQueueIdentity, sameQueueIdentity, createQueueReader, queueChecks
 import { useAuthStore } from '../../src/store/auth';
 import { LocalState } from '../../src/types/enums';
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
-import { listDroneB6RecoveryItems, type DroneB6RecoveryItem } from '../../src/api/droneB6Journal';
-import { droneB6MissionKey, listDroneMissionsM15 } from '../../src/api/droneB6Api';
+import { listSurveyRecovery, type SurveyRecoveryItem } from '../../src/api/droneSurveyDataset';
 import { DRONE_REQUEST_DETAIL } from '../../src/constants/routes';
-import { readPm13Code } from '../../src/utils/display-code';
 
-const RECOVERY_LABELS: Record<DroneB6RecoveryItem['state'], string> = {
-  ATTACH_PENDING: 'Chờ đối soát việc gắn clip',
-  COMPLETE_PENDING: 'Cần kiểm tra trạng thái xác minh',
-  TRANSFER_COMPLETE: 'Có kết quả hoàn tất tải, cần kiểm tra chặng',
-  TRANSFER_SAVED: 'Có tiến trình tải đã lưu',
+const RECOVERY_LABELS: Record<SurveyRecoveryItem['state'], string> = {
+  UNKNOWN_OUTCOME: 'Cần đối soát lần nộp dữ liệu',
+  REJECTED: 'Cần kiểm tra lại dữ liệu đã nộp',
+  UPLOAD: 'Có tiến trình tải đã lưu',
 };
 
 /** Map `LocalState` → nhãn tiếng Việt + nhóm hiển thị. Không suy diễn trạng thái từ timer. */
@@ -126,8 +123,7 @@ function DroneSyncContent({ identity }: { identity: QueueIdentity }) {
   const [queueTab, setQueueTab] = useState<'pending' | 'completed'>('pending');
   const [legacyExpanded, setLegacyExpanded] = useState(false);
   const [outboxRows, setOutboxRows] = useState<OutboxItem[]>([]);
-  const [recoveryItems, setRecoveryItems] = useState<DroneB6RecoveryItem[]>([]);
-  const [missionCodes, setMissionCodes] = useState<Map<string, string>>(() => new Map());
+  const [recoveryItems, setRecoveryItems] = useState<SurveyRecoveryItem[]>([]);
   const [recoveryReadFailed, setRecoveryReadFailed] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [queueState, setQueueState] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -173,9 +169,9 @@ function DroneSyncContent({ identity }: { identity: QueueIdentity }) {
   const reload = useCallback(async (database: SQLite.SQLiteDatabase | null = db) => {
     const isCurrent = scope.capture();
     if (!database || !isCurrent()) return false;
-    const [history, recovery] = await Promise.allSettled([reader.read(database), listDroneB6RecoveryItems(database)]);
+    const [history, recovery] = await Promise.allSettled([reader.read(database), listSurveyRecovery(scope.key, isCurrent)]);
     if (!active() || !isCurrent()) return false;
-    if (recovery.status === 'fulfilled') setRecoveryItems(recovery.value);
+    setRecoveryItems(recovery.status === 'fulfilled' ? recovery.value : []);
     setRecoveryReadFailed(recovery.status === 'rejected');
     if (history.status === 'fulfilled' && history.value) {
       setOutboxRows(history.value);
@@ -184,31 +180,9 @@ function DroneSyncContent({ identity }: { identity: QueueIdentity }) {
     }
     setQueueState('error');
     return false;
-  }, [db, reader, scope.capture]);
+  }, [db, reader, scope.capture, scope.key]);
 
   useFocusEffect(useCallback(() => { if (db) void reload(); }, [reload, db]));
-
-  const hasRecoveryItems = recoveryItems.length > 0;
-  useFocusEffect(useCallback(() => {
-    setMissionCodes(new Map());
-    const isCurrent = scope.capture();
-    if (!hasRecoveryItems || !isCurrent() || !sameQueueIdentity(identity)) return;
-    let cancelled = false;
-    // Keep offline recovery usable even when the mission is outside this page.
-    void listDroneMissionsM15(undefined, 100).then(({ items }) => {
-      if (cancelled || !isCurrent() || !sameQueueIdentity(identity)) return;
-      const codes = new Map<string, string>();
-      for (const item of items) {
-        const code = readPm13Code(item.missionCode);
-        if (code && typeof item.projectId === 'string' && typeof item.missionId === 'string') {
-          codes.set(droneB6MissionKey(item.projectId, item.missionId), code);
-        }
-      }
-      setMissionCodes(codes);
-    }).catch(() => { /* The local queue does not depend on M15. */ });
-    return () => { cancelled = true; };
-  }, [hasRecoveryItems, identity, scope.capture]));
-  const isCurrentRecoveryScope = scope.capture();
 
   const pendingQueue = useMemo(
     () => outboxRows.filter((row) => row.status !== LocalState.ACKED).map(describeItem),
@@ -283,14 +257,14 @@ function DroneSyncContent({ identity }: { identity: QueueIdentity }) {
     : isInitialLoading
       ? 'Đang đọc hàng đợi…'
       : pendingCount > 0
-        ? `${pendingCount} clip chờ xử lý`
+        ? `${pendingCount} chuyến bay chờ xử lý`
         : 'Hàng đợi trống';
 
   const overviewNote = hasReadError
     ? 'Dữ liệu và tệp video trên thiết bị vẫn được giữ nguyên. Bấm làm mới để đọc lại.'
     : pendingCount > 0
-      ? 'Tách riêng trạng thái tải tệp, tiếp nhận clip và kết quả độ phủ. Chọn chặng bên dưới để tiếp tục.'
-      : 'Chọn chặng cần nộp trong Khảo sát để tải video MP4 gốc. Làm mới chỉ đọc dữ liệu trên thiết bị, không gửi lên máy chủ.';
+      ? 'Chọn chuyến bay bên dưới để tiếp tục.'
+      : 'Chọn chuyến bay trong Khảo sát để tải video MP4 gốc. Làm mới chỉ đọc dữ liệu trên thiết bị, không gửi lên máy chủ.';
 
   return (
     <SafeAreaScreen
@@ -356,7 +330,7 @@ function DroneSyncContent({ identity }: { identity: QueueIdentity }) {
 
         <Text style={styles.overviewHint}>{overviewNote}</Text>
 
-        {/* Entry 1: B6 Clip Queue */}
+        {/* Entry 1: Survey V2 */}
         <View style={styles.entryBlock}>
           <View style={styles.syncEntryRow}>
             <View style={[styles.entryGlyph, styles.entryGlyphAccent]}>
@@ -366,9 +340,9 @@ function DroneSyncContent({ identity }: { identity: QueueIdentity }) {
               <Text style={styles.entryTitle}>Hàng đợi clip</Text>
               <Text style={styles.entrySub}>
                 {recoveryReadFailed
-                  ? 'Chưa đọc được tiến trình clip B6 trên thiết bị'
+                  ? 'Chưa đọc được tiến trình clip đã lưu trên thiết bị'
                   : pendingCount > 0
-                    ? `${pendingCount} chặng có tiến trình đã lưu trên máy`
+                    ? `${pendingCount} chuyến bay có tiến trình đã lưu trên máy`
                     : 'Chưa có clip cần tiếp tục trên thiết bị này'}
               </Text>
             </View>
@@ -377,39 +351,25 @@ function DroneSyncContent({ identity }: { identity: QueueIdentity }) {
 
           {recoveryItems.length > 0 ? (
             <View style={styles.recoveryList}>
-              {recoveryItems.map((item) => (
+              {recoveryItems.map((item, index) => (
                 <Pressable
-                  key={`${item.projectId}:${item.missionId}:${item.legId}`}
-                  style={({ pressed }) => [styles.recoveryItem, pressed && styles.recoveryItemPressed]}
+                  key={item.projectId + ':' + item.taskId}
                   accessibilityRole="button"
                   onPress={() => {
-                    if (active() && isCurrentRecoveryScope()) {
-                      router.push({
-                        pathname: DRONE_REQUEST_DETAIL,
-                        params: {
-                          projectId: item.projectId,
-                          missionId: item.missionId,
-                          recoveryLegId: item.legId,
-                        },
-                      });
-                    }
+                    if (active() && scope.capture()()) router.push({ pathname: DRONE_REQUEST_DETAIL,
+                      params: { projectId: item.projectId, surveyTaskId: item.taskId } });
                   }}
+                  style={styles.recoveryItem}
                 >
                   <View style={styles.recoveryIconWrap}>
                     <MaterialIcons name="videocam" size={20} color={colors.accentText} />
                   </View>
                   <View style={styles.entryGrow}>
                     <Text style={styles.recoveryCode}>
-                      {(isCurrentRecoveryScope() && missionCodes.get(droneB6MissionKey(item.projectId, item.missionId))) || 'Chuyến bay khảo sát'}
+                      Chuyến bay đã lưu · {index + 1}
                     </Text>
                     <Text style={styles.recoveryState}>{RECOVERY_LABELS[item.state]}</Text>
-                    {'fileName' in item ? (
-                      <Text numberOfLines={2} ellipsizeMode="middle" style={styles.recoveryMeta}>
-                        {item.fileName} · {item.parts} phần đã ghi nhận
-                      </Text>
-                    ) : null}
                   </View>
-                  <MaterialIcons name="chevron-right" size={20} color={colors.muted} />
                 </Pressable>
               ))}
             </View>
@@ -418,7 +378,7 @@ function DroneSyncContent({ identity }: { identity: QueueIdentity }) {
 
         {/* Entry 2: Open Survey Missions */}
         <Pressable
-          testID="b6-sync-open-survey"
+          testID="survey-sync-open-tasks"
           accessibilityRole="button"
           onPress={() => router.push({ pathname: '/(drone)/requests' })}
           style={({ pressed }) => [styles.syncEntryRow, styles.entryPressable, pressed && styles.entryPressed]}
@@ -428,7 +388,7 @@ function DroneSyncContent({ identity }: { identity: QueueIdentity }) {
           </View>
           <View style={styles.entryGrow}>
             <Text style={styles.entryTitle}>Chuyến khảo sát</Text>
-            <Text style={styles.entrySub}>Mở danh sách để chọn chặng cần nộp clip</Text>
+            <Text style={styles.entrySub}>Mở danh sách nhiệm vụ khảo sát</Text>
           </View>
           <MaterialIcons name="chevron-right" size={20} color={colors.muted} />
         </Pressable>
@@ -623,7 +583,7 @@ const styles = StyleSheet.create({
   syncIntroBody: {
     flex: 1,
     minWidth: 0,
-    gap: 6,
+    gap: 9,
   },
   statusChip: {
     alignSelf: 'flex-start',
@@ -643,6 +603,7 @@ const styles = StyleSheet.create({
     ...typography.titleLg,
     color: colors.neutral,
     letterSpacing: -0.4,
+    flexShrink: 1,
   },
   refreshIconBtn: {
     width: 48,
@@ -733,10 +694,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.shell,
     borderWidth: 1,
     borderColor: colors.border,
-  },
-  recoveryItemPressed: {
-    backgroundColor: colors.surfaceHover,
-    borderColor: colors.accentBorder,
   },
   recoveryIconWrap: {
     width: 40,
