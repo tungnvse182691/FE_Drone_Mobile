@@ -180,7 +180,7 @@ const styles = StyleSheet.create({
   compactMetricNumber: { fontSize: 24, lineHeight: 30 },
   compactMetricLabel: { fontSize: 11, lineHeight: 16 },
   overview: { marginHorizontal: 16, marginTop: 16, marginBottom: 16, gap: 8 },
-  greetingHeader: { gap: 4, padding: 16, paddingTop: 24, minHeight: 160 },
+  greetingHeader: { gap: 4, padding: 16, paddingTop: 20, minHeight: 132 },
   greetingName: { ...typography.headlineLg, color: reporterTerrain.onHeader },
   greetingMeta: { ...typography.caption, lineHeight: 20, color: reporterTerrain.onHeaderMuted },
   metricTopRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },

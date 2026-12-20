@@ -63,7 +63,7 @@ export default function CrewHomeScreen() {
     <View style={styles.screen}>
       <SafeAreaScreen appearance="crew" scroll contentContainerStyle={styles.scrollContent}>
         <ImageBackground testID="crew-home-terrain-hero" source={require('../../assets/reporter/terrain-road.png')} resizeMode="cover"
-          style={[styles.heroImage, { minHeight: compact ? 224 : Math.max(240, Math.min(width * 0.66, 320)) }]} imageStyle={styles.heroImageRadius}>
+          style={[styles.heroImage, { minHeight: compact ? 184 : Math.max(196, Math.min(width * 0.50, 228)) }]} imageStyle={styles.heroImageRadius}>
         <View style={styles.heroScrim}>
         <AppHeader subtitle="Đội sửa chữa" variant="crewHero" />
         <View style={[styles.heroSection, compact && styles.compactHeroSection]}>
@@ -283,7 +283,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: spacing.screenMargin,
     paddingTop: spacing.lg,
-    paddingBottom: spacing.xl,
+    paddingBottom: spacing.lg,
   },
   heroTextCol: {
     minWidth: 0,

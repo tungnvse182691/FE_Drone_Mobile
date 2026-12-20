@@ -69,7 +69,7 @@ export default function ReporterHomeScreen() {
   return (
     <ProviderInsetScreens>
     <SafeAreaScreen appearance="reporter" scroll contentContainerStyle={styles.homeScroll}>
-      <ImageBackground source={require('../../assets/reporter/terrain-road.png')} resizeMode="cover" style={styles.hero}>
+      <ImageBackground testID="reporter-home-terrain-hero" source={require('../../assets/reporter/terrain-road.png')} resizeMode="cover" style={styles.hero} imageStyle={styles.heroImage}>
         <ReporterHeader title="Cổng phản ánh dân sinh" variant="hero" rightAction={
           <Pressable onPress={() => router.push(REPORTER_PROFILE)}
             style={({ pressed }) => [styles.profileBtn, pressed && styles.profileBtnPressed]}
@@ -265,9 +265,10 @@ function formatDate(iso: string) {
 
 const styles = StyleSheet.create({
   homeScroll: { backgroundColor: reporterTerrain.header, padding: 0, paddingBottom: 0, flexGrow: 1 },
-  hero: { backgroundColor: reporterTerrain.header },
-  heroContent: { paddingHorizontal: spacing.md, paddingBottom: spacing.lg, gap: spacing.lg },
-  heroTitle: { ...typography.headlineLg, fontSize: 32, lineHeight: 42, color: reporterTerrain.onHeader, paddingTop: spacing.md, paddingBottom: spacing.lg },
+  hero: { backgroundColor: reporterTerrain.header, minHeight: 224, maxHeight: 276, overflow: 'hidden' },
+  heroImage: { opacity: 0.88 },
+  heroContent: { paddingHorizontal: spacing.md, paddingBottom: spacing.md, gap: spacing.md },
+  heroTitle: { ...typography.headlineLg, fontSize: 30, lineHeight: 38, color: reporterTerrain.onHeader, paddingTop: spacing.sm, paddingBottom: spacing.md },
   homeBody: { flexGrow: 1, backgroundColor: colors.background, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, padding: spacing.md, paddingTop: spacing.lg, paddingBottom: spacing.lg },
   profileBtn: {
     width: 48,
