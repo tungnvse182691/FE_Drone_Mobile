@@ -1,261 +1,145 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useRef, useState } from 'react';
+import { ActivityIndicator, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter, useLocalSearchParams } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
-import {
-  getDroneMissionCoverageM19,
-  getDroneMissionDetailM16,
-  type DroneMissionCoverageM19,
-  type DroneMissionDetailM16,
-} from '../../src/api/droneB6Api';
-import {
-  buildDroneMapFallbackSummary,
-  buildDroneTwoEdgeGeometry,
-  buildLegNavigationTarget,
-  droneB6StripLabel,
-} from '../../src/api/droneB6Geometry';
+import { readSurveyMap } from '../../src/api/droneSurveyResources';
+import { useAuthStore } from '../../src/store/auth';
 import { RoadGuardMapLibre } from '../../src/components/map/RoadGuardMapLibre';
 import { EmptyState } from '../../src/components/EmptyState';
 import { warmColors as colors, warmTypography as typography } from '../../src/design-tokens';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 
+type MapData = Awaited<ReturnType<typeof readSurveyMap>>;
+
 export default function DroneSurveyMapScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ projectId?: string; missionId?: string; legId?: string }>();
-  const hasMission = typeof params.projectId === 'string' && Boolean(params.projectId)
-    && typeof params.missionId === 'string' && Boolean(params.missionId);
-  const b6Scope = useOperatorReadScope(hasMission ? `${params.projectId}:${params.missionId}` : '');
-  const [dataScope, setDataScope] = useState<string | null>(null);
-  const [loadedMission, setMission] = useState<DroneMissionDetailM16 | null>(null);
-  const [loadedCoverage, setCoverage] = useState<DroneMissionCoverageM19 | null>(null);
-  const mission = dataScope && dataScope === b6Scope.key ? loadedMission : null;
-  const coverage = dataScope && dataScope === b6Scope.key ? loadedCoverage : null;
-  const [b6Loading, setB6Loading] = useState(false);
-  const [b6Error, setB6Error] = useState<string | null>(null);
-  const [selectedLegId, setSelectedLegId] = useState<string | null>(params.legId ?? null);
-  const b6Serial = useRef(0);
+  const params = useLocalSearchParams<{ projectId?: string; surveyTaskId?: string }>();
+  const projectId = typeof params.projectId === 'string' ? params.projectId : '';
+  const taskId = typeof params.surveyTaskId === 'string' ? params.surveyTaskId : '';
+  const hasTask = Boolean(projectId && taskId &&
+    !['missionId', 'legId', 'recoveryLegId', 'uploadTargetId'].some(key => key in params));
+  const scope = useOperatorReadScope(hasTask ? `survey-map:${projectId}:${taskId}` : '');
+  const actorId = useAuthStore(state => state.user?.id ?? '');
+  const request = useRef<AbortController | null>(null);
+  const [result, setResult] = useState<{ key: string; data?: MapData; error?: boolean } | null>(null);
+  const [selection, setSelection] = useState<{ scope: string; segment: string } | null>(null);
+  const [navigationError, setNavigationError] = useState<string | null>(null);
 
-  const loadB6Mission = useCallback(async () => {
-    if (!hasMission || !params.projectId || !params.missionId) return;
-    const isCurrent = b6Scope.capture();
-    const request = ++b6Serial.current;
-    if (!isCurrent()) return;
-    setB6Loading(true);
-    setB6Error(null);
-    setCoverage(null);
+  const load = useCallback(async () => {
+    const inScope = scope.capture();
+    if (!hasTask || !scope.key || !inScope()) return;
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    const isCurrent = () => !controller.signal.aborted && inScope();
+    const key = scope.key;
+    setResult(null);
+    setNavigationError(null);
     try {
-      const detail = await getDroneMissionDetailM16(params.projectId, params.missionId);
-      if (!isCurrent() || request !== b6Serial.current) return;
-      setMission(detail.data);
-      setDataScope(b6Scope.key);
-      setSelectedLegId((prev) =>
-        prev && detail.data.legs.some((l) => l.legId === prev)
-          ? prev
-          : (detail.data.legs[0]?.legId ?? null),
-      );
-      try {
-        const cov = await getDroneMissionCoverageM19(params.projectId, params.missionId);
-        if (isCurrent() && request === b6Serial.current) setCoverage(cov);
-      } catch {
-        if (isCurrent() && request === b6Serial.current) setCoverage(null);
-      }
+      const data = await readSurveyMap({ actorId, projectId, taskId, isCurrent, signal: controller.signal });
+      if (isCurrent()) setResult({ key, data });
     } catch {
-      if (!isCurrent() || request !== b6Serial.current) return;
-      setMission(null);
-      setCoverage(null);
-      setB6Error('Không tải được bản đồ tuyến bay. Vui lòng thử lại.');
-    } finally {
-      if (isCurrent() && request === b6Serial.current) setB6Loading(false);
+      if (isCurrent()) setResult({ key, error: true });
     }
-  }, [hasMission, params.projectId, params.missionId, b6Scope.key, b6Scope.capture]);
+  }, [actorId, hasTask, projectId, scope.capture, scope.key, taskId]);
 
-  useEffect(() => {
-    if (!hasMission) return;
-    void loadB6Mission();
-    return () => {
-      b6Serial.current++;
-    };
-  }, [hasMission, loadB6Mission]);
+  useFocusEffect(useCallback(() => {
+    void load();
+    return () => request.current?.abort();
+  }, [load]));
 
-  const [navError, setNavError] = useState<string | null>(null);
+  const current = result?.key === scope.key ? result : null;
+  const data = current?.data;
+  const selected = data?.segments.find(segment => selection?.scope === scope.key && segment.key === selection.segment);
+  const center = selected?.coordinates[0] ?? data?.segments[0]?.coordinates[0] ?? data?.accessPoint;
+  const goBack = () => router.canGoBack() ? router.back() : router.replace('/(drone)/requests');
 
-  // B6 two-edge open LineString geometry.
-  const selectedLeg = useMemo(
-    () => mission?.legs.find((l) => l.legId === selectedLegId) ?? mission?.legs[0] ?? null,
-    [mission, selectedLegId],
-  );
-  const b6Geometry = useMemo(() => {
-    if (!mission?.route) return null;
-    return buildDroneTwoEdgeGeometry(mission.route, {
-      selectedLeg,
-      missingIntervals: coverage?.missingIntervals ?? [],
-    });
-  }, [mission, selectedLeg, coverage]);
-
-  const b6NavTarget = useMemo(() => {
-    if (!mission?.route || !selectedLeg) return null;
-    return buildLegNavigationTarget(mission.route.centerline, selectedLeg, b6Geometry?.totalLengthM);
-  }, [mission, selectedLeg, b6Geometry?.totalLengthM]);
-
-  const activeNavUrl = b6NavTarget?.googleMapsUrl ?? null;
-  const activeNavLabel = b6NavTarget && selectedLeg
-    ? `Dẫn đường tim tuyến (${selectedLeg.fromM} m)`
-    : 'Chưa có tọa độ dẫn đường';
-
-  const handleOpenNavigation = () => {
-    if (!activeNavUrl) return;
-    setNavError(null);
-    Linking.openURL(activeNavUrl).catch(() => {
-      setNavError('Không mở được ứng dụng Google Maps trên thiết bị.');
-    });
-  };
-
-  const fallbackSummary = useMemo(() => {
-    if (mission) {
-      return buildDroneMapFallbackSummary({
-        legs: mission.legs,
-        selectedLegId: selectedLeg?.legId,
-        missingIntervals: coverage ? coverage.missingIntervals : null,
-      });
+  async function navigate() {
+    const inScope = scope.capture();
+    if (!data?.accessPoint || !inScope()) return;
+    const [longitude, latitude] = data.accessPoint;
+    try {
+      await Linking.openURL(`https://www.google.com/maps/dir/?api=1&destination=${latitude},${longitude}`);
+    } catch {
+      if (inScope()) setNavigationError('Không mở được ứng dụng chỉ đường.');
     }
-    return 'Chưa có hình học WGS84 cho tuyến bay này.';
-  }, [mission, selectedLeg?.legId, coverage]);
-
-  const mapCenter = b6Geometry?.center ?? null;
+  }
 
   return (
     <SafeAreaView edges={['top', 'left', 'right', 'bottom']} style={styles.screen}>
       <View style={styles.header}>
-        <AnimatedPressable
-          android_ripple={{ color: colors.accentSoft }}
-          accessibilityRole="button"
-          accessibilityLabel="Quay lại chi tiết chuyến bay"
-          onPress={() => router.canGoBack() ? router.back() : router.replace('/(drone)/requests')}
-          style={styles.iconButton}
-        >
+        <AnimatedPressable android_ripple={{ color: colors.accentSoft }} accessibilityRole="button"
+          accessibilityLabel="Quay lại chi tiết chuyến bay" onPress={goBack} style={styles.iconButton}>
           <MaterialIcons name="arrow-back" size={23} color={colors.neutral} />
         </AnimatedPressable>
         <View style={styles.headerCopy}>
           <Text accessibilityRole="header" style={styles.headerTitle}>Bản đồ tuyến bay</Text>
-          {!!mission?.routeName?.trim() && <Text style={styles.notice}>{mission.routeName}</Text>}
         </View>
-        <AnimatedPressable
-          android_ripple={{ color: colors.accentSoft }}
-          accessibilityRole="button"
-          accessibilityLabel="Tải lại bản đồ"
-          disabled={b6Loading}
-          onPress={() => void loadB6Mission()}
-          style={styles.iconButton}
-        >
+        <AnimatedPressable android_ripple={{ color: colors.accentSoft }} accessibilityRole="button"
+          accessibilityLabel="Tải lại bản đồ" disabled={!scope.key || !current}
+          onPress={() => void load()} style={styles.iconButton}>
           <MaterialIcons name="refresh" size={23} color={colors.neutral} />
         </AnimatedPressable>
       </View>
-
-      {!hasMission ? (
+      {!hasTask || !scope.key ? (
         <View style={styles.center}>
-          <EmptyState
-            icon="error-outline"
-            title="Thiếu thông tin chuyến bay"
-            message="Vui lòng quay lại danh sách để chọn đúng chuyến bay cần mở bản đồ."
-            actionLabel="Quay lại"
-            onAction={() => router.back()}
-          />
+          <EmptyState icon="error-outline" title="Thiếu thông tin chuyến bay"
+            message="Vui lòng chọn chuyến bay từ danh sách hiện tại."
+            actionLabel="Quay lại" onAction={goBack} />
         </View>
-      ) : b6Loading ? (
+      ) : !current ? (
         <View style={styles.center}>
           <ActivityIndicator color={colors.primary} />
           <Text style={styles.notice}>Đang đọc bản đồ khảo sát…</Text>
         </View>
-      ) : b6Error || !mission ? (
+      ) : current.error || !data ? (
         <View style={styles.center}>
-          <EmptyState
-            icon="map"
-            title="Chưa tải được bản đồ"
-            message={b6Error ?? 'Vui lòng thử lại.'}
-            actionLabel="Tải lại"
-            onAction={() => void loadB6Mission()}
-          />
+          <EmptyState icon="map" title="Chưa tải được bản đồ" message="Vui lòng thử lại."
+            actionLabel="Tải lại" onAction={() => void load()} />
         </View>
       ) : (
         <>
-          {mission.legs.length > 0 ? (
+          {data.segments.length > 0 && (
             <View style={styles.selector}>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.segmentList}>
-                {mission.legs.map((leg) => {
-                  const active = selectedLeg?.legId === leg.legId;
-                  return (
-                    <AnimatedPressable
-                      key={leg.legId}
-                      testID={`map-leg-${leg.legId}`}
-                      android_ripple={{ color: colors.accentSoft }}
-                      pressedScale={0.98}
-                      accessibilityRole="tab"
-                      accessibilityLabel={`${droneB6StripLabel(leg.stripId)} từ ${leg.fromM} đến ${leg.toM} mét`}
-                      accessibilityState={{ selected: active }}
-                      aria-selected={active}
-                      onPress={() => setSelectedLegId(leg.legId)}
-                      style={[styles.segment, active && styles.activeSegment]}
-                    >
-                      <Text style={[typography.labelLg, styles.segmentLabel, active && styles.activeLabel]}>
-                        {droneB6StripLabel(leg.stripId)} · {leg.fromM}–{leg.toM} m
-                      </Text>
-                    </AnimatedPressable>
-                  );
-                })}
+                {data.segments.map(segment => (
+                  <AnimatedPressable key={segment.key} style={[styles.segment, selected === segment && styles.activeSegment]}
+                    accessibilityRole="tab" accessibilityState={{ selected: selected === segment }}
+                    onPress={() => setSelection(selected === segment ? null : { scope: current.key, segment: segment.key })}>
+                    <Text style={[typography.labelLg, styles.segmentLabel, selected === segment && styles.activeLabel]}>
+                      Đoạn {segment.sequence}
+                    </Text>
+                  </AnimatedPressable>
+                ))}
               </ScrollView>
             </View>
-          ) : null}
-
+          )}
           <View testID="survey-map-canvas" style={styles.mapFrame}>
-            {mapCenter ? (
-              <RoadGuardMapLibre
-                appearance="operator"
-                key={`${b6Scope.key}:${selectedLeg?.legId ?? 'all'}`}
-                style={styles.canvas}
-                center={mapCenter}
-                edgeLines={b6Geometry?.edgeLines ?? []}
-                highlightLines={b6Geometry?.highlightLines ?? []}
-                gapLines={b6Geometry?.gapLines ?? []}
-                fitTo="route"
-                fallbackSummary={fallbackSummary}
-                markers={[]}
-              />
+            {center ? (
+              <RoadGuardMapLibre appearance="operator" key={`${current.key}:${selected?.key ?? ''}`}
+                style={styles.canvas} center={center} fitTo={selected ? 'route' : 'all'}
+                highlightLines={selected ? [selected.coordinates] : data.segments.map(segment => segment.coordinates)}
+                markers={data.accessPoint ? [{ id: 'access-point', title: 'Điểm tiếp cận', coordinate: data.accessPoint, type: 'survey' }] : []}
+                fallbackSummary={data.missingGeometry ? 'Một số đoạn chưa có hình học WGS84.' : 'Phạm vi khảo sát được giao.'} />
             ) : (
               <View style={styles.center}>
-                <EmptyState
-                  icon="location-off"
-                  title="Chưa có vị trí bản đồ"
-                  message={fallbackSummary}
-                />
+                <EmptyState icon="location-off" title="Chưa có vị trí bản đồ"
+                  message="Máy chủ chưa cung cấp hình học WGS84 cho phạm vi này." />
               </View>
             )}
           </View>
-
           <View style={styles.footer}>
-            <View style={styles.legendLabels}>
-              <Text style={styles.notice}><Text style={styles.goodMark}>━</Text> Chặng đạt</Text>
-              <Text style={styles.notice}><Text style={styles.activeMark}>━</Text> Chặng đang xử lý</Text>
-              <Text style={styles.notice}><Text style={styles.gapMark}>┄</Text> Khoảng thiếu</Text>
-            </View>
-            <ScrollView style={styles.mapInfo} contentContainerStyle={styles.mapInfoContent}>
-              <Text style={styles.notice}>{fallbackSummary}</Text>
-              {navError ? <Text accessibilityRole="alert" style={styles.notice}>{navError}</Text> : null}
-            </ScrollView>
-            <Pressable
-              testID="navigate-leg-centerline"
-              accessibilityRole="button"
-              accessibilityLabel={activeNavLabel}
-              disabled={!activeNavUrl}
-              onPress={handleOpenNavigation}
-              android_ripple={{ color: colors.accentSoft }}
-              style={[styles.legend, !activeNavUrl && styles.unavailableLegend]}
-            >
-              <MaterialIcons name="near-me" size={22} color={activeNavUrl ? colors.onPrimary : colors.secondary} />
-              <Text style={[styles.navigationLabel, !activeNavUrl && styles.navigationUnavailable]}>{activeNavLabel}</Text>
-              {activeNavUrl ? <MaterialIcons name="open-in-new" size={18} color={colors.onPrimary} /> : null}
-            </Pressable>
+            {data.missingGeometry && !!center && <Text style={styles.notice}>Một số đoạn chưa có hình học WGS84.</Text>}
+            {navigationError && <Text accessibilityRole="alert" style={styles.notice}>{navigationError}</Text>}
+            <AnimatedPressable accessibilityRole="button" disabled={!data.accessPoint}
+              onPress={() => void navigate()} style={[styles.legend, !data.accessPoint && styles.unavailableLegend]}>
+              <MaterialIcons name="near-me" size={22} color={data.accessPoint ? colors.onPrimary : colors.secondary} />
+              <Text style={[styles.navigationLabel, !data.accessPoint && styles.navigationUnavailable]}>
+                {data.accessPoint ? 'Chỉ đường tới điểm tiếp cận' : 'Chưa có điểm tiếp cận'}
+              </Text>
+            </AnimatedPressable>
           </View>
         </>
       )}
@@ -308,12 +192,6 @@ const styles = StyleSheet.create({
   activeLabel: { color: colors.onPrimary },
   activeSegment: { backgroundColor: colors.primary, borderColor: colors.primary },
   footer: { backgroundColor: colors.background, padding: 16, gap: 8 },
-  legendLabels: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  goodMark: { color: colors.positive },
-  activeMark: { color: colors.accentText },
-  gapMark: { color: colors.negative },
-  mapInfo: { flexGrow: 0, maxHeight: 100, backgroundColor: colors.surface, borderRadius: 14 },
-  mapInfoContent: { gap: 4, padding: 10 },
   legend: {
     flexDirection: 'row',
     alignItems: 'center',

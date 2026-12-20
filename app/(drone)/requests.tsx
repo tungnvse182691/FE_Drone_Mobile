@@ -13,59 +13,50 @@ import { warmColors as colors, radius, spacing, warmTypography as typography } f
 import { operatorAppearance } from '../../src/components/drone/appearance';
 import { DroneMissionArt } from '../../src/components/drone/DroneR4Art';
 import { DroneSheet } from '../../src/components/drone/DroneSheet';
-import { groupDroneB6Legs } from '../../src/api/droneB6Geometry';
-import { readPm13Code } from '../../src/utils/display-code';
-import {
-  droneB6MissionKey,
-  listDroneMissionsM15,
-  nextDroneB6Deadline,
-  scheduleDroneB6Deadline,
-  type DroneMissionSummaryM15,
-} from '../../src/api/droneB6Api';
+import { scheduleDeadline } from '../../src/utils/scheduleDeadline';
+import { listOperatorSurveyTasksReal, operatorSurveyStatusLabel, type OperatorSurveyTask } from '../../src/api/droneApi';
+import { useAuthStore } from '../../src/store/auth';
 
-function missionCodeLabel(value: DroneMissionSummaryM15['missionCode']): string {
-  const code = readPm13Code(value);
-  return code ? `Mã chuyến ${code}` : 'Chuyến bay khảo sát';
-}
-
-function missionStateLabel(mission: DroneMissionSummaryM15): string {
-  const key = mission.state?.toUpperCase();
-  if (key === 'OFFERED' || key === 'ASSIGNED' || key === 'REASSIGNED') return 'Chờ tiếp nhận';
-  if (key === 'ACCEPTED') return mission.firstSubmittedAt ? 'Đã nộp clip' : 'Đã nhận';
-  if (key === 'IN_PROGRESS') return 'Đang thực hiện';
-  if (key === 'CHECKING') return 'Đang kiểm tra';
-  if (key === 'COMPLETED') return 'Hoàn tất';
-  if (key === 'DECLINED') return 'Đã từ chối';
-  if (key === 'CANCELLED') return 'Đã hủy';
-  return 'Đang cập nhật';
-}
-
-const missionGroups = [
-  { key: 'open', label: 'Đang mở' },
+const openGroup = { key: 'open', label: 'Đang mở' } as const;
+const otherMissionGroups = [
   { key: 'submitted', label: 'Đã nộp' },
   { key: 'other', label: 'Khác' },
 ] as const;
-const overdueGroup = { key: 'overdue', label: 'Quá hạn' } as const;
-type MissionGroup = typeof missionGroups[number]['key'] | typeof overdueGroup.key;
+const missionGroups = [openGroup, ...otherMissionGroups] as const;
+const missionFilters = [
+  openGroup,
+  { key: 'waiting', label: 'Chờ tiếp nhận' },
+  ...otherMissionGroups,
+  { key: 'overdue', label: 'Quá hạn' },
+] as const;
+type MissionGroup = typeof missionGroups[number]['key'];
+type MissionFilter = typeof missionFilters[number]['key'];
 
-function missionGroup(mission: DroneMissionSummaryM15): MissionGroup {
-  switch (mission.state?.toUpperCase()) {
-    case 'DECLINED':
-    case 'COMPLETED':
-    case 'CANCELLED': return 'other';
-    default: return mission.firstSubmittedAt ? 'submitted' : 'open';
+function missionGroup(mission: OperatorSurveyTask): MissionGroup {
+  switch (mission.status.toUpperCase()) {
+    case 'NEW_ASSIGNED':
+    case 'REASSIGNED':
+    case 'ACCEPTED':
+    case 'IN_PROGRESS':
+    case 'SUPPLEMENT_REQUIRED': return 'open';
+    case 'SUBMITTED': return 'submitted';
+    default: return 'other';
   }
 }
 
-function isOverdue(mission: DroneMissionSummaryM15): boolean {
-  return mission.isLate === true && !mission.firstSubmittedAt;
+function isOverdue(mission: OperatorSurveyTask): boolean {
+  return missionGroup(mission) === 'open' && dueTime(mission) < Date.now();
 }
 
 function isOffered(state: string): boolean {
-  return ['OFFERED', 'ASSIGNED', 'REASSIGNED'].includes(state?.toUpperCase());
+  return ['NEW_ASSIGNED', 'REASSIGNED'].includes(state.toUpperCase());
 }
 
-function dueTime(mission: DroneMissionSummaryM15): number {
+function surveyTaskKey(task: OperatorSurveyTask): string {
+  return `${task.projectId.toLowerCase()}:${task.id.toLowerCase()}`;
+}
+
+function dueTime(mission: OperatorSurveyTask): number {
   const time = mission.dueAt ? Date.parse(mission.dueAt) : NaN;
   return Number.isFinite(time) ? time : Infinity;
 }
@@ -74,22 +65,22 @@ const dueFormat = new Intl.DateTimeFormat('vi-VN', {
   hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', timeZone: 'Asia/Ho_Chi_Minh',
 });
 
-function dueLabel(mission: DroneMissionSummaryM15): string {
+function dueLabel(mission: OperatorSurveyTask): string {
   const time = dueTime(mission);
   const due = Number.isFinite(time) ? `Hạn ${dueFormat.format(time)}` : 'Chưa có hạn';
-  if (mission.isLate !== true) return due;
-  return `${due} · ${mission.firstSubmittedAt ? 'Nộp trễ' : 'Quá hạn'}`;
+  return isOverdue(mission) ? `${due} · Quá hạn` : due;
 }
 
 type ScopedSearch = { scope: string | null; value: string };
-type MissionPage = { key: string; items: DroneMissionSummaryM15[]; nextCursor: string | null };
+type MissionPage = { key: string; items: OperatorSurveyTask[]; nextCursor: string | null };
 
 export default function DroneRequestsScreen() {
   const router = useRouter();
   const { filter } = useLocalSearchParams<{ filter?: string }>();
   const { width, fontScale } = useWindowDimensions();
   const compact = width < 355 || fontScale >= 1.35;
-  const b6Scope = useOperatorReadScope('b6-missions');
+  const b6Scope = useOperatorReadScope('survey-v2-tasks');
+  const actorId = useAuthStore(state => state.user?.id ?? '');
   const [b6Page, setB6Page] = useState<MissionPage | null>(null);
   const [b6Loading, setB6Loading] = useState(true);
   const [b6Failure, setB6Failure] = useState<{ key: string; message: string } | null>(null);
@@ -97,16 +88,19 @@ export default function DroneRequestsScreen() {
   const [committedSearch, setCommittedSearch] = useState<ScopedSearch>({ scope: null, value: '' });
   const [b6LoadingMore, setB6LoadingMore] = useState(false);
   const defaultGroup = filter === 'submitted' ? 'submitted' : 'open';
-  const [b6Group, setB6Group] = useState<MissionGroup>(defaultGroup);
+  const [b6Group, setB6Group] = useState<MissionFilter>(defaultGroup);
   const [b6FilterOpen, setB6FilterOpen] = useState(false);
   const [waitingOpen, setWaitingOpen] = useState(false);
   const b6Serial = useRef(0);
+  const listRequest = useRef<AbortController | null>(null);
   const latestSearch = useRef<ScopedSearch>({ scope: null, value: '' });
   const b6Search = searchInput.scope === b6Scope.key ? searchInput.value : '';
   const b6DebouncedSearch = committedSearch.scope === b6Scope.key ? committedSearch.value : '';
   const trimmedSearch = b6Search.trim();
   const searchPending = trimmedSearch !== b6DebouncedSearch;
-  const b6QueryKey = JSON.stringify([b6Scope.key, b6DebouncedSearch]);
+  const waitingFilter = b6Group === 'waiting';
+  const statusGroup = waitingFilter ? 'WAITING' : undefined;
+  const b6QueryKey = JSON.stringify([b6Scope.key, b6DebouncedSearch, statusGroup]);
   const currentPage = !searchPending && b6Page?.key === b6QueryKey ? b6Page : null;
   const b6Error = !searchPending && b6Failure?.key === b6QueryKey ? b6Failure.message : null;
 
@@ -142,27 +136,33 @@ export default function DroneRequestsScreen() {
     const search = latestSearch.current.scope === b6Scope.key ? latestSearch.current.value.trim() : '';
     if (appendCursor && search !== b6DebouncedSearch) return;
     const request = ++b6Serial.current;
-    const isCurrent = () => inScope() && request === b6Serial.current;
+    listRequest.current?.abort();
+    const controller = new AbortController();
+    listRequest.current = controller;
+    const isCurrent = () => inScope() && request === b6Serial.current && !controller.signal.aborted;
     if (appendCursor) setB6LoadingMore(true);
     else setB6Loading(true);
     setB6Failure(null);
     try {
-      const page = await listDroneMissionsM15(appendCursor ?? null, 50, b6DebouncedSearch || undefined);
+      const page = await listOperatorSurveyTasksReal({ actorId, isCurrent }, {
+        cursor: appendCursor, limit: 50, search: b6DebouncedSearch, statusGroup, signal: controller.signal,
+      });
       if (!isCurrent()) return;
       setB6Page((prev) => {
-        const missions = new Map<string, DroneMissionSummaryM15>();
+        const missions = new Map<string, OperatorSurveyTask>();
         if (appendCursor && prev?.key === b6QueryKey) {
-          for (const item of prev.items) missions.set(droneB6MissionKey(item.projectId, item.missionId), item);
+          for (const item of prev.items) missions.set(surveyTaskKey(item), item);
         }
         for (const mission of page.items) {
-          const key = droneB6MissionKey(mission.projectId, mission.missionId);
-          if (!missions.has(key)) missions.set(key, mission);
+          missions.set(surveyTaskKey(mission), mission);
         }
-        return { key: b6QueryKey, items: [...missions.values()], nextCursor: page.nextCursor ?? null };
+        return { key: b6QueryKey, items: [...missions.values()],
+          nextCursor: page.nextCursor === appendCursor ? null : page.nextCursor };
       });
-    } catch {
+    } catch (error) {
       if (!isCurrent()) return;
-      if (!appendCursor) setB6Page(null);
+      const status = (error as { response?: { status?: number } })?.response?.status;
+      if (!appendCursor || status === 401 || status === 403) setB6Page(null);
       setB6Failure({ key: b6QueryKey, message: appendCursor
         ? 'Không tải thêm được chuyến bay. Vui lòng thử lại.'
         : 'Không tải được danh sách chuyến bay. Vui lòng kiểm tra kết nối và thử lại.' });
@@ -172,12 +172,12 @@ export default function DroneRequestsScreen() {
         setB6LoadingMore(false);
       }
     }
-  }, [b6Scope.capture, b6Scope.key, b6QueryKey, b6DebouncedSearch]);
+  }, [actorId, b6Scope.capture, b6Scope.key, b6QueryKey, b6DebouncedSearch, statusGroup]);
 
   useFocusEffect(
     useCallback(() => {
       void loadB6Missions();
-      return () => { b6Serial.current++; };
+      return () => { b6Serial.current++; listRequest.current?.abort(); };
     }, [loadB6Missions]),
   );
 
@@ -187,16 +187,24 @@ export default function DroneRequestsScreen() {
 
   const scopedMissions = currentPage?.items ?? [];
   const b6NextCursor = currentPage?.nextCursor;
-  const deadline = nextDroneB6Deadline(scopedMissions);
-  useFocusEffect(useCallback(() => scheduleDroneB6Deadline(deadline, () => void loadB6Missions()), [deadline, loadB6Missions]));
+  const deadline = scopedMissions.reduce((next, mission) => missionGroup(mission) === 'open' && !isOverdue(mission)
+    ? Math.min(next, dueTime(mission)) : next, Infinity);
+  useFocusEffect(useCallback(() => scheduleDeadline(deadline, () => void loadB6Missions()), [deadline, loadB6Missions]));
 
-  const waiting = scopedMissions.filter(mission => isOffered(mission.state)).sort((a, b) => dueTime(a) - dueTime(b));
-  const groupLabel = missionGroups.find(group => group.key === b6Group)?.label ?? overdueGroup.label;
-  const shownMissions = scopedMissions.filter(mission => b6Group === 'overdue' ? isOverdue(mission) : missionGroup(mission) === b6Group);
-  const openMission = (mission: DroneMissionSummaryM15) => router.push({
-    pathname: '/(drone)/request-detail',
-    params: { projectId: mission.projectId, missionId: mission.missionId },
-  });
+  const waiting = scopedMissions.filter(mission => isOffered(mission.status)).sort((a, b) => dueTime(a) - dueTime(b));
+  const activeTab = waitingFilter || b6Group === 'overdue' ? 'open' : b6Group;
+  const groupLabel = missionFilters.find(group => group.key === b6Group)?.label;
+  const shownMissions = waitingFilter
+    ? waiting
+    : scopedMissions.filter(mission => b6Group === 'overdue' ? isOverdue(mission) : missionGroup(mission) === b6Group);
+  const groupHeading = `${groupLabel} · ${shownMissions.length}`;
+  const openMission = (task: OperatorSurveyTask) => {
+    if (!b6Scope.capture()()) return;
+    router.push({
+      pathname: '/(drone)/request-detail',
+      params: { projectId: task.projectId, surveyTaskId: task.id },
+    });
+  };
 
   return (
     <ProviderInsetScreens>
@@ -216,7 +224,7 @@ export default function DroneRequestsScreen() {
             <View style={styles.searchBox}>
               <MaterialIcons name="search" size={20} color={colors.secondary} />
               <TextInput testID="b6-survey-search" value={b6Search} onChangeText={updateSearch}
-                accessibilityLabel="Nhập đúng mã chuyến hoặc UUID" placeholder="Nhập mã chuyến hoặc UUID" placeholderTextColor={colors.secondary}
+                accessibilityLabel="Tìm theo tên dự án hoặc ID nhiệm vụ" placeholder="Tên dự án hoặc ID nhiệm vụ" placeholderTextColor={colors.secondary}
                 autoCapitalize="none" autoCorrect={false} maxLength={100} style={styles.b6Search} />
             </View>
             <AnimatedPressable
@@ -241,7 +249,7 @@ export default function DroneRequestsScreen() {
           </View>
           <View style={[styles.b6Tabs, compact && styles.b6TabsWrap]}>
             {missionGroups.map(group => {
-              const selected = b6Group === group.key || (b6Group === 'overdue' && group.key === 'open');
+              const selected = activeTab === group.key;
               return (
                 <AnimatedPressable key={group.key} accessibilityRole="tab" accessibilityState={{ selected }} aria-selected={selected}
                   onPress={() => setB6Group(group.key)} style={[styles.b6Tab, selected && styles.b6TabActive]}>
@@ -267,7 +275,7 @@ export default function DroneRequestsScreen() {
           ) : null}
           {searchPending || (!currentPage && !b6Error) ? (
             <OperatorTaskSkeleton />
-          ) : b6Error && !currentPage ? null : scopedMissions.length === 0 && !b6DebouncedSearch && !b6NextCursor ? (
+          ) : b6Error && !currentPage ? null : !waitingFilter && scopedMissions.length === 0 && !b6DebouncedSearch && !b6NextCursor ? (
             <EmptyState
               icon="flight-takeoff"
               title="Chưa có chuyến bay"
@@ -276,38 +284,40 @@ export default function DroneRequestsScreen() {
               onAction={() => void loadB6Missions()}
             />
           ) : shownMissions.length === 0 ? (
-            <EmptyState icon="search-off" title="Không có chuyến bay phù hợp" message={b6NextCursor
+            <EmptyState icon="search-off" title={waitingFilter ? groupHeading : 'Không có chuyến bay phù hợp'} message={b6NextCursor
               ? 'Chưa có chuyến bay phù hợp trong các trang đã tải.'
               : b6DebouncedSearch && scopedMissions.length === 0
-                ? 'Kiểm tra mã chuyến hoặc UUID đã nhập.'
-                : 'Thử bộ lọc trạng thái khác.'} />
+                ? 'Kiểm tra tên dự án hoặc ID nhiệm vụ đã nhập.'
+                : waitingFilter ? 'Chưa có chuyến bay chờ tiếp nhận.' : 'Thử bộ lọc trạng thái khác.'} />
           ) : (
             <View style={styles.listContainer}>
               <View style={styles.b6Group}>
-                <Text accessibilityRole="header" style={[styles.b6Title, b6Group === 'overdue' && styles.b6Overdue]}>{groupLabel} · {shownMissions.length}</Text>
+                <Text accessibilityRole="header" style={[styles.b6Title, b6Group === 'overdue' && styles.b6Overdue]}>{groupHeading}</Text>
                 {shownMissions.map(mission => {
-                const compositeKey = droneB6MissionKey(mission.projectId, mission.missionId);
-                const stateLabel = missionStateLabel(mission);
-                const title = mission.routeName?.trim() || 'Tuyến khảo sát';
+                const compositeKey = surveyTaskKey(mission);
+                const stateLabel = operatorSurveyStatusLabel(mission.status);
+                const overdue = isOverdue(mission);
+                const accepted = mission.status.toUpperCase() === 'ACCEPTED';
+                const stateIcon = isOffered(mission.status) ? 'schedule' : accepted ? 'check-circle' : null;
+                const stateColor = overdue ? colors.negative : accepted ? colors.informative : colors.accentText;
+                const title = mission.projectName?.trim() || 'Chuyến bay khảo sát';
                 return (
                   <AnimatedPressable
                     key={compositeKey}
-                    testID={`b6-mission-${mission.projectId}-${mission.missionId}`}
+                    testID={`survey-task-${mission.projectId}-${mission.id}`}
                     accessibilityRole="button"
                     accessibilityLabel={`Chuyến bay ${title}, ${stateLabel}`}
                     onPress={() => openMission(mission)}
                     style={styles.b6Card}
                   >
-                    {!compact && <DroneMissionArt needsCoverage={isOverdue(mission)} />}
+                    {!compact && <DroneMissionArt needsCoverage={overdue} />}
                     <View style={styles.b6Copy}>
-                      <Text style={[styles.b6StateText, isOverdue(mission) && styles.b6Overdue]}>{stateLabel}</Text>
+                      <View style={[styles.b6StateBadge, accepted && !overdue && styles.b6AcceptedBadge]}>
+                        {stateIcon && <MaterialIcons name={stateIcon} size={14} color={stateColor} accessible={false} />}
+                        <Text style={[styles.b6StateText, { color: stateColor }]}>{stateLabel}</Text>
+                      </View>
                       <Text style={styles.b6Title}>{title}</Text>
-                      <Text style={styles.b6Caption}>
-                        {missionCodeLabel(mission.missionCode)}
-                      </Text>
-                      {mission.projectName?.trim() ? <Text style={styles.b6Caption}>Dự án: {mission.projectName}</Text> : null}
-                      {mission.droneName?.trim() ? <Text style={styles.b6Caption}>Thiết bị bay: {mission.droneName.trim()}</Text> : null}
-                      <Text style={styles.b6Caption}>{dueLabel(mission)} · {groupDroneB6Legs(mission.legs, mission.planMode).length} chặng</Text>
+                      <Text style={styles.b6Caption}>{dueLabel(mission)}</Text>
                     </View>
                   </AnimatedPressable>
                 );
@@ -330,12 +340,12 @@ export default function DroneRequestsScreen() {
           ) : null}
           {b6FilterOpen && (
             <DroneSheet title="Lọc chuyến bay" testID="b6-survey-filter-sheet" onClose={() => setB6FilterOpen(false)}>
-              {[...missionGroups, overdueGroup].map(group => (
+              {missionFilters.map(group => (
                 <AnimatedPressable key={group.key} accessibilityRole="radio" accessibilityState={{ checked: b6Group === group.key }}
                   onPress={() => { setB6Group(group.key); setB6FilterOpen(false); }}
                   style={[styles.filterOption, b6Group === group.key && styles.filterOptionSelected]}>
                   <Text style={styles.optionLabel}>{group.label}</Text>
-                  <MaterialIcons name={b6Group === group.key ? 'radio-button-checked' : 'radio-button-unchecked'} size={20} color={colors.accentText} />
+                  <MaterialIcons name={b6Group === group.key ? 'radio-button-checked' : 'radio-button-unchecked'} size={20} color={colors.accentText} accessible={false} />
                 </AnimatedPressable>
               ))}
             </DroneSheet>
@@ -343,13 +353,10 @@ export default function DroneRequestsScreen() {
           {waitingOpen && (
             <DroneSheet title="Nhận chuyến" testID="b6-survey-waiting-sheet" onClose={() => setWaitingOpen(false)}>
               {waiting.map(mission => (
-                <AnimatedPressable key={droneB6MissionKey(mission.projectId, mission.missionId)} accessibilityRole="button"
+                <AnimatedPressable key={surveyTaskKey(mission)} accessibilityRole="button"
                   onPress={() => { setWaitingOpen(false); openMission(mission); }} style={styles.receiveCard}>
                   <View style={styles.b6Copy}>
-                    <Text style={styles.b6Title}>{mission.routeName?.trim() || 'Tuyến khảo sát'}</Text>
-                    <Text style={styles.b6Caption}>
-                      {missionCodeLabel(mission.missionCode)}
-                    </Text>
+                    <Text style={styles.b6Title}>{mission.projectName?.trim() || 'Chuyến bay khảo sát'}</Text>
                     <Text style={styles.b6Caption}>{dueLabel(mission)}</Text>
                   </View>
                   <MaterialIcons name="chevron-right" size={21} color={colors.accentText} />
@@ -438,7 +445,9 @@ const styles = StyleSheet.create({
   b6Copy: { flex: 1, minWidth: 0, gap: 4 },
   b6Title: { ...typography.labelLg, color: colors.neutral },
   b6Caption: { ...typography.caption, color: colors.secondary },
-  b6StateText: { ...typography.caption, alignSelf: 'flex-start', backgroundColor: colors.accentSoft, color: colors.accentText,
+  b6StateBadge: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: colors.accentSoft,
     borderRadius: 9, paddingHorizontal: 7, paddingVertical: 2, overflow: 'hidden' },
+  b6AcceptedBadge: { backgroundColor: colors.surface, borderColor: colors.informative, borderWidth: 1, paddingVertical: 1 },
+  b6StateText: { ...typography.caption, flexShrink: 1 },
   b6Overdue: { color: colors.negative },
 });
