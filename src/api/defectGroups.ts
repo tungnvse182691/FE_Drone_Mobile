@@ -1,67 +1,129 @@
 import { apiClient } from './client';
-import { formatStrongIfMatch, extractEtagFromResponse } from './crewApi';
+import { isCrewResourceId, isRepairItemVersion } from './crewApi';
+import { CREW_WO_DETAIL } from '../constants/routes';
+import { sameQueueIdentity, type QueueIdentity } from '../offline/upload-queue';
+import { useAuthStore } from '../store/auth';
+import { RoleCode } from '../types/enums';
 
-export interface DefectGroupMemberInput { defectId: string; defectVersion: string }
-export interface DefectGroupCreateInput { displayName: string; defects: DefectGroupMemberInput[] }
-export interface DefectGroupReasonInput { reason: string }
-export interface MeasurementBatchPointInput {
-  defectId: string; defectVersion: string; surveyId: string | null; sourceKind: string;
-  routeVersionId: string; segmentSetId: string | null; layoutRevisionId: string | null; slabId: string | null;
-  purpose: string; requiredMeasurementType: number; measurementScope: string; instructions: string | null;
-  mapPublicationId?: string | null; crsProfileRevisionId?: string | null; fieldDiscoveryId?: string | null;
-}
-export interface MeasurementBatchInput {
-  assignedToUserId: string; dueAt: string; instructions: string | null;
-  items: MeasurementBatchPointInput[]; parentBatchId?: string | null;
-}
-export interface DefectGroupView { id: string; projectId: string; displayName: string; status: string; createdAt: string; closedAt: string | null; version: string; members: unknown[]; batchIds: string[]; workflowLinks: unknown }
-export interface MeasurementBatchView { id: string; projectId: string; groupId: string; parentBatchId: string | null; assignedCrewId: string; dueAt: string; instructions: string | null; createdAt: string; version: string; progressScope: string; progress: { assignedCount: number; submittedCount: number; pmReviewedCount: number; pmConfirmedCount: number; reworkCount: number; completedCount: number; cancelledCount: number }; items: unknown[] }
-export interface Page<T> { items: T[]; nextCursor: string | null }
-export interface MutationResult<T> { data: T; etag: string; replayed: boolean }
-
-function headers(key?: string, version?: string) {
-  return { ...(key ? { 'Idempotency-Key': key } : {}), ...(version ? { 'If-Match': formatStrongIfMatch(version) } : {}) };
-}
-function mutation<T>(response: { data: T; headers?: unknown }): MutationResult<T> {
-  const h = response.headers as Record<string, string | undefined> | undefined;
-  return { data: response.data, etag: extractEtagFromResponse(response), replayed: String(h?.['idempotency-replayed'] ?? h?.['Idempotency-Replayed'] ?? '').toLowerCase() === 'true' };
+// B03/B04 are read models. Execution, evidence and versions belong to FIELD.
+export interface BatchItem {
+  id: string;
+  defectId: string;
+  fieldTaskId: string;
+  assignedToUserId: string;
+  status: string;
+  measurementScope: string;
+  instructions?: string | null;
+  requiredMeasurementType: number;
 }
 
-export async function createDefectGroup(projectId: string, input: DefectGroupCreateInput, key: string) {
-  return mutation(await apiClient.post<DefectGroupView>(`/projects/${projectId}/defect-groups`, input, { headers: headers(key) }));
+export interface CrewBatch {
+  id: string;
+  projectId: string;
+  groupId: string;
+  version: string;
+  assignedCrewId: string;
+  parentBatchId?: string | null;
+  dueAt: string;
+  instructions?: string | null;
+  progressScope: 'VISIBLE_TASKS';
+  progress: { assignedCount: number; submittedCount: number; pmConfirmedCount: number; reworkCount: number;
+    pmReviewedCount: number; completedCount: number; cancelledCount: number };
+  items: BatchItem[];
 }
-export async function listDefectGroups(projectId: string, params: { afterId?: string; limit?: number } = {}, signal?: AbortSignal) {
-  return (await apiClient.get<Page<DefectGroupView>>(`/projects/${projectId}/defect-groups`, { params, signal })).data;
+
+export interface BatchFilter { projectId: string; groupId?: string }
+interface BatchPage { items: CrewBatch[]; nextCursor?: string | null }
+
+function check(valid: unknown): asserts valid {
+  if (!valid) throw Error('crew_batch_invalid');
 }
-export async function getDefectGroup(projectId: string, groupId: string, signal?: AbortSignal) {
-  const response = await apiClient.get<DefectGroupView>(`/projects/${projectId}/defect-groups/${groupId}`, { signal });
-  return { data: response.data, etag: extractEtagFromResponse(response) };
+
+export async function readForCrew<T>(owner: QueueIdentity, signal: AbortSignal | undefined, read: () => Promise<T>) {
+  let superseded = false;
+  function guard() {
+    if (superseded || signal?.aborted || owner.role !== RoleCode.REPAIR_CREW || !sameQueueIdentity(owner)) {
+      throw Error('crew_batch_superseded');
+    }
+  }
+  guard();
+  const unsubscribe = useAuthStore.subscribe(() => {
+    if (!sameQueueIdentity(owner)) superseded = true;
+  });
+  try {
+    const result = await read();
+    guard();
+    return result;
+  } finally {
+    unsubscribe();
+  }
 }
-export async function addDefectGroupMembers(projectId: string, groupId: string, defects: DefectGroupMemberInput[], key: string, version: string) {
-  return mutation(await apiClient.post<DefectGroupView>(`/projects/${projectId}/defect-groups/${groupId}/members`, { defects }, { headers: headers(key, version) }));
+
+function unique(ids: string[]) {
+  return new Set(ids.map(id => id.toLowerCase())).size === ids.length;
 }
-export async function removeDefectGroupMember(projectId: string, groupId: string, defectId: string, reason: string, key: string, version: string) {
-  return mutation(await apiClient.post<DefectGroupView>(`/projects/${projectId}/defect-groups/${groupId}/members/${defectId}/remove`, { reason }, { headers: headers(key, version) }));
+
+function validate(batch: CrewBatch, owner: QueueIdentity, filter: BatchFilter) {
+  check(isCrewResourceId(batch?.id) && isCrewResourceId(batch.projectId) && isCrewResourceId(batch.groupId));
+  check(batch.projectId.toLowerCase() === filter.projectId.toLowerCase() &&
+    (!filter.groupId || batch.groupId.toLowerCase() === filter.groupId.toLowerCase()));
+  check(batch.parentBatchId == null || (isCrewResourceId(batch.parentBatchId) &&
+    batch.parentBatchId.toLowerCase() !== batch.id.toLowerCase()));
+  check(isRepairItemVersion(batch.version) && isCrewResourceId(batch.assignedCrewId));
+  check(batch.progressScope === 'VISIBLE_TASKS' && Array.isArray(batch.items) && batch.items.length > 0);
+  check(typeof batch.dueAt === 'string' && Number.isFinite(Date.parse(batch.dueAt)) &&
+    (batch.instructions == null || typeof batch.instructions === 'string'));
+  const progress = batch.progress;
+  check(progress?.assignedCount === batch.items.length &&
+    [progress.submittedCount, progress.pmConfirmedCount, progress.reworkCount,
+      progress.pmReviewedCount, progress.completedCount, progress.cancelledCount].every(count =>
+      Number.isInteger(count) && count >= 0 && count <= progress.assignedCount));
+  for (const row of batch.items) {
+    check(isCrewResourceId(row?.id) && isCrewResourceId(row.defectId) && isCrewResourceId(row.fieldTaskId));
+    // The Crew view is assignment-filtered. Only fresh FIELD detail can authorize a command.
+    check(isCrewResourceId(row.assignedToUserId) &&
+      row.assignedToUserId.toLowerCase() === owner.actor.toLowerCase());
+    check(row.instructions == null || typeof row.instructions === 'string');
+    check(typeof row.status === 'string' && typeof row.measurementScope === 'string' &&
+      Number.isInteger(row.requiredMeasurementType) && row.requiredMeasurementType >= 0 && row.requiredMeasurementType <= 255);
+  }
+  check(unique(batch.items.map(row => row.id)) && unique(batch.items.map(row => row.fieldTaskId)));
 }
-export async function closeDefectGroup(projectId: string, groupId: string, reason: string, key: string, version: string) {
-  return mutation(await apiClient.post<DefectGroupView>(`/projects/${projectId}/defect-groups/${groupId}/close`, { reason }, { headers: headers(key, version) }));
+
+export async function readCrewBatches(owner: QueueIdentity, filter: BatchFilter & { afterId?: string }, signal?: AbortSignal) {
+  const { projectId, groupId, afterId } = filter;
+  check(isCrewResourceId(projectId) && (groupId === undefined || isCrewResourceId(groupId)) &&
+    (afterId === undefined || isCrewResourceId(afterId)));
+  const { data } = await readForCrew(owner, signal, () =>
+    apiClient.get<BatchPage>(`/projects/${projectId}/measurement-batches`, { params: { groupId, afterId, limit: 50 }, signal }));
+  check(Array.isArray(data?.items) && data.items.length <= 50);
+  const cursor = data.nextCursor ?? null;
+  check(cursor === null || (isCrewResourceId(cursor) && cursor.toLowerCase() !== afterId?.toLowerCase() && data.items.length > 0));
+  for (const batch of data.items) validate(batch, owner, filter);
+  check(unique(data.items.map(batch => batch.id)));
+  return { items: data.items, nextCursor: cursor };
 }
-export async function listDefectGroupHistory(projectId: string, groupId: string, params: { afterId?: string; limit?: number } = {}, signal?: AbortSignal) {
-  return (await apiClient.get<Page<unknown>>(`/projects/${projectId}/defect-groups/${groupId}/history`, { params, signal })).data;
+
+export async function readCrewBatch(owner: QueueIdentity, projectId: string, batchId: string, signal?: AbortSignal) {
+  check(isCrewResourceId(projectId) && isCrewResourceId(batchId));
+  const { data, headers } = await readForCrew(owner, signal, () =>
+    apiClient.get<CrewBatch>(`/projects/${projectId}/measurement-batches/${batchId}`, { signal }));
+  validate(data, owner, { projectId });
+  check(headers?.etag === `"${data.version}"`);
+  check(data.id.toLowerCase() === batchId.toLowerCase());
+  return data;
 }
-export async function previewMeasurementBatch(projectId: string, groupId: string, input: MeasurementBatchInput, key: string, version: string) {
-  return mutation(await apiClient.post<unknown>(`/projects/${projectId}/defect-groups/${groupId}/measurement-batches/preview`, input, { headers: headers(key, version) }));
+
+export function fieldRoute(batch: CrewBatch, item: BatchItem) {
+  return { pathname: CREW_WO_DETAIL, params: { projectId: batch.projectId, id: item.fieldTaskId } } as const;
 }
-export async function dispatchMeasurementBatch(projectId: string, groupId: string, input: MeasurementBatchInput, key: string, version: string) {
-  return mutation(await apiClient.post<MeasurementBatchView>(`/projects/${projectId}/defect-groups/${groupId}/measurement-batches`, input, { headers: headers(key, version) }));
-}
-export async function listMeasurementBatches(projectId: string, params: { groupId?: string; afterId?: string; limit?: number } = {}, signal?: AbortSignal) {
-  return (await apiClient.get<Page<MeasurementBatchView>>(`/projects/${projectId}/measurement-batches`, { params, signal })).data;
-}
-export async function getMeasurementBatch(projectId: string, batchId: string, signal?: AbortSignal) {
-  const response = await apiClient.get<MeasurementBatchView>(`/projects/${projectId}/measurement-batches/${batchId}`, { signal });
-  return { data: response.data, etag: extractEtagFromResponse(response) };
-}
-export async function listMeasurementBatchHistory(projectId: string, batchId: string, params: { afterId?: string; limit?: number } = {}, signal?: AbortSignal) {
-  return (await apiClient.get<Page<unknown>>(`/projects/${projectId}/measurement-batches/${batchId}/history`, { params, signal })).data;
+
+export function batchReadError(error: unknown) {
+  const response = (error as { response?: { status?: number; data?: { code?: string } } })?.response;
+  if (response?.status === 404 && response.data?.code === 'feature_disabled') return 'Chức năng lô đo chưa được bật trên môi trường này.';
+  if (response?.status === 403) return 'Bạn không còn quyền xem dữ liệu này. Hãy tải lại danh sách.';
+  if (response?.status === 401) return 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.';
+  if (response?.status === 404) return 'Không tìm thấy dữ liệu trong dự án này.';
+  if (error instanceof Error && error.message === 'crew_batch_invalid') return 'Dữ liệu lô đo không khớp. Vui lòng tải lại.';
+  return 'Không tải được dữ liệu. Kiểm tra kết nối mạng và thử lại.';
 }

@@ -5,7 +5,7 @@ import { Keyboard, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BottomNav } from '../../src/components/BottomNav';
 import { ProviderInsetScreens } from '../../src/components/SafeAreaScreen';
-import { CREW_EXECUTION_TIMELINE, CREW_FIELD_DISCOVERY, CREW_SYNC, CREW_SYNC_DETAILS } from '../../src/constants/routes';
+import { CREW_GROUP_BATCHES, CREW_EXECUTION_TIMELINE, CREW_FIELD_DISCOVERY, CREW_SYNC, CREW_SYNC_DETAILS } from '../../src/constants/routes';
 import { warmColors as colors } from '../../src/design-tokens';
 import { useFastTrackP1AutoSync } from '../../src/hooks/useFastTrackP1AutoSync';
 
@@ -21,6 +21,7 @@ const CREW_TABS = [
       '/(crew)/notifications',
       '/(crew)/wo-detail',
       CREW_EXECUTION_TIMELINE,
+      CREW_GROUP_BATCHES,
       '/(crew)/navigation',
       '/(crew)/task-map',
       '/(crew)/progress',

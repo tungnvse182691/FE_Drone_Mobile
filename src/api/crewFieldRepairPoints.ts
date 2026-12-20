@@ -1,43 +1,121 @@
 import { apiClient } from './client';
-import { extractEtagFromResponse, formatStrongIfMatch } from './crewApi';
+import { isCrewResourceId, isRepairItemVersion } from './crewApi';
+import type { DiscoveryGrant } from './crewFieldDiscovery';
+import type { QueueIdentity } from '../offline/upload-queue';
+import { readForCrew } from './defectGroups';
 
-export interface FieldRepairPointCreateInput { clientObservationId: string; assignmentId: string }
-export interface FieldRepairPointView { id: string; projectId: string; parentTaskId: string; assignmentId: string; crewId: string; flowVersion: number; state: string; sourceState: string; defectId: string | null; version: string; createdAt: string; latestAssessmentId: string | null; latestSubmissionId: string | null; startedAt: string | null; finishedAt: string | null; windowExpiresAt: string | null; confirmedAt: string | null; sourceVersion: string; executionTimeBasis: string; claimedStartedAt?: string | null; claimedFinishedAt?: string | null }
-export interface FieldRepairPointListItem { id: string; parentTaskId: string; crewId: string; state: string; sourceState: string; createdAt: string; version: string }
-export interface FieldRepairPointPage { items: FieldRepairPointListItem[]; nextCursor: string | null; limit: number }
-export interface FieldPointPhotoInput { fileId: string; captureOriginId: string; purpose: string; checksumSha256: string; fileVersion: string; capturedAt?: string | null; captureFacts?: unknown }
-export interface FieldDiscoverySubmitInput { originId: string; grantId?: string | null; description: string; defectTypeCode: string; severity: number; observedAt: string; scope: unknown; chainage: string; segmentConfirmed: boolean; measurements: unknown; photos?: unknown[] }
-export interface FieldPointAssessmentInput { originId: string; source: FieldDiscoverySubmitInput; photos: FieldPointPhotoInput[] }
-export interface FieldPointExecutionInput { originId: string; dependencyId: string }
-export interface FieldPointResultInput { originId: string; assessmentId: string; startOriginId: string; finishOriginId: string; photos: FieldPointPhotoInput[] }
-export interface FieldPointReviewInput { originId: string; submissionId: string; decision: string; reason: string; offlineAcceptance?: unknown }
-export interface FieldPointFinalInput { originId: string; reviewId: string; reason: string }
-export interface FieldPointIncidentInput { originId: string; startOriginId: string; reason: string; photos: FieldPointPhotoInput[] }
-export interface FieldPointStopInput { originId: string; startOriginId: string; reason: string }
-export interface FieldPointDispositionInput { originId: string; incidentId: string; disposition: string; reason: string; sourceVersion: string }
-export interface FieldPointSourceCorrectionInput { originId: string; supersedesDecisionId: string; action: string; reason: string; sourceVersion: string; defectId?: string | null; defectVersion?: string | null }
-export interface FieldPointActionView { entryId: string; point: FieldRepairPointView; reasonCodes: string[] }
-export interface FieldPointHistoryView { point: FieldRepairPointView; parentStartOriginId: string | null; originalWindowStartedAt: string | null; executionTimeBasis: string; entries: unknown[]; nextAfterEntryId: string | null }
-export interface FieldPointGrantView { flowVersion: number; executionMode: string; grant: unknown }
-export interface MutationResult<T> { data: T; etag: string; replayed: boolean }
-function h(key: string, version?: string) { return { 'Idempotency-Key': key, ...(version ? { 'If-Match': formatStrongIfMatch(version) } : {}) }; }
-function result<T>(response: { data: T; headers?: unknown }): MutationResult<T> { const headers = response.headers as Record<string, string | undefined> | undefined; return { data: response.data, etag: extractEtagFromResponse(response), replayed: String(headers?.['idempotency-replayed'] ?? headers?.['Idempotency-Replayed'] ?? '').toLowerCase() === 'true' }; }
+export interface FieldPointScope { projectId: string; taskId: string; assignmentId: string }
+export interface FieldPointSummary {
+  id: string; parentTaskId: string; crewId: string; state: string; sourceState: string; version: string;
+}
+export interface FieldPoint extends FieldPointSummary {
+  projectId: string; assignmentId: string; flowVersion: number; sourceVersion: string;
+  latestAssessmentId: string | null; latestSubmissionId: string | null;
+  windowExpiresAt: string | null; startedAt: string | null; finishedAt: string | null;
+  executionTimeBasis: string;
+}
+export type FieldPointPhotoPurpose = 'BEFORE' | 'MEASUREMENT' | 'AFTER';
+export interface FieldPointPhoto {
+  fileId: string; captureOriginId: string; purpose: FieldPointPhotoPurpose;
+  checksumSha256: string; fileVersion: string; capturedAt: string | null;
+  captureFacts?: { longitude: number; latitude: number } | null;
+}
+export interface FieldPointEntry {
+  id: string; originId: string; actorId: string; kind: string;
+  payload: Record<string, unknown>; photos: FieldPointPhoto[]; reasonCodes: string[];
+}
+interface FieldPointHistoryPage {
+  point: FieldPoint; entries: FieldPointEntry[]; nextAfterEntryId: string | null;
+}
+function projectPath(scope: FieldPointScope) {
+  if (![scope.projectId, scope.taskId, scope.assignmentId].every(isCrewResourceId)) throw Error('field_point_lineage_invalid');
+  return `/projects/${scope.projectId}`;
+}
 
-export async function listFieldRepairPoints(projectId: string, params: { parentTaskId?: string; state?: string; limit?: number; cursor?: string } = {}, signal?: AbortSignal) { return (await apiClient.get<FieldRepairPointPage>(`/projects/${projectId}/field-repair-points`, { params, signal })).data; }
-export async function getFieldRepairPoint(projectId: string, pointId: string, signal?: AbortSignal) { const response = await apiClient.get<FieldRepairPointView>(`/projects/${projectId}/field-repair-points/${pointId}`, { signal }); return { data: response.data, etag: extractEtagFromResponse(response) }; }
-export async function createFieldRepairPoint(projectId: string, taskId: string, input: FieldRepairPointCreateInput, key: string, parentVersion: string) { return result(await apiClient.post<FieldRepairPointView>(`/projects/${projectId}/field-inspection-tasks/${taskId}/repair-points`, input, { headers: h(key, parentVersion) })); }
-export async function listPointExecutionGrants(projectId: string, taskId: string, signal?: AbortSignal) { return (await apiClient.get<FieldPointGrantView[]>(`/projects/${projectId}/field-inspection-tasks/${taskId}/point-execution-grants`, { signal })).data; }
-export async function createPointExecutionGrant(projectId: string, taskId: string, input: unknown, key: string, parentVersion: string) { return result(await apiClient.post<FieldPointGrantView>(`/projects/${projectId}/field-inspection-tasks/${taskId}/point-execution-grants`, input, { headers: h(key, parentVersion) })); }
-export async function readFieldRepairPointHistory(projectId: string, pointId: string, params: { afterEntryId?: string } = {}, signal?: AbortSignal) { return (await apiClient.get<FieldPointHistoryView>(`/projects/${projectId}/field-repair-points/${pointId}/history`, { params, signal })).data; }
-async function execute<T>(projectId: string, pointId: string, action: string, input: T & { originId: string }, key: string, version: string) { return result(await apiClient.post<FieldPointActionView>(`/projects/${projectId}/field-repair-points/${pointId}/${action}`, input, { headers: h(key, version) })); }
-export const assessFieldRepairPoint = (p: string, id: string, input: FieldPointAssessmentInput, key: string, version: string) => execute(p, id, 'assessments', input, key, version);
-export const startFieldRepairPoint = (p: string, id: string, input: FieldPointExecutionInput, key: string, version: string) => execute(p, id, 'starts', input, key, version);
-export const finishFieldRepairPoint = (p: string, id: string, input: FieldPointExecutionInput, key: string, version: string) => execute(p, id, 'finishes', input, key, version);
-export const submitFieldRepairPoint = (p: string, id: string, input: FieldPointResultInput, key: string, version: string) => execute(p, id, 'submissions', input, key, version);
-export const reviewFieldRepairPoint = (p: string, id: string, input: FieldPointReviewInput, key: string, version: string) => execute(p, id, 'reviews', input, key, version);
-export const confirmFieldRepairPoint = (p: string, id: string, input: FieldPointFinalInput, key: string, version: string) => execute(p, id, 'final-confirmation', input, key, version);
-export const reportFieldRepairPointIncident = (p: string, id: string, input: FieldPointIncidentInput, key: string, version: string) => execute(p, id, 'incidents', input, key, version);
-export const stopFieldRepairPoint = (p: string, id: string, input: FieldPointStopInput, key: string, version: string) => execute(p, id, 'stop-orders', input, key, version);
-export const disposeFieldRepairPointIncident = (p: string, id: string, input: FieldPointDispositionInput, key: string, version: string) => execute(p, id, 'dispositions', input, key, version);
-export async function submitFieldRepairPointSource(projectId: string, pointId: string, input: FieldDiscoverySubmitInput, key: string, sourceVersion: string) { return result(await apiClient.post<unknown>(`/projects/${projectId}/field-repair-points/${pointId}/source-submissions`, input, { headers: h(key, sourceVersion) })); }
-export async function correctFieldRepairPointSource(projectId: string, pointId: string, input: FieldPointSourceCorrectionInput, key: string, pointVersion: string) { return result(await apiClient.post<unknown>(`/projects/${projectId}/field-repair-points/${pointId}/source-corrections`, input, { headers: h(key, pointVersion) })); }
+export const fieldPointParentPath = (scope: FieldPointScope) => `${projectPath(scope)}/field-inspection-tasks/${scope.taskId}`;
+const pointsPath = (scope: FieldPointScope) => `${projectPath(scope)}/field-repair-points`;
+function pointPath(scope: FieldPointScope, id: string) {
+  if (!isCrewResourceId(id)) throw Error('field_point_lineage_invalid');
+  return `${pointsPath(scope)}/${id}`;
+}
+
+function validateSummary(item: FieldPointSummary, owner: QueueIdentity, scope: FieldPointScope) {
+  if (!isCrewResourceId(item?.id) || item.parentTaskId !== scope.taskId || item.crewId !== owner.actor ||
+      ![item.state, item.sourceState].every(value => typeof value === 'string' && value.trim()) ||
+      !isRepairItemVersion(item.version)) throw Error('field_point_lineage_invalid');
+}
+
+export function validateFieldPoint(point: FieldPoint, owner: QueueIdentity, scope: FieldPointScope, id: string, etag?: unknown) {
+  validateSummary(point, owner, scope);
+  if (point.id !== id || point.projectId !== scope.projectId || point.assignmentId !== scope.assignmentId ||
+      point.flowVersion !== 2 || !isRepairItemVersion(point.sourceVersion) ||
+      (etag !== undefined && etag !== `"${point.version}"`)) throw Error('field_point_lineage_invalid');
+  return point;
+}
+
+export async function listFieldPoints(owner: QueueIdentity, scope: FieldPointScope, signal?: AbortSignal) {
+  const items = new Map<string, FieldPointSummary>();
+  const cursors = new Set<string>();
+  let cursor: string | null = null;
+  do {
+    const params: { parentTaskId: string; limit: number; cursor?: string } = { parentTaskId: scope.taskId, limit: 50 };
+    if (cursor !== null) params.cursor = cursor;
+    const response = await readForCrew(owner, signal, () => apiClient.get<{ items: FieldPointSummary[]; nextCursor: string | null }>(pointsPath(scope), { params, signal }));
+    if (!Array.isArray(response.data?.items) || response.data.items.length > 50) throw Error('field_point_lineage_invalid');
+    for (const item of response.data.items) {
+      validateSummary(item, owner, scope);
+      if (items.has(item.id)) throw Error('field_point_duplicate');
+      items.set(item.id, item);
+    }
+    cursor = response.data.nextCursor ?? null;
+    if (cursor !== null) {
+      if (typeof cursor !== 'string' || !cursor.trim() || !response.data.items.length || cursor.length > 4096 || cursors.has(cursor)) throw Error('field_point_cursor_invalid');
+      cursors.add(cursor);
+    }
+  } while (cursor !== null);
+  return [...items.values()];
+}
+
+export async function readFieldPoint(owner: QueueIdentity, scope: FieldPointScope, pointId: string, signal?: AbortSignal) {
+  const response = await readForCrew(owner, signal, () => apiClient.get<FieldPoint>(pointPath(scope, pointId), { signal }));
+  return validateFieldPoint(response.data, owner, scope, pointId, response.headers?.etag ?? null);
+}
+
+export async function readFieldPointHistory(owner: QueueIdentity, scope: FieldPointScope, pointId: string, signal?: AbortSignal) {
+  const entries = new Map<string, FieldPointEntry>();
+  const cursors = new Set<string>();
+  let cursor: string | null = null;
+  const point = await readFieldPoint(owner, scope, pointId, signal);
+  do {
+    const params: { afterEntryId?: string } = cursor ? { afterEntryId: cursor } : {};
+    const response = await readForCrew(owner, signal, () => apiClient.get<FieldPointHistoryPage>(`${pointPath(scope, pointId)}/history`, { params, signal }));
+    const page = response.data;
+    validateFieldPoint(page.point, owner, scope, pointId);
+    if (page.point.version !== point.version || page.point.sourceVersion !== point.sourceVersion ||
+        !Array.isArray(page.entries)) throw Error('field_point_snapshot_changed');
+    for (const entry of page.entries) {
+      if (!isCrewResourceId(entry?.id) || !isCrewResourceId(entry.originId) || !isCrewResourceId(entry.actorId) ||
+          !entry.payload || typeof entry.payload !== 'object' || Array.isArray(entry.payload) || !Array.isArray(entry.photos) || !Array.isArray(entry.reasonCodes)) throw Error('field_point_lineage_invalid');
+      if (entries.has(entry.id)) throw Error('field_point_duplicate');
+      entries.set(entry.id, entry);
+    }
+    cursor = page.nextAfterEntryId ?? null;
+    if (cursor !== null) {
+      if (!page.entries.length || !isCrewResourceId(cursor) || cursors.has(cursor)) throw Error('field_point_cursor_invalid');
+      cursors.add(cursor);
+    }
+  } while (cursor !== null);
+  return { point, entries: [...entries.values()] };
+}
+
+export async function listFieldPointGrants(owner: QueueIdentity, scope: FieldPointScope, signal?: AbortSignal) {
+  const { data } = await readForCrew(owner, signal, () => apiClient.get<{ flowVersion: number; executionMode: string; grant: DiscoveryGrant }[]>(
+    `${fieldPointParentPath(scope)}/point-execution-grants`, { signal }));
+  if (!Array.isArray(data) || data.some(({ flowVersion, executionMode, grant }) =>
+    flowVersion !== 2 || executionMode !== 'CONDITIONAL_FT' || !isCrewResourceId(grant?.id) ||
+    grant.parentAssignmentId !== scope.assignmentId || grant.crewId !== owner.actor ||
+    !isRepairItemVersion(grant.version) || !isCrewResourceId(grant.segmentId) ||
+    !isCrewResourceId(grant.scope?.routeVersionId) || !Array.isArray(grant.measurements) ||
+    !Array.isArray(grant.stopConditions))) throw Error('field_point_lineage_invalid');
+  return data.map(item => item.grant);
+}
