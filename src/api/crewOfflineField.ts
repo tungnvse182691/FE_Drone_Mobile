@@ -24,7 +24,7 @@ export interface OfflineTaskReadOperation {
   probe?: Awaited<ReturnType<typeof inspectOfflineDevice>>;
 }
 
-export async function readOfflineCrewTask(identity:QueueIdentity,projectId:string,taskId:string,operation?: OfflineTaskReadOperation,trace?: CrewTaskOpenTrace) {
+export async function readOfflineCrewTask(identity:QueueIdentity,projectId:string,taskId:string,operation?: OfflineTaskReadOperation,trace?: CrewTaskOpenTrace,mode: 'task' | 'display' = 'task') {
   crewReadGuard(identity);
   const assignmentRevision=crewAssignmentEndRevision(identity,projectId,taskId);
   if(await hasCrewAssignmentEnded(identity,projectId,taskId))throw Error('field_assignment_reassigned');
@@ -54,7 +54,9 @@ export async function readOfflineCrewTask(identity:QueueIdentity,projectId:strin
   if(!snapshots.length)throw Error('offline_verified_snapshot_not_downloaded');
   const snapshot=snapshots.at(-1)!,facts=snapshot.snapshot as OfflineRecord;
   if(snapshot.id!==(headSnapshot?.receipt as {id?:string} | undefined)?.id)throw Error('offline_current_snapshot_required');
-  if(facts.repair!=null)validateRepairSnapshot(snapshot,identity);
+  if(facts.fieldPointAuthority != null) {
+    if(mode !== 'display' || read.body(headSnapshot!).prepareFieldPoints !== true) throw Error('offline_task_snapshot_required');
+  } else if(facts.repair!=null)validateRepairSnapshot(snapshot,identity);
   return {snapshot,facts,registrationId,deviceId:probe.deviceId,assertCurrent};
 }
 

@@ -218,6 +218,33 @@ function fixture(status='NewAssigned'){
  return {module,identity,project,task,snapshot,device,registration,rows,source,setEditor:v=>{editorSource=v;},get saved(){return saved;},get calls(){return calls;},get reads(){return reads;},get probes(){return probes;},switch:()=>active=false};
 }
 
+test('POINT restart opens downloaded points in signed-only mode without normal draft or task authority',async()=>{
+ const {screen}=require('./helpers/roadfe-screen.cjs'),h=fixture('InProgress');
+ h.snapshot.snapshot.fieldPointAuthority={schemaVersion:3};
+ const args=[h.identity,h.project,h.task];
+ await assert.rejects(h.module.readOfflineCrewTask(...args,undefined,undefined,'display'),/task_snapshot_required/);
+ h.source.rows.at(-1).body=JSON.stringify({taskId:h.task,prepareFieldPoints:true});
+ await assert.rejects(h.module.readOfflineCrewTask(...args),/task_snapshot_required/);
+ const task={id:h.task,projectId:h.project,detail:{taskCode:'QA'}};
+ let available=false,requested;
+ const ui=screen('src/components/crew/CrewOfflineFieldTask.tsx',{exportName:'CrewOfflineFieldTaskSession',expose:'CrewOfflineFieldTaskSession',props:{identity:h.identity,projectId:h.project,taskId:h.task},modules:{
+  '../AppHeader':{AppHeader:'AppHeader'},'../SafeAreaScreen':{SafeAreaScreen:'SafeAreaScreen'},'../Card':{Card:'Card'},'../Button':{Button:'Button'},
+  '../../offline/upload-queue':{sameQueueIdentity:()=>true},'../../api/crewOfflineField':h.module,
+  '../../api/crewOfflineEditorStorage':{readValidatedCrewEditorTask:async(...args)=>{assert.equal(args.at(-1),'field-points');if(!available)throw Error('missing');return task;}},
+  '../../api/crewOfflinePreparation':{recoverAndDownloadCrewOfflineTask:async(...args)=>{requested=args;available=true;}},
+  '../../api/crewOfflineJournal':{},'../../api/crewFieldDraft':{}
+ }});
+ ui.render();await ui.flush();
+ assert.equal(ui.nodes().some(n=>n.type==='CrewFieldPointWorkflow'),false);
+ assert.equal(ui.nodes().find(n=>n.type==='CrewOfflinePointPanel').props.scope.assignmentId,h.snapshot.assignmentId);
+ await ui.press('Tải lại dữ liệu điểm');await ui.flush();
+ assert.deepEqual(requested,[...args,undefined,true,'field-points']);
+ const workflow=ui.nodes().find(n=>n.type==='CrewFieldPointWorkflow');
+ assert.equal(workflow.props.offlineOnly,true);assert.equal(workflow.props.task,task);
+ assert.equal(ui.nodes().some(n=>n.type==='CrewLateClaimPanel'||n.type==='Button'),false);
+ ui.unmount();
+});
+
 test('snapshot validation reuses a journal read and a native probe only when supplied for the same operation',async()=>{
  const h=fixture();
  assert.equal((await h.module.readOfflineCrewTask(h.identity,h.project,h.task)).snapshot,h.snapshot);

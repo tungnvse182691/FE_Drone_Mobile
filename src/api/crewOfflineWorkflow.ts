@@ -13,6 +13,53 @@ export interface SourceSnapshot {
   id:string;taskId:string;assignmentId:string;originalActorId:string;deviceRegistrationId:string;taskVersion:string;
   assignmentHash:string;contentHash:string;downloadedAt:string;snapshot:unknown;
 }
+export interface OfflinePointAuthority {
+  schemaVersion: 3;
+  projectId: string; snapshotId: string; taskId: string; assignmentId: string; actorId: string;
+  deviceRegistrationId: string; issuedAt: string;
+  executionTimeProvenance: 'UNCERTAIN';
+  executionPermission: 'REQUIRES_PINNED_GRANT_AND_ORIGINAL_WINDOW';
+  points: { id: string; version: string; sourceVersion: string; state: string;
+    parentStartOriginId: string | null; originalWindowExpiresAt: string | null }[];
+  grants: { grant: import('./crewFieldDiscovery').DiscoveryGrant & { policyRevisionId: string };
+    parentStartOriginId: string | null; originalWindowStartedAt: string | null;
+    windowExpiresAt: string | null; reasonCode: string | null }[];
+}
+
+/** A pin identifies an existing source. The server revalidates the grant and window on admission. */
+export function validatePointSnapshot(v: SourceSnapshot, identity: QueueIdentity, projectId: string): OfflinePointAuthority {
+  const source = v.snapshot as Record<string, unknown>;
+  const auth = source?.fieldPointAuthority as OfflinePointAuthority;
+  const instant = (x: unknown) => typeof x === 'string' && Number.isFinite(Date.parse(x));
+  if (identity.role !== 'REPAIR_CREW' || ![projectId, v.taskId, v.deviceRegistrationId, identity.actor].every(isCrewResourceId) ||
+      source?.fastTrackOfflineAuthority != null || source?.id !== v.taskId || source.projectId !== projectId ||
+      source.assignmentId !== v.assignmentId || source.originalActorId !== identity.actor ||
+      !['InProgress', 'SupplementRequired'].includes(String(source.status)) ||
+      auth?.schemaVersion !== 3 || auth.snapshotId !== v.id || auth.projectId !== projectId ||
+      auth.taskId !== v.taskId || auth.assignmentId !== v.assignmentId || auth.actorId !== identity.actor ||
+      auth.deviceRegistrationId !== v.deviceRegistrationId || !instant(auth.issuedAt) || !instant(v.downloadedAt) ||
+      auth.executionTimeProvenance !== 'UNCERTAIN' || auth.executionPermission !== 'REQUIRES_PINNED_GRANT_AND_ORIGINAL_WINDOW' ||
+      !Array.isArray(auth.points) || auth.points.length > 1000 || auth.points.some(p =>
+        !isCrewResourceId(p?.id) || !isRepairItemVersion(p.version) || !isRepairItemVersion(p.sourceVersion) ||
+        typeof p.state !== 'string' || !p.state.trim() || (p.parentStartOriginId != null && !isCrewResourceId(p.parentStartOriginId)) ||
+        (p.originalWindowExpiresAt != null && !instant(p.originalWindowExpiresAt))) ||
+      new Set(auth.points.map(p => p.id.toLowerCase())).size !== auth.points.length ||
+      !Array.isArray(auth.grants) || auth.grants.length > 100 || auth.grants.some(pin => {
+        const g = pin?.grant;
+        return !isCrewResourceId(g?.id) || !isCrewResourceId(g.policyRevisionId) || !isRepairItemVersion(g.version) ||
+          g.parentAssignmentId !== v.assignmentId || g.crewId !== identity.actor || g.revokedAt !== null ||
+          !isCrewResourceId(g.segmentId) || typeof g.checklistVersion !== 'string' || !g.checklistVersion.trim() ||
+          typeof g.defectTypeCode !== 'string' || !g.defectTypeCode.trim() || !Array.isArray(g.measurements) || !Array.isArray(g.stopConditions) ||
+          !instant(g.startsAt) || !instant(g.endsAt) || Date.parse(g.endsAt) <= Math.max(Date.parse(auth.issuedAt), Date.parse(g.startsAt)) ||
+          (pin.windowExpiresAt == null ? pin.parentStartOriginId != null || pin.originalWindowStartedAt != null :
+            !isCrewResourceId(pin.parentStartOriginId) || !instant(pin.originalWindowStartedAt) || !instant(pin.windowExpiresAt) ||
+            Date.parse(pin.windowExpiresAt) <= Date.parse(pin.originalWindowStartedAt!));
+      }) || new Set(auth.grants.map(p => p.grant.id.toLowerCase())).size !== auth.grants.length)
+    throw Error('offline_point_authority_invalid');
+  validateSnapshot(v, identity, { id: auth.snapshotId, taskId: auth.taskId, assignmentId: auth.assignmentId,
+    deviceRegistrationId: auth.deviceRegistrationId, taskVersion: v.taskVersion });
+  return auth;
+}
 export interface OfflineItemReceipt {
   originId:string;kind:string;state:string;code:string|null;effectId:string|null;canonicalOriginId:string|null;
   durableAcknowledgment:boolean;serverReceivedAt:string;outcome:unknown;admission?:OfflineAdmissionReadback|null;

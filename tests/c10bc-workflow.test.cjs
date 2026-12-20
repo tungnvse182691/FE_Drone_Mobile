@@ -298,7 +298,7 @@ function fastTrackProofHarness(){
  const db={getFirstAsync:async(_sql,id,kind)=>stored?.id===id&&stored?.kind===kind?{payload:stored.payload}:null};
  const detail={id:task,projectId:h.project,version:snapshot.taskVersion,assignmentId:repair.assignmentId,assignedToUserId:h.i.actor,firstStartOriginId:repair.originalCrewFirstStartId,status:'InProgress',mode:'CONDITIONAL_FT',repairContext:{packageId:repair.packageId,itemId:repair.itemId,bindingId:repair.bindingId,itemVersion:repair.itemVersion,mode:'FAST_TRACK'}};
  const deps={'./crewSafetyWorkflow':{crewReadGuard:guard},'./crewOfflineJournal':{},'./crewOfflineDevice':{},'./crewOfflineWorkflow':{validateRepairSnapshot:()=>repair},'./crewApi':{isCrewResourceId:x=>typeof x==='string'&&/^[a-f0-9-]{36}$/i.test(x),getRepairEligibilityReal:async()=>({data,etag:'"'+data.version+'"'}),getFieldInspectionTaskDetailReal:async()=>{detailReads++;return {data:{...detail,...alterDetail},etag:'"'+snapshot.taskVersion+'"'};},validateCrewTaskDetail:()=>{}},'./crewOfflineEditorSource':{},'../utils/uuid':{},'./crewOfflineTimeAnchor':{},'../offline/database':{openDatabase:()=>db,initDatabase:async()=>{},saveDraft:async(_db,id,kind,payload)=>{guard();stored={id,kind,payload:JSON.stringify(payload)};}}};
- const app=load('src/api/crewOfflinePreparation.ts',deps);
+ const app=load('src/api/crewOfflinePreparation.ts',{...deps,'./crewPointHistoryCache':{}});
  return {h,repair,snapshot,data,app,db,api:deps['./crewApi'],get stored(){return stored;},get detailReads(){return detailReads;},switch:()=>active=false,alterDetail:value=>alterDetail=value};
 }
 test('FastTrack eligibility preparation retains exact original window with snapshot/item/policy custody and no invented expiry',async()=>{

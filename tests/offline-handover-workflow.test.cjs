@@ -134,6 +134,37 @@ test('legacy decoder only reads capture bytes for an existing received import', 
   assert.deepEqual(h.opened, [[h.deviceId, h.artifact.cipherEnvelopeJson, h.key]]);
 });
 
+test('a signed V3 point never becomes a legacy handover, including after receipt or retry', async () => {
+  const h = legacyCapture(), pointResourceId = crypto.randomUUID();
+  const body = JSON.stringify({
+    batchId: h.record.proof.sourceBatchId, sourceDeviceRegistrationId: h.record.proof.registrationId,
+    operations: [{ schemaVersion: 3, originalActorId: h.identity.actor, taskId: h.taskId,
+      point: { pointId: pointResourceId }, repair: null }],
+    signature: 'fixture',
+  });
+  for (const phase of ['PREPARED', 'UNKNOWN_OUTCOME', 'RECEIVED', 'RECONCILED']) {
+    const row = { ...h.record, phase, body, proof: { ...h.record.proof, kind: 'signed-point-v3-batch',
+      descriptors: [{ pointResourceId, repairResourceId: null }] } };
+    const original = JSON.stringify(row);
+    await assert.rejects(h.decoder.readHandoverCapture(row, h.identity, h.taskId, h.evidence), /handover_import_source_required/);
+    assert.equal(JSON.stringify(row), original);
+  }
+  assert.deepEqual(h.reads, []);
+  assert.deepEqual(h.opened, []);
+});
+
+test('a received legacy package retains its source actor and registration independently of the recipient', async () => {
+  for (const mismatch of ['sourceActorId', 'sourceDeviceRegistrationId']) {
+    const h = legacyCapture();
+    h.grant[mismatch] = mismatch === 'sourceActorId' ? h.identity.actor : h.record.proof.registrationId;
+    const original = JSON.stringify(h.record);
+    await assert.rejects(h.decoder.readHandoverCapture(h.record, h.identity, h.taskId, h.evidence), /handover_package_mismatch/);
+    assert.equal(JSON.stringify(h.record), original);
+    assert.deepEqual(h.reads, ['grants', 'packages']);
+    assert.deepEqual(h.opened, []);
+  }
+});
+
 test('legacy decoder rejects uncertain commands, wrong partition, revoked grant and mismatched capture', async () => {
   const h = legacyCapture();
   const read = (record = h.record, identity = h.identity, evidence = h.evidence) =>

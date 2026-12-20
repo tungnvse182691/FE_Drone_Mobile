@@ -177,12 +177,16 @@ function screen(file, options = {}) {
     if(name.endsWith('/crew/CrewOfflineFieldTask'))return{CrewOfflineFieldTask:'CrewOfflineFieldTask'};
     if(name.endsWith('/hooks/useCrewFieldTaskRecovery'))return{useCrewFieldTaskRecovery:()=>({items:[],failed:false})};
     // Photo metadata modal has its own behavior tests in crew-photo-gps.
+    if(name==='./CrewOfflinePointPanel')return{CrewOfflinePointPanel:'CrewOfflinePointPanel'};
+    if(name.endsWith('/crew/CrewFieldPointWorkflow')||name==='./CrewFieldPointWorkflow')return{CrewFieldPointWorkflow:'CrewFieldPointWorkflow'};
     if(name.endsWith('/crew/CrewPhotoInfo'))return{CrewPhotoInfo:'CrewPhotoInfo'};
     if(name.endsWith('/components/Button')||name.endsWith('/components/reporter/Button'))return{Button:'Button'};
     if(name.endsWith('/components/InputField'))return{InputField:'InputField'};
     // Login presentation has its own native-field/motion tests below this boundary.
     if(name.endsWith('/login/CinematicLoginField'))return{CinematicLoginField:'InputField'};
     if(name.endsWith('/login/LoginMotion'))return{LoginMotionView:'View',useLoginMotion:()=>({background:{},brand:{},form:{}})};
+    if(name.endsWith('/components/profile/R4ProfileCover'))return{ProfileAvatar:'ProfileAvatar',R4ProfileCover:'R4ProfileCover'};
+    if(name.endsWith('/components/OverviewRoadImage'))return{OverviewRoadImage:'OverviewRoadImage',homeOverviewStyles:{}};
     if(name.endsWith('/components/SafeAreaScreen'))return{SafeAreaScreen:'SafeAreaScreen'};
     if(/\.(png|jpg)$/.test(name))return 0;
     return h.load(path.relative(path.resolve(__dirname,'../..'),path.resolve(path.dirname(path.resolve(__dirname,'../..',file)),name))+'.ts');

@@ -7,6 +7,8 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { AppHeader } from '../AppHeader';
 import { SafeAreaScreen } from '../SafeAreaScreen';
 import { CrewLateClaimPanel } from './CrewLateClaimPanel';
+import { CrewOfflinePointPanel } from './CrewOfflinePointPanel';
+import { CrewFieldPointWorkflow } from './CrewFieldPointWorkflow';
 import { lateClaimScope } from '../../api/crewLateClaim';
 import { Card } from '../Card';
 import { Button } from '../Button';
@@ -34,11 +36,14 @@ import { recordFastTrackP1Step, sealFastTrackP1 } from '../../api/crewFastTrackP
 import { fastTrackP1MeasurementMessage } from '../../utils/crew-field-presentation';
 
 async function readOfflineTaskForDisplay(identity: QueueIdentity, projectId: string, taskId: string) {
-  const source = await readOfflineCrewTask(identity, projectId, taskId);
+  const source = await readOfflineCrewTask(identity, projectId, taskId, undefined, undefined, 'display');
+  const points = source.facts.fieldPointAuthority != null;
   // The snapshot can still be used when the optional saved task detail is unavailable.
-  const editorTask = await readValidatedCrewEditorTask(identity, projectId, taskId, source.snapshot).catch(() => null);
+  const editorTask = await readValidatedCrewEditorTask(identity, projectId, taskId, source.snapshot,
+    points ? 'field-points' : 'task').catch(() => null);
+  source.assertCurrent?.();
   const taskCode = editorTask?.detail?.taskCode;
-  return { ...source, taskCode: typeof taskCode === 'string' ? taskCode.trim() : '' };
+  return { ...source, points, pointTask: points ? editorTask : null, taskCode: typeof taskCode === 'string' ? taskCode.trim() : '' };
 }
 
 function selectTaskRecord(rows: OfflineJournalRecord[], identity: QueueIdentity, projectId: string, taskId: string) {
@@ -82,9 +87,14 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
     setBusy(running.current);
     if(!running.current)setNormalSyncStage(null);
     setReading(true);
+    setSource(null);
     if(identity)void (async()=>{
       try {
         const loaded=await readOfflineTaskForDisplay(identity,projectId,taskId);
+        if (loaded.points) {
+          if (active && live.current && sameQueueIdentity(identity)) setSource(loaded);
+          return;
+        }
         const rows=await (await openOfflineJournal(identity)).list();
         const isFastTrack=(loaded.facts.repair as Record<string,unknown>|null)?.mode==='FastTrack';
         const isP1=hasFastTrackP1Snapshot(loaded.snapshot);
@@ -160,8 +170,14 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
     if(!identity||running.current||!sameQueueIdentity(identity))return;
     running.current=true;setBusy(true);setNotice('');
     try{
-      await recoverAndDownloadCrewOfflineTask(identity,projectId,taskId,undefined,true);
+      if (source?.points) await recoverAndDownloadCrewOfflineTask(identity,projectId,taskId,undefined,true,'field-points');
+      else await recoverAndDownloadCrewOfflineTask(identity,projectId,taskId,undefined,true);
+      if (!live.current || !sameQueueIdentity(identity)) return;
       const loaded=await readOfflineTaskForDisplay(identity,projectId,taskId);
+      if (loaded.points) {
+        if (live.current && sameQueueIdentity(identity)) setSource(loaded);
+        return;
+      }
       const rows=await (await openOfflineJournal(identity)).list();
       const isFastTrack=(loaded.facts.repair as Record<string,unknown>|null)?.mode==='FastTrack';
       const isP1=hasFastTrackP1Snapshot(loaded.snapshot);
@@ -340,6 +356,16 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
   const claimScope=useMemo(() => lateClaimScope(projectId,taskId,source?.snapshot.assignmentId,repair),
     [projectId,taskId,source?.snapshot.assignmentId,repair]);
   if(!identity||!sameQueueIdentity(identity))return null;
+  if (source?.points) return <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Điểm ngoại tuyến" showBack fallbackRoute="/(crew)/sync"/>}>
+    {source.taskCode ? <DisplayCodeText value={source.taskCode} label={crewTaskDisplayCode({id:taskId,wo_code:source.taskCode})} style={styles.title}/> : null}
+    {source.pointTask ? <CrewFieldPointWorkflow key={source.snapshot.id} task={source.pointTask} offlineOnly/> :
+      <Card style={styles.card}>
+        <CrewOfflinePointPanel owner={identity} scope={{ projectId, taskId, assignmentId: source.snapshot.assignmentId }} onUpdated={refreshSnapshot}/>
+        <Text style={styles.body}>Chưa có chi tiết nhiệm vụ khớp với dữ liệu điểm. Hãy tải lại khi có mạng.</Text>
+        <Button appearance="warm" title="Tải lại dữ liệu điểm" variant="primary" loading={busy} disabled={busy} onPress={()=>void refreshSnapshot()}/>
+        {!!notice && <Text accessibilityLiveRegion="polite" style={styles.body}>{notice}</Text>}
+      </Card>}
+  </SafeAreaScreen>;
   const state=String(source?.facts.status??'');
   const discoveryOnline = !!source && discoveryRequiresOnlineStart(source.facts);
   const usedSnapshot=!!source&&record?.phase==='RECONCILED'&&(JSON.parse(record.body).operations??[]).some((o:{snapshotId?:string})=>o.snapshotId===source.snapshot.id);
@@ -419,7 +445,7 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
         <Text style={styles.instructionBody}>{pmChainage?.instructions || (source?'Chưa có hướng dẫn trong bản đã tải.':reading?'Đang đọc bản lưu nhiệm vụ…':'Chưa đọc được bản lưu nhiệm vụ.')}</Text>
       </View>:null}
       {!normalStep&&!p1Packet&&!(p1&&localStarted)&&(!source||(!record||record.phase==='RECONCILED')&&(['NewAssigned','Accepted'].includes(state)||!!repair))?<View style={styles.snapshotFooter}>
-        <Button appearance="warm" title={source?'Tải phiên bản mới':'Tải và đối soát dữ liệu nhiệm vụ'} icon={<MaterialIcons name="refresh" size={20} color={colors.brandGold} accessible={false}/>} variant="text" style={styles.refreshAction} pressedStyle={styles.pressed} loading={busy} disabled={busy} onPress={()=>void refreshSnapshot()}/>
+        <Button appearance="warm" title={source?'Tải phiên bản mới':'Tải và đối soát dữ liệu nhiệm vụ'} icon={<MaterialIcons name="refresh" size={20} color={colors.brandGold} accessible={false}/>} variant="text" style={styles.refreshAction} pressedStyle={styles.pressed} loading={busy} disabled={busy||reading} onPress={()=>void refreshSnapshot()}/>
       </View>:null}
     </Card>
     <Card style={styles.card}>

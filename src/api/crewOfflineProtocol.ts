@@ -57,6 +57,7 @@ function date(v:unknown):string {
  const utc=Date.parse(v);if(!Number.isFinite(utc)||utc<Date.parse('0001-01-01T00:00:00Z')||utc>Date.parse('9999-12-31T23:59:59.999Z'))return fail();
  return '"'+t+(fraction?'.'+fraction:'')+(oh===0&&om===0?'+00:00':offset)+'"';
 }
+export { date as offlineWebDate };
 function record(v:unknown):OfflineRecord { if(!v||typeof v!=='object'||Array.isArray(v))return fail();return v as OfflineRecord; }
 function value(type:string,v:unknown):string {
  if(type.endsWith('?'))return v==null?'null':value(type.slice(0,-1),v);
