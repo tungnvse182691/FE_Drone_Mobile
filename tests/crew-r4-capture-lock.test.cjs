@@ -17,7 +17,7 @@ const load = (file, imports) => {
   return output;
 };
 
-function setup(t, kind = 'NORMAL') {
+function setup(t, kind = 'NORMAL', { realTransfers = false } = {}) {
   const sqlite = new DatabaseSync(':memory:');
   t.after(() => sqlite.close());
   sqlite.exec('CREATE TABLE local_draft (id TEXT PRIMARY KEY, kind TEXT, payload TEXT, created_at TEXT, updated_at TEXT)');
@@ -37,6 +37,7 @@ function setup(t, kind = 'NORMAL') {
   const lockClaims = [];
   const transfers = [];
   const admissions = [];
+  const admissionIds = new Map();
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const publicKeySpki = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
   const encodedClaim = claim => Buffer.from('roadguard.h5.direct-sync.v1\0' + claim);
@@ -77,7 +78,9 @@ function setup(t, kind = 'NORMAL') {
     './client': { apiClient: { post: async (path, request) => {
       assert.equal(path, `/projects/${bundle.task.projectId}/crew-tasks/${bundle.task.taskId}/capture-admissions`);
       admissions.push(request);
-      return { data: { admissionId: randomUUID(), captureOriginId: request.captureOriginId, uploadTargetId: bundle.task.taskId } };
+      const admissionId = admissionIds.get(request.captureOriginId) ?? randomUUID();
+      admissionIds.set(request.captureOriginId, admissionId);
+      return { data: { admissionId, captureOriginId: request.captureOriginId, uploadTargetId: bundle.task.taskId } };
     } } }, './problemDetails': {}, '../utils/uuid': { uuidv4: randomUUID },
   });
   const imports = {
@@ -164,6 +167,60 @@ function setup(t, kind = 'NORMAL') {
     },
     './crewTaskR4BundleStore': { openDefaultCrewR4SqlitePort: async () => { openDraftAction(); return db; }, sha256BytesStrict: sha },
   };
+  const puts = [];
+  const metadataReads = [];
+  let beforePut = async () => {};
+  let restartTransfers = () => {};
+  if (realTransfers) {
+    const sessions = new Map();
+    const fileRows = new Map();
+    const loadTransfers = () => load('src/api/crewR4EvidenceUpload.ts', {
+      '../utils/uuid': { uuidv4: randomUUID },
+      '../offline/upload-queue': { sameQueueIdentity: owner => owner.actor === identity.actor },
+      '../offline/database': { openDatabase: () => db, initDatabase: async () => {} },
+      './crewTaskR4BundleStore': { sha256BytesStrict: sha },
+      './uploadPartUrlRenewal': load('src/api/uploadPartUrlRenewal.ts', {}),
+      './client': { apiClient: { post: async (path, { admissionId, captureOriginId, upload }) => {
+        assert.equal(path, '/offline/uploads');
+        assert.equal(admissionIds.get(captureOriginId), admissionId);
+        assert.equal(upload.targetId, bundle.task.taskId);
+        const row = { id: randomUUID(), fileId: randomUUID(), partSizeBytes: 3, status: 'PENDING', version: 'upload-v' };
+        sessions.set(row.id, { row, captureOriginId, upload, parts: [] });
+        fileRows.set(row.fileId, row.id);
+        return { data: row };
+      } } },
+      './crewApi': {
+        isCrewResourceId: id => /^[a-f0-9-]{36}$/.test(id),
+        getCrewUploadSession: async id => ({ ...sessions.get(id).row }),
+        requestCrewUploadPartUrls: async (id, [partNumber]) => ({ parts: [{ partNumber,
+          url: `https://storage.invalid/${id}/${partNumber}`, expiresAt: '2099-01-01T00:00:00Z' }] }),
+        putCrewUploadPartBytes: async (url, bytes) => {
+          const [, id, part] = new URL(url).pathname.split('/');
+          const session = sessions.get(id);
+          assert.equal(session.parts[Number(part) - 1], undefined, 'A verified or acknowledged part must not be sent again');
+          await beforePut(session.captureOriginId, Number(part));
+          puts.push([session.captureOriginId, Number(part)]);
+          session.parts[Number(part) - 1] = Buffer.from(bytes);
+          session.row.status = 'UPLOADING';
+          return { etag: `part-${part}` };
+        },
+        completeCrewUpload: async (id, parts, checksum) => {
+          const session = sessions.get(id);
+          assert.deepEqual(parts, [1, 2].map(partNumber => ({ partNumber, etag: `part-${partNumber}` })));
+          assert.equal(digest(Buffer.concat(session.parts)), checksum);
+          session.row.status = 'VERIFIED';
+          return { ...session.row };
+        },
+        getCrewFileMetadata: async fileId => {
+          const session = sessions.get(fileRows.get(fileId));
+          metadataReads.push(session.captureOriginId);
+          return { ...session.upload, id: fileId, status: session.row.status, version: 'file-v' };
+        },
+      },
+    });
+    restartTransfers = () => { imports['./crewR4EvidenceUpload'] = loadTransfers(); };
+    restartTransfers();
+  }
   const reopen = () => load('src/api/crewR4WorkDraft.ts', imports);
   const read = (store = reopen()) => store.readCrewR4WorkDraft(identity, bundle, rowKey);
   const capture = (number, phase = 'before', opts = {}) => {
@@ -181,6 +238,7 @@ function setup(t, kind = 'NORMAL') {
   return {
     reopen, bundle, rowKey, identity, photos, signed, read, capture, confirm, complete, api, registrationId,
     lockClaims, verifyClaim, transfers, admissions,
+    puts, metadataReads, restartTransfers, beforePut: action => { beforePut = action; },
     failReading: error => { readError = error; },
     beforeSignedDispatch: action => { syncAction = action; },
     beforeDraftOpen: action => { openDraftAction = action; },
@@ -191,6 +249,113 @@ function setup(t, kind = 'NORMAL') {
     recover: () => reopen().recoverCrewR4WorkDraft(identity, bundle, rowKey),
   };
 }
+
+for (const kind of ['FIELD', 'SURVEY', 'MEASURE', 'NORMAL']) {
+  test(`${kind} uploads only the persisted signed photo without submitting or locking the editor`, async (t) => {
+    const ctx = setup(t, kind);
+    const { identity, bundle, rowKey } = ctx;
+    const draft = await ctx.capture(1);
+    const id = draft.captures[0].evidence.captureOriginId;
+    const persisted = await ctx.read();
+    const work = ctx.reopen();
+    const devices = [];
+    const options = { assertCurrent: () => {}, assertDevice: async registration => devices.push(registration) };
+    const upload = () => work.uploadCrewR4WorkPhoto(identity, bundle, rowKey, id, options);
+    await Promise.all([upload(), upload()]);
+    assert.deepEqual(devices, [ctx.registrationId]);
+    assert.deepEqual(ctx.admissions.map(request => request.captureOriginId), [id]);
+    assert.equal(ctx.transfers.length, 1);
+    assert.deepEqual(await ctx.read(), persisted);
+    const edited = await ctx.capture(2);
+    assert.equal(edited.captures.length, 2);
+    await work.removeCrewR4WorkPhoto(identity, bundle, rowKey, id);
+    await assert.rejects(upload(), /crew_signed_photo_required/);
+    await assert.rejects(work.uploadCrewR4WorkPhoto(identity, bundle, `${rowKey}:wrong`, id, options), /crew_signed_photo_required/);
+    assert.equal(ctx.admissions.length, 1);
+  });
+}
+
+for (const preUploaded of [0, 1, 3]) {
+  test(`submission reuses M30 and validates M29 for all photos with ${preUploaded} manual uploads`, async (t) => {
+    const ctx = setup(t, 'FIELD', { realTransfers: true });
+    const { identity, bundle, rowKey } = ctx;
+    for (const n of [1, 2, 3]) await ctx.capture(n);
+    const draft = await ctx.read();
+    const before = draft.captures.map(({ evidence }) => evidence);
+    const ids = before.map(photo => photo.captureOriginId);
+    const entry = { kind: 'VERIFICATION', clientResultId: draft.clientResultId, before };
+    const work = ctx.reopen();
+    const options = { assertCurrent: () => {}, assertDevice: async () => {} };
+    const blocked = Promise.withResolvers();
+    const atPut = Promise.withResolvers();
+    if (preUploaded === 1) ctx.beforePut(async (id, part) => {
+      assert.equal(id, ids[0], 'Submit waits for the overlapping manual upload before reading its receipt');
+      if (part === 1) { atPut.resolve(); await blocked.promise; }
+    });
+    const manual = Promise.all(ids.slice(0, preUploaded).map(id => work.uploadCrewR4WorkPhoto(identity, bundle, rowKey, id, options)));
+    if (preUploaded === 1) await Promise.race([atPut.promise, manual]);
+    else await manual;
+    const staged = { ...draft, submission: { entries: [entry] } };
+    await work.writeCrewR4WorkDraft(identity, bundle, rowKey, staged, draft);
+    const submitting = Promise.withResolvers();
+    const result = work.verifyAndUploadCrewR4WorkPhotos(identity, bundle, staged, entry,
+      () => submitting.resolve(), { rowKey });
+    if (preUploaded === 1) {
+      await Promise.race([submitting.promise, result]);
+      await Promise.resolve();
+      assert.deepEqual(ctx.puts, []);
+      blocked.resolve();
+      await manual;
+      ctx.beforePut(async () => {});
+    }
+    const evidence = await result;
+    assert.deepEqual(evidence.map(photo => photo.captureOriginId), ids);
+    assert.ok(evidence.every(photo => photo.fileId && photo.fileVersion === 'file-v'));
+    assert.equal(new Set(evidence.map(photo => photo.fileId)).size, 3);
+    assert.equal(ctx.puts.length, 6);
+    for (const id of ids) {
+      assert.deepEqual(ctx.puts.filter(([capture]) => capture === id).map(([, part]) => part), [1, 2]);
+      assert.equal(ctx.metadataReads.filter(capture => capture === id).length, ids.indexOf(id) < preUploaded ? 2 : 1);
+    }
+  });
+}
+
+test('manual upload resumes its durable ACK across restart and ignores a removed capture', async (t) => {
+  const ctx = setup(t, 'FIELD', { realTransfers: true });
+  const { identity, bundle, rowKey } = ctx;
+  const options = { assertCurrent: () => {}, assertDevice: async () => {} };
+  const first = await ctx.capture(1);
+  const id = first.captures[0].evidence.captureOriginId;
+  ctx.beforePut(async (_id, part) => { if (part === 2) throw Error('network dropped'); });
+  await assert.rejects(ctx.reopen().uploadCrewR4WorkPhoto(identity, bundle, rowKey, id, options), /network dropped/);
+  assert.deepEqual(ctx.puts, [[id, 1]]);
+  ctx.restartTransfers();
+  ctx.beforePut(async () => {});
+  await ctx.reopen().uploadCrewR4WorkPhoto(identity, bundle, rowKey, id, options);
+  assert.deepEqual(ctx.puts, [[id, 1], [id, 2]]);
+
+  const second = await ctx.capture(2);
+  const removedId = second.captures[1].evidence.captureOriginId;
+  const work = ctx.reopen();
+  await assert.rejects(work.uploadCrewR4WorkPhoto(identity, bundle, rowKey, removedId, {
+    ...options, assertDevice: async () => { await work.removeCrewR4WorkPhoto(identity, bundle, rowKey, removedId); },
+  }), /crew_signed_photo_required/);
+  assert.deepEqual(ctx.admissions.map(request => request.captureOriginId), [id, id]);
+  await assert.rejects(work.uploadCrewR4WorkPhoto(identity, { ...bundle, round: 2 }, rowKey, id, options), /crew_signed_photo_required/);
+});
+
+test('manual upload stops before admission when the session changes during the device read', async (t) => {
+  const ctx = setup(t, 'MEASURE');
+  const draft = await ctx.capture(1);
+  let current = true;
+  await assert.rejects(ctx.reopen().uploadCrewR4WorkPhoto(ctx.identity, ctx.bundle, ctx.rowKey,
+    draft.captures[0].evidence.captureOriginId, {
+      assertDevice: async () => { current = false; },
+      assertCurrent: () => { if (!current) throw Error('session changed'); },
+    }), /session changed/);
+  assert.equal(ctx.admissions.length, 0);
+  assert.equal(ctx.transfers.length, 0);
+});
 
 test('a failed third signature does not persist a third capture or unlock the confirmation', async (t) => {
   const ctx = setup(t);

@@ -150,6 +150,68 @@ test('part progress stays provisional, drops on failure and resumes from durable
   assert.ok(['snapshot', 'hash', 'sessionSetup', 'partUrl', 'firstPut', 'put'].every(stage => measures.includes(stage)));
 });
 
+test('work photo progress follows capture IDs across concurrent parts, verification and retry', async (t) => {
+  const { runCrewR4Transfers } = fixture(t).load();
+  const loadWork = (transport) => {
+    const source = readFileSync('src/api/crewR4WorkDraft.ts', 'utf8') + '\nexport { uploadCrewR4StoredPhotos };';
+    const code = ts.transpile(source, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 });
+    const out = {};
+    new Function('exports', 'require', '__DEV__', code)(out, name => name === './crewR4EvidenceUpload' ? transport : {}, false);
+    return out.uploadCrewR4StoredPhotos;
+  };
+  const photos = ['before', 'after'].map(phase => ({ phase, evidence: { captureOriginId: phase }, vault: { sizeBytes: 100 } }));
+  const start = () => {
+    const snapshots = [];
+    const started = new Map(photos.map(photo => [photo.phase, Promise.withResolvers()]));
+    const releaseVerification = Promise.withResolvers();
+    const verifying = Promise.withResolvers();
+    const upload = loadWork({
+      runCrewR4Transfers,
+      transferCrewR4Evidence: input => {
+        const part = Promise.withResolvers();
+        input.onPartStarted();
+        started.get(input.captureOriginId).resolve({ ...input, ...part });
+        return part.promise;
+      },
+      verifyCrewR4Transfers: async tickets => { verifying.resolve(); await releaseVerification.promise; return tickets; },
+    });
+    const result = upload(photos, () => {}, snapshot => snapshots.push(snapshot), async photo => ({
+      captureOriginId: photo.evidence.captureOriginId, bytes: new Uint8Array(100),
+    }));
+    return { result, started, verifying, releaseVerification, snapshot: () => snapshots.at(-1) };
+  };
+
+  const failed = start();
+  const failure = assert.rejects(failed.result, /put lost/);
+  const [before, after] = await Promise.all([...failed.started.values()].map(part => part.promise));
+  assert.deepEqual(failed.snapshot().photoProgress, { before: { phase: 'transferring' }, after: { phase: 'transferring' } });
+  before.onAcknowledged(30);
+  before.onInFlight(15);
+  after.onInFlight(100);
+  assert.deepEqual(failed.snapshot().photoProgress, { before: { phase: 'transferring', percent: 45 }, after: { phase: 'verifying' } });
+  assert.equal(failed.snapshot().acknowledgedBytes, 30);
+  before.onInFlight(0);
+  assert.deepEqual(failed.snapshot().photoProgress.before, { phase: 'transferring', percent: 45 });
+  assert.equal(failed.snapshot().acknowledgedBytes, 30, 'Provisional bytes do not count as an ACK');
+  before.reject(Error('put lost'));
+  after.resolve({ status: 'VERIFYING', fileId: 'file-after' });
+  await failure;
+  assert.equal(failed.snapshot().photoProgress.before, undefined);
+
+  const retry = start();
+  const [retryBefore, retryAfter] = await Promise.all([...retry.started.values()].map(part => part.promise));
+  retryBefore.onAcknowledged(30);
+  assert.deepEqual(retry.snapshot().photoProgress, { before: { phase: 'transferring', percent: 30 }, after: { phase: 'transferring' } });
+  for (const part of [retryBefore, retryAfter]) {
+    part.onAcknowledged(100);
+    part.resolve({ status: 'VERIFYING', fileId: `file-${part.captureOriginId}` });
+  }
+  await retry.verifying.promise;
+  assert.deepEqual(retry.snapshot().photoProgress, { before: { phase: 'verifying' }, after: { phase: 'verifying' } });
+  retry.releaseVerification.resolve();
+  assert.deepEqual((await retry.result).map(photo => photo.fileId), ['file-before', 'file-after']);
+});
+
 test('a full first part reuses the private hashed snapshot while a view still sends exact bytes', async (t) => {
   const { load, input, state, session } = fixture(t);
   session.partSizeBytes = 7;
@@ -464,6 +526,28 @@ for(const count of [3,6,10]) test('R4 pool releases VERIFYING slots and preserve
  assert.deepEqual(admissions,list);assert.deepEqual(result,list);assert.equal(peak,2);
  assert.ok(completed.indexOf(2)<completed.indexOf(0));
 });
+test('separate Crew upload actions share two slots, including admission', async (t) => {
+  const { runCrewR4Transfers: run } = fixture(t).load();
+  const release = Array.from({ length: 3 }, () => Promise.withResolvers());
+  const entered = Array.from({ length: 3 }, () => Promise.withResolvers());
+  const admitted = [];
+  const jobs = release.map((gate, index) => run([index], async value => {
+    admitted.push(value);
+    entered[value].resolve();
+    return async () => { await gate.promise; return value; };
+  }, async tickets => tickets[0]));
+  try {
+    await Promise.all(entered.slice(0, 2).map(gate => gate.promise));
+    assert.deepEqual(admitted, [0, 1]);
+    release[0].resolve();
+    await entered[2].promise;
+    assert.deepEqual(admitted, [0, 1, 2]);
+  } finally {
+    release.forEach(gate => gate.resolve());
+    assert.deepEqual(await Promise.all(jobs), [0, 1, 2]);
+  }
+});
+
 test('R4 M30 VERIFYING frees the slot, then M28 and M29 run without repeating PUT',async()=>{
  const {load,input,state}=fixture(),api=load(),metrics=[];
  state.pending=true;

@@ -122,6 +122,7 @@ import {
   removeCrewR4WorkPhoto,
   stageCrewR4WorkPhoto,
   stageCrewR4ConditionPhoto,
+  uploadCrewR4WorkPhoto,
   verifyAndUploadCrewR4ConditionPhotos,
   verifyAndUploadCrewR4WorkPhotos,
   writeCrewR4WorkDraft,
@@ -377,6 +378,7 @@ export async function resolveRegisteredCrewR4Device(
 async function confirmCrewR4WorkSession(
   identity: QueueIdentity, bundle: M05CrewTaskBundleResponse, assertCurrent: () => void,
   journal: Awaited<ReturnType<typeof openOfflineJournal>>, registrationFromPending?: string,
+  onAuthorityChanged?: () => void,
 ) {
   assertCurrent();
   if (!detectCrewR4Online()) throw Error('offline_session_changed');
@@ -386,11 +388,19 @@ async function confirmCrewR4WorkSession(
   if (registrationFromPending !== undefined && registrationFromPending !== registrationId) {
     throw Error('offline_r4_source_required');
   }
-  const { data } = await readCrewR4TaskAuthority(identity, task.projectId, task.taskId);
+  const { data } = await readCrewR4TaskAuthority(identity, task.projectId, task.taskId).catch((error: unknown) => {
+    if (onAuthorityChanged) {
+      assertCurrent();
+      const { status, code } = classifyCrewR4Error(error);
+      if (status === 403 || code === 'assignment_revoked') onAuthorityChanged();
+    }
+    throw error;
+  });
   assertCurrent();
   if (data.assignmentId !== task.assignmentId || data.version !== task.version || data.revisionId !== task.revisionId ||
     data.kind !== task.kind || data.routeId !== task.routeId || data.round !== bundle.round ||
     data.state !== 'ACCEPTED' || !data.actions.includes('WORK')) {
+    onAuthorityChanged?.();
     throw Error('offline_r4_source_required');
   }
   await resolveRegisteredCrewR4Device(task.projectId, {
@@ -449,6 +459,7 @@ export interface AcceptAndReconcileParams {
   port: CrewR4SqlitePort;
   resolveDevice: () => Promise<CrewR4ResolvedDevice>;
   openFiles?: typeof openCrewR4PreparationFiles;
+  timing?: CrewAcceptTiming;
 }
 
 export interface AcceptAndReconcileResult {
@@ -473,12 +484,77 @@ const activeCrewAccept = new Set<string>();
 const crewAcceptKind = 'crew-r4-accept';
 const acceptedCrewStates = ['ACCEPTED', 'IN_PROGRESS', 'INPROGRESS', 'SUPPLEMENTREQUIRED', 'SUBMITTED', 'COMPLETED'];
 
+type CrewAcceptTiming = ReturnType<typeof createCrewAcceptTiming>;
+
+function createCrewAcceptTiming() {
+  if (typeof __DEV__ === 'undefined' || !__DEV__) return undefined;
+  const now = typeof performance === 'undefined' ? Date.now : () => performance.now();
+  const started = now();
+  const elapsed = (start: number) => Math.max(0, Math.round(now() - start));
+  const steps: Array<{ stage: string; file?: number; elapsedMs: number; failed?: true; bytes?: number }> = [];
+  const counts: Record<string, number> = {};
+  let acceptedMs: number | undefined;
+  let bundleReadyMs: number | undefined;
+  let bundleFailures: CrewR4EvidenceSyncResult['failures'] | undefined;
+  let failedStage: 'acceptCommand' | 'afterAccept' | undefined;
+  return {
+    begin(stage: string, file?: number) {
+      const start = now();
+      const sample: (typeof steps)[number] = { stage, file, elapsedMs: 0 };
+      steps.push(sample);
+      counts[stage] = (counts[stage] ?? 0) + 1;
+      return (failed: boolean, bytes?: number) => {
+        sample.elapsedMs = elapsed(start);
+        if (failed) sample.failed = true;
+        if (bytes !== undefined) sample.bytes = bytes;
+      };
+    },
+    accepted() { acceptedMs = elapsed(started); },
+    prepared(result: CrewR4EvidenceSyncResult) {
+      if (result.offlineReady) bundleReadyMs = elapsed(started);
+      else {
+        const { metadata, download, checksum, write, readback } = result.failures;
+        bundleFailures = { metadata, download, checksum, write, readback };
+      }
+    },
+    failed(received: boolean) { failedStage = received ? 'afterAccept' : 'acceptCommand'; },
+    report() {
+      console.info('[Crew accept timing]', JSON.stringify({
+        totalMs: elapsed(started), acceptedMs, bundleReadyMs, counts, failedStage, bundleFailures, steps,
+      }));
+    },
+  };
+}
+
+function timeCrewAccept<T>(
+  timing: CrewAcceptTiming, stage: string, run: () => Promise<T>, file?: number, size?: (result: T) => number,
+): Promise<T>;
+function timeCrewAccept<T>(
+  timing: CrewAcceptTiming, stage: string, run: () => T | Promise<T>, file?: number, size?: (result: T) => number,
+): T | Promise<T>;
+function timeCrewAccept<T>(
+  timing: CrewAcceptTiming, stage: string, run: () => T | Promise<T>, file?: number, size?: (result: T) => number,
+): T | Promise<T> {
+  if (!timing) return run();
+  const end = timing.begin(stage, file);
+  return (async () => {
+    try {
+      const result = await run();
+      end(false, size?.(result));
+      return result;
+    } catch (error) {
+      end(true);
+      throw error;
+    }
+  })();
+}
+
 /** M02 preflight/readback, then an exact M03 command from M05/M06 evidence. */
 export async function acceptAndReconcileCrewTaskR4(
   params: AcceptAndReconcileParams,
 ): Promise<AcceptAndReconcileResult> {
   if (!params.isOnline) throw Error('crew_r4_accept_online_only');
-  const { identity, projectId, taskId, assignmentId, port } = params;
+  const { identity, projectId, taskId, assignmentId, port, timing } = params;
   const assertCurrent = () => crewReadGuard(identity);
   const scope = JSON.stringify([identity.partition, projectId, taskId, assignmentId]);
   const journalId = `${crewAcceptKind}:${scope}`;
@@ -496,7 +572,7 @@ export async function acceptAndReconcileCrewTaskR4(
   const isScopedTask = (task: CrewR4TaskSummary | undefined) =>
     task?.projectId === projectId && task.taskId === taskId && task.assignmentId === assignmentId &&
     task.crewId === identity.actor;
-  const readDetail = async () => {
+  const readDetail = (stage: 'M02Preflight' | 'M02Reconcile') => timeCrewAccept(timing, stage, async () => {
     assertCurrent();
     const result = await getCrewTaskDetailR4(projectId, taskId);
     assertCurrent();
@@ -505,25 +581,25 @@ export async function acceptAndReconcileCrewTaskR4(
     }
     if (!isScopedTask(result.data)) throw Error('assignment_revoked');
     return result;
-  };
+  });
   assertCurrent();
   if (activeCrewAccept.has(scope)) throw Error('crew_work_busy');
   activeCrewAccept.add(scope);
   try {
-    const latest = await readDetail();
+    const latest = await readDetail('M02Preflight');
     if (acceptedCrewStates.includes(latest.data.state.toUpperCase())) {
       return { task: latest.data, etag: latest.etag, reconciledFromM02: true };
     }
     if (latest.data.state !== 'OFFERED' || !latest.data.actions.includes('ACCEPT')) throw Error('assignment_revoked');
-    let saved = await port.getFirstAsync<{ payload: string }>(
+    let saved = await timeCrewAccept(timing, 'journalRead', () => port.getFirstAsync<{ payload: string }>(
       'SELECT payload FROM local_draft WHERE id = ? AND kind = ?', journalId, crewAcceptKind,
-    );
+    ));
     assertCurrent();
-    const device = await params.resolveDevice();
+    const device = await timeCrewAccept(timing, 'device', params.resolveDevice);
     assertCurrent();
     let files: Awaited<ReturnType<typeof openCrewR4PreparationFiles>> | undefined;
     const getPreparationFiles = async () => {
-      files ??= await (params.openFiles ?? openCrewR4PreparationFiles)(scope);
+      files ??= await timeCrewAccept(timing, 'cipherStoreOpen', () => (params.openFiles ?? openCrewR4PreparationFiles)(scope));
       assertCurrent();
       return files;
     };
@@ -532,24 +608,28 @@ export async function acceptAndReconcileCrewTaskR4(
       assertCurrent();
       const payload = JSON.stringify(next);
       const now = new Date().toISOString();
-      const update = (saved
-        ? await port.runAsync('UPDATE local_draft SET payload = ?, updated_at = ? WHERE id = ? AND kind = ? AND payload = ?',
+      const update = await timeCrewAccept(timing, 'journalWrite', () => saved
+        ? port.runAsync('UPDATE local_draft SET payload = ?, updated_at = ? WHERE id = ? AND kind = ? AND payload = ?',
           payload, now, journalId, crewAcceptKind, saved.payload)
-        : await port.runAsync('INSERT OR IGNORE INTO local_draft (id, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+        : port.runAsync('INSERT OR IGNORE INTO local_draft (id, kind, payload, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
           journalId, crewAcceptKind, payload, now, now)) as { changes: number };
       assertCurrent();
       if (update.changes !== 1) throw Error('crew_work_draft_changed');
       saved = { payload };
     };
     const hasPreparedFiles = async (candidate: CrewAcceptAttempt) => {
-      for (const { fileId, sha256 } of candidate.request.preparedFiles) {
+      for (const [index, { fileId, sha256 }] of candidate.request.preparedFiles.entries()) {
+        const file = index + 1;
         try {
           const storage = await getPreparationFiles();
-          const bytes = await storage.read(fileId);
+          const bytes = await timeCrewAccept(timing, 'cipherReadback', () => storage.read(fileId), file);
           assertCurrent();
-          const actual = await sha256BytesStrict(bytes);
+          const actual = await timeCrewAccept(timing, 'cipherReadbackHash', () => sha256BytesStrict(bytes), file);
           assertCurrent();
-          if (actual !== sha256) return false;
+          if (actual !== sha256) {
+            timing?.begin('cipherMismatch', file)(true);
+            return false;
+          }
         } catch {
           assertCurrent();
           return false;
@@ -564,7 +644,7 @@ export async function acceptAndReconcileCrewTaskR4(
       // Local evidence is required for a new dispatch. A possibly sent command
       // is reconciled with its original BE receipts, body, ETag and key.
       if (attempt.dispatchStarted === false && !await hasPreparedFiles(attempt)) {
-        const current = await readDetail();
+        const current = await readDetail('M02Reconcile');
         if (acceptedCrewStates.includes(current.data.state.toUpperCase())) {
           return { task: current.data, etag: current.etag, reconciledFromM02: true, device };
         }
@@ -573,12 +653,13 @@ export async function acceptAndReconcileCrewTaskR4(
       }
     }
     if (!attempt || attempt.rejected) {
-      const { data: offer, etag } = await getCrewTaskPreparationR4(projectId, taskId, assignmentId, device.deviceId);
+      const { data: offer, etag } = await timeCrewAccept(timing, 'M05Prepare',
+        () => getCrewTaskPreparationR4(projectId, taskId, assignmentId, device.deviceId));
       assertCurrent();
       if (!hasValidTaskShape(offer?.task)) throw Error('crew_r4_preparation_response_invalid');
       if (!isScopedTask(offer.task)) throw Error('assignment_revoked');
       if (offer.task.state !== 'OFFERED' || !offer.task.actions.includes('ACCEPT')) {
-        const current = await readDetail();
+        const current = await readDetail('M02Reconcile');
         if (acceptedCrewStates.includes(current.data.state.toUpperCase())) {
           return { task: current.data, etag: current.etag, reconciledFromM02: true, device };
         }
@@ -591,14 +672,19 @@ export async function acceptAndReconcileCrewTaskR4(
       }
       const preparedFiles: M03AcceptRequest['preparedFiles'] = [];
       for (const fileId of new Set(offer.evidenceRefs.map(ref => ref.fileId.toLowerCase()))) {
+        const file = preparedFiles.length + 1;
         const storage = await getPreparationFiles();
-        const meta = await getCrewTaskEvidenceRefR4(projectId, taskId, fileId, preparationToken);
+        const meta = await timeCrewAccept(timing, 'M06Metadata',
+          () => getCrewTaskEvidenceRefR4(projectId, taskId, fileId, preparationToken), file);
         assertCurrent();
-        const { bytes, receipt } = await downloadCrewR4PreparedEvidence(meta.contentUrl, { projectId, taskId, fileId }, preparationToken);
+        const { bytes, receipt } = await timeCrewAccept(timing, 'M06Content',
+          () => downloadCrewR4PreparedEvidence(meta.contentUrl, { projectId, taskId, fileId }, preparationToken),
+          file, result => result.bytes.byteLength);
         assertCurrent();
-        const sha256 = await sha256BytesStrict(bytes);
+        const sha256 = await timeCrewAccept(timing, 'cipherHash', () => sha256BytesStrict(bytes), file);
         assertCurrent();
-        storage.write(fileId, bytes);
+        await timeCrewAccept(timing, 'cipherWrite', () => storage.write(fileId, bytes), file);
+        assertCurrent();
         preparedFiles.push({ fileId, sha256, receipt });
       }
       attempt = { originalSessionScope: identity.scope,
@@ -615,7 +701,7 @@ export async function acceptAndReconcileCrewTaskR4(
     }
     assertCurrent();
     try {
-      const res = await acceptCrewTaskR4(projectId, taskId, request, etag, key);
+      const res = await timeCrewAccept(timing, 'M03', () => acceptCrewTaskR4(projectId, taskId, request, etag, key));
       assertCurrent();
       if (!res?.data || typeof res.data !== 'object' || Array.isArray(res.data)) {
         throw Error('crew_r4_response_invalid');
@@ -628,13 +714,16 @@ export async function acceptAndReconcileCrewTaskR4(
         task, etag: res.etag, reconciledFromM02: false, device,
         readPreparedEvidence: activationKey ? async (fileId) => {
           assertCurrent();
-          const prepared = request.preparedFiles.find(file => file.fileId === fileId.toLowerCase());
+          const index = request.preparedFiles.findIndex(file => file.fileId === fileId.toLowerCase());
+          const prepared = request.preparedFiles[index];
           if (!prepared) return null;
+          const file = index + 1;
           try {
             const storage = await getPreparationFiles();
-            const ciphertext = await storage.read(prepared.fileId);
+            const ciphertext = await timeCrewAccept(timing, 'activationRead', () => storage.read(prepared.fileId), file);
             assertCurrent();
-            const bytes = await decryptCrewR4PreparedEvidence(ciphertext, activationKey);
+            const bytes = await timeCrewAccept(timing, 'activationDecrypt',
+              () => decryptCrewR4PreparedEvidence(ciphertext, activationKey), file);
             assertCurrent();
             return bytes; // The bundle store verifies the plaintext against current M06 metadata.
           } catch {
@@ -651,7 +740,7 @@ export async function acceptAndReconcileCrewTaskR4(
       if (preparationRejected && firstDispatch) {
         await persistAttempt({ ...attempt, rejected: true });
       } else if (!firstDispatch || status == null || status === 408 || status >= 500) {
-        const current = await readDetail();
+        const current = await readDetail('M02Reconcile');
         if (acceptedCrewStates.includes(current.data.state.toUpperCase())) {
           return { task: current.data, etag: current.etag, reconciledFromM02: true, device };
         }
@@ -682,6 +771,7 @@ export interface PrepareBundleOfflineParams {
   sha256Bytes?: CrewR4EvidenceSyncDeps['sha256Bytes'];
   fileExists?: CrewR4EvidenceSyncDeps['fileExists'];
   verifyFile?: CrewR4EvidenceSyncDeps['verifyFile'];
+  timing?: CrewAcceptTiming;
 }
 
 export type CrewR4OfflineReason =
@@ -773,8 +863,10 @@ function buildCrewR4OfflineNotice(offline: CrewR4OfflineState): string {
 export async function prepareCrewTaskBundleOfflineR4(
   params: PrepareBundleOfflineParams,
 ): Promise<CrewR4EvidenceSyncResult> {
+  const { timing, verifySource, downloadBytes } = params;
   params.assertCurrent?.();
-  const bundleRes = await getCrewTaskBundleR4(params.projectId, params.taskId, params.assignmentId, params.deviceId);
+  const bundleRes = await timeCrewAccept(timing, 'M05Accepted',
+    () => getCrewTaskBundleR4(params.projectId, params.taskId, params.assignmentId, params.deviceId));
   params.assertCurrent?.();
   if (!hasValidCrewR4TaskShape(bundleRes?.data?.task)) {
     throw Error('crew_r4_response_invalid');
@@ -786,7 +878,7 @@ export async function prepareCrewTaskBundleOfflineR4(
   ) {
     throw Error('assignment_revoked');
   }
-  await params.verifySource?.(bundleRes.data, bundleRes.etag);
+  await (verifySource && timeCrewAccept(timing, 'bundleSourceJournal', () => verifySource(bundleRes.data, bundleRes.etag)));
   const round =
     typeof bundleRes.data.round === 'number' &&
     Number.isSafeInteger(bundleRes.data.round) &&
@@ -803,25 +895,43 @@ export async function prepareCrewTaskBundleOfflineR4(
       round,
     );
   const sha256Bytes = params.sha256Bytes ?? sha256BytesStrict;
+  const fileOrder = timing && Array.isArray(bundleRes.data.evidenceRefs)
+    ? new Map(bundleRes.data.evidenceRefs.map((ref, i) => [ref?.fileId, i + 1]))
+    : undefined;
 
   params.assertCurrent?.();
-  return saveAndPrepareCrewR4Bundle(
+  return timeCrewAccept(timing, 'bundleSaveVerify', () => saveAndPrepareCrewR4Bundle(
     params.port,
     params.accountScope,
     bundleRes.data,
     bundleRes.etag,
     {
-      fetchEvidenceMeta: (projectId, taskId, fileId) => getCrewTaskEvidenceRefR4(projectId, taskId, fileId),
-      downloadBytes: params.downloadBytes,
+      fetchEvidenceMeta: (projectId, taskId, fileId) => timeCrewAccept(timing, 'M06AcceptedMetadata',
+        () => getCrewTaskEvidenceRefR4(projectId, taskId, fileId), fileOrder?.get(fileId)),
+      downloadBytes: timing ? (url, context) => timeCrewAccept(timing, 'M06AcceptedContent',
+        () => downloadBytes(url, context), fileOrder?.get(context.fileId), bytes => bytes.byteLength) : downloadBytes,
       readPreparedEvidence: params.readPreparedEvidence,
       onProgress: params.onProgress,
       assertCurrent: params.assertCurrent,
-      writeLocalFile,
-      sha256Bytes,
+      writeLocalFile: timing ? (fileId, bytes, mediaType) => timeCrewAccept(timing, 'referenceWrite',
+        () => writeLocalFile(fileId, bytes, mediaType), fileOrder?.get(fileId)) : writeLocalFile,
+      sha256Bytes: timing ? bytes => timeCrewAccept(timing, 'plainHash', () => sha256Bytes(bytes)) : sha256Bytes,
       fileExists: params.fileExists,
       verifyFile: params.verifyFile,
     },
-  );
+  ));
+}
+
+function describeCrewR4PreparationFailures(result: CrewR4EvidenceSyncResult): string {
+  const { metadata, download, checksum, write, readback } = result.failures;
+  const failures = [
+    metadata && `${metadata} tệp chưa lấy được thông tin tải`,
+    download && `${download} tệp chưa tải được`,
+    checksum && `${checksum} tệp sai mã kiểm tra`,
+    write && `${write} tệp chưa ghi được trên thiết bị`,
+    readback && `${readback} tệp chưa xác minh được sau khi lưu`,
+  ].filter(Boolean).join(', ');
+  return `${failures}. Vui lòng thử chuẩn bị lại. Dữ liệu đã thu vẫn được giữ nguyên.`;
 }
 
 export interface CrewR4OfflineState {
@@ -1414,6 +1524,8 @@ export interface UseCrewR4TaskFlowState {
   saveWorkFields?: (rowKey: string, fields: CrewR4WorkFields) => Promise<void>;
   captureWorkPhoto?: (photo: CameraCapturedPicture, metadata: CaptureMetadata | undefined, phase: CrewR4CapturePhase, omitGps: boolean, rowKey: string) => Promise<CrewR4WorkDraft>;
   removeWorkPhoto?: (rowKey: string, captureOriginId: string) => Promise<CrewR4WorkDraft>;
+  uploadWorkPhoto?: (rowKey: string, captureOriginId: string,
+    onProgress: (progress: CrewR4PhotoTransferProgress) => void) => Promise<void>;
   confirmBeforePhotos?: (rowKey: string, mode: CrewR4RepairMode) => Promise<CrewR4WorkDraft>;
   completeRepair?: (rowKey: string) => Promise<CrewR4WorkDraft>;
   describeWorkPhotoError?: typeof crewR4WorkPhotoError;
@@ -1517,7 +1629,7 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
       sameQueueIdentity(current.identity) ? current : null;
   }, [projectId, taskId, authScope]);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (timing?: CrewAcceptTiming) => {
     if (!projectId || !taskId) return;
     const identity = currentQueueIdentity();
     const scope = getScope();
@@ -1623,7 +1735,7 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
     // An unknown link status on Android requires an M02 result before unlocking work.
     const onlineNow = detectCrewR4Online();
     let remoteSettled = false;
-    const detailRead = onlineNow ? getCrewTaskDetailR4(projectId, taskId).then(
+    const detailRead = onlineNow ? timeCrewAccept(timing, 'M02Readback', () => getCrewTaskDetailR4(projectId, taskId)).then(
       (result) => {
         remoteSettled = true;
         return { ok: true as const, result };
@@ -1633,7 +1745,7 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
         return { ok: false as const, error };
       },
     ) : null;
-    const localReadPromise = readStored().then((local) => {
+    const localReadPromise = timeCrewAccept(timing, 'cachedBundleRead', readStored).then((local) => {
       if (isCurrent() && !remoteSettled && local.status === 'FOUND') {
         applyStoredOffline(local.offline, !detailRead);
         setLoading(false);
@@ -1672,7 +1784,7 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
       if (authorityResult === 'UNCHANGED') throw Error('crew_r4_response_invalid');
       const localRead = await localReadPromise;
       if (!isCurrent()) return;
-      const currentLocal = localRead.status === 'FOUND' ? localRead : await readStored();
+      const currentLocal = localRead.status === 'FOUND' ? localRead : await timeCrewAccept(timing, 'cachedBundleRead', readStored);
       if (!isCurrent()) return;
       const offline = currentLocal.status === 'FOUND' ? currentLocal.offline : null;
       const stored = offline?.record ?? null;
@@ -1783,6 +1895,7 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
       return;
     }
     if (detail.crewId !== identity.actor || detail.projectId !== projectId || detail.taskId !== taskId) return;
+    const timing = createCrewAcceptTiming();
     operationLock.current = true;
     setBusy(true);
     setError(null);
@@ -1794,34 +1907,41 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
     };
     let received = false;
     try {
-      const port = await openDefaultCrewR4SqlitePort();
+      const port = await timeCrewAccept(timing, 'sqliteOpen', openDefaultCrewR4SqlitePort);
       assertCurrent();
       const result = await acceptAndReconcileCrewTaskR4({ projectId, taskId, assignmentId: detail.assignmentId,
-        identity, isOnline, port, resolveDevice: () => resolveRegisteredCrewR4Device(projectId, { identity, isOnline }) });
+        identity, isOnline, port, timing, resolveDevice: () => resolveRegisteredCrewR4Device(projectId, { identity, isOnline }) });
       received = true;
+      timing?.accepted();
       if (!isCurrent()) return;
-      let ready = false;
+      let prepared: CrewR4EvidenceSyncResult | undefined;
       if (['ACCEPTED', 'IN_PROGRESS', 'INPROGRESS', 'SUPPLEMENTREQUIRED'].includes(result.task.state.toUpperCase())) {
-        const device = result.device ?? await resolveRegisteredCrewR4Device(projectId, { identity, isOnline });
+        const device = result.device ?? await timeCrewAccept(timing, 'device',
+          () => resolveRegisteredCrewR4Device(projectId, { identity, isOnline }));
         if (!isCurrent()) return;
         setRegisteredDevice(device);
-        const prepared = await prepareCrewTaskBundleOfflineR4({ port, accountScope, projectId, taskId,
-          assignmentId: detail.assignmentId, deviceId: device.deviceId, assertCurrent,
+        prepared = await prepareCrewTaskBundleOfflineR4({ port, accountScope, projectId, taskId,
+          assignmentId: detail.assignmentId, deviceId: device.deviceId, assertCurrent, timing,
           downloadBytes: downloadCrewR4EvidenceContent, readPreparedEvidence: result.readPreparedEvidence,
           verifySource: async (bundle, bundleEtag) => {
             if (!bundle.round) throw Error('offline_r4_source_invalid');
             await saveCrewR4BundleSource(identity, projectId, device.registrationId, { ...bundle, round: bundle.round }, bundleEtag);
           },
         });
-        ready = prepared.offlineReady;
+        timing?.prepared(prepared);
       }
       if (!isCurrent()) return;
-      await refresh();
-      if (isSessionCurrent()) setNotice(ready ? 'Đã nhận nhiệm vụ. Gói dữ liệu đã sẵn sàng ngoại tuyến.' : 'Máy chủ đã xác nhận nhận nhiệm vụ.');
+      await timeCrewAccept(timing, 'refreshAfterAccept', () => refresh(timing));
+      if (isSessionCurrent()) setNotice(prepared?.offlineReady
+        ? 'Đã nhận nhiệm vụ. Gói dữ liệu đã sẵn sàng ngoại tuyến.'
+        : prepared
+          ? `Đã nhận nhiệm vụ. ${describeCrewR4PreparationFailures(prepared)}`
+          : 'Máy chủ đã xác nhận nhận nhiệm vụ.');
     } catch (error) {
+      timing?.failed(received);
       if (!isCurrent()) return;
       if (received) {
-        await refresh();
+        await timeCrewAccept(timing, 'refreshAfterAccept', () => refresh(timing));
         if (isSessionCurrent()) {
           setNotice('Đã nhận nhiệm vụ. Mở lại gói dữ liệu để tải phần còn thiếu.');
           setError(classifyCrewR4Error(error));
@@ -1832,6 +1952,7 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
     } finally {
       operationLock.current = false;
       if (mounted.current) setBusy(false);
+      timing?.report();
     }
   }, [detail, busy, getScope, projectId, taskId, refresh, getTaskAccess]);
 
@@ -1921,7 +2042,7 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
         setNotice(
           res.offlineReady
             ? 'Dữ liệu nhiệm vụ và toàn bộ ảnh đối chiếu đã sẵn sàng ngoại tuyến.'
-            : `Thiếu hoặc sai kiểm tra ${res.missingFileIds.length + res.mismatchedFileIds.length} tệp tham chiếu. Vui lòng thử chuẩn bị lại; dữ liệu đã thu vẫn được giữ nguyên.`,
+            : describeCrewR4PreparationFailures(res),
         );
       } catch (err) {
         if (mounted.current && getTaskAccess() === authority) setError(classifyCrewR4Error(err));
@@ -2155,6 +2276,28 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
       operationLock.current = false;
     }
   }, [getEditableWorkContext]);
+
+  const uploadWorkPhoto = useCallback(async (rowKey: string, captureOriginId: string,
+    onProgress: (progress: CrewR4PhotoTransferProgress) => void) => {
+    const { identity, bundle, assertCurrent } = getWorkContext(true);
+    const check = () => {
+      if (!mounted.current || !detectCrewR4Online()) throw Error('offline_session_changed');
+      assertCurrent();
+    };
+    const finish = await crewR4FinalJournal(identity, bundle).read();
+    check();
+    if (finish || activeCrewSync.has(crewSyncScope(identity, bundle))) throw Error('crew_r4_finish_pending');
+    await uploadCrewR4WorkPhoto(identity, bundle, rowKey, captureOriginId, {
+      assertCurrent: check,
+      assertDevice: async registrationId => {
+        const journal = await openOfflineJournal(identity);
+        check();
+        await confirmCrewR4WorkSession(identity, bundle, check, journal, registrationId, () => { void refresh(); });
+      },
+      onProgress,
+    });
+    check();
+  }, [getWorkContext, refresh]);
 
   const updateWorkCaptureSet = useCallback(async (update: () => Promise<CrewR4WorkDraft>) => {
     if (operationLock.current) throw Error('crew_work_busy');
@@ -2435,7 +2578,7 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
         verifyAndUploadCrewR4WorkPhotos(work.identity, bundle, draft, entry, (progress) => {
           transfer = progress;
           params.onProgress?.(progress);
-        }, { allowLockedBeforeCancellation: params.allowLockedBeforeCancellation, assertCurrent });
+        }, { rowKey, allowLockedBeforeCancellation: params.allowLockedBeforeCancellation, assertCurrent });
       let retriedPhotos: Awaited<ReturnType<typeof uploadPhotos>> | undefined;
       const result = await syncAndSubmitCrewTaskR4({
         bundle, verifiedDeviceId: bundle.deviceId, etag, entries: submission.entries,
@@ -2550,6 +2693,7 @@ export function useCrewR4TaskFlow(projectId: string, taskId: string): UseCrewR4T
     saveWorkFields,
     captureWorkPhoto,
     removeWorkPhoto,
+    uploadWorkPhoto,
     confirmBeforePhotos,
     completeRepair,
     reportIncident,

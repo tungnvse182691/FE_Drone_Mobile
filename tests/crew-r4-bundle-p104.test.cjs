@@ -74,6 +74,10 @@ function loadBundleStore(secureStore = new Map(), { imports = [], readBytes = as
         getItemAsync: async key => secureStore.get(key) ?? null,
         setItemAsync: async (key, value) => { secureStore.set(key, value); },
       };
+      if (name === './crewApi') return {
+        isCrewResourceId: value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)
+          && value !== '00000000-0000-0000-0000-000000000000',
+      };
       if (name === 'expo-file-system') return {
         File: class {
           constructor(uri) { this.uri = uri; }
@@ -898,13 +902,13 @@ async function crewAuthoritySurfaceFixture(t) {
     modules.set(file, mod.exports);
     return mod.exports;
   };
-  const { verifyNoticeTask } = load('app/(crew)/notifications.tsx', 'verifyNoticeTask');
+  const { readCrewR4TaskAuthority } = load('src/api/crewTaskR4AuthorityRead.ts');
   const { readMapFacts } = load('src/components/crew/CrewTaskMap.tsx', 'readMapFacts');
   await store.saveCrewR4FullBundle(port, scope, bundle);
   const readRow = kind => port.raw.prepare('SELECT payload FROM local_draft WHERE kind = ?').get(kind)?.payload;
   return {
     detail,
-    notice: () => verifyNoticeTask(owner, { projectId: PROJECT_ID, taskId: TASK_ID }),
+    authorityRead: () => readCrewR4TaskAuthority(owner, PROJECT_ID, TASK_ID),
     map: () => readMapFacts(owner, PROJECT_ID, TASK_ID, true),
     reopen: () => {
       port.close();
@@ -923,7 +927,7 @@ async function crewAuthoritySurfaceFixture(t) {
 
 const crewAuthorityFailure = (status, code) => ({ response: { status, data: { code } } });
 
-for (const [surface, status, code] of [['notice', 409, 'assignment_revoked'], ['map', 403, 'access_forbidden']]) {
+for (const [surface, status, code] of [['authorityRead', 409, 'assignment_revoked'], ['map', 403, 'access_forbidden']]) {
   test(`CP07 ${surface}: M02 denial blocks the cold offline reader and preserves the stored bundle`, async (t) => {
     const h = await crewAuthoritySurfaceFixture(t);
     const stored = h.storedBundle();
@@ -936,9 +940,9 @@ for (const [surface, status, code] of [['notice', 409, 'assignment_revoked'], ['
   });
 }
 
-test('CP07 valid M02 opens both surfaces and M05 403 leaves M02 geometry and offline authority intact', async (t) => {
+test('CP07 valid M02 allows R4 recovery and M05 403 leaves M02 geometry and offline authority intact', async (t) => {
   const h = await crewAuthoritySurfaceFixture(t);
-  await h.notice();
+  await h.authorityRead();
   assert.equal((await h.map()).coordinates.length, 2);
   h.m05(async () => { throw crewAuthorityFailure(403, 'access_forbidden'); });
   const map = await h.map();
@@ -951,7 +955,7 @@ test('CP07 valid M02 opens both surfaces and M05 403 leaves M02 geometry and off
 });
 
 for (const [surface, update] of [
-  ['notice', { assignmentId: '70000000-0000-4000-8000-000000000072' }],
+  ['authorityRead', { assignmentId: '70000000-0000-4000-8000-000000000072' }],
   ['map', { version: 'AAAAAAAAAAM=' }],
   ['map', { round: 2 }],
 ]) {
@@ -967,13 +971,13 @@ for (const [surface, update] of [
 test('CP07 401 requires fresh M02 without marking assignment revoked, and network cannot lift the block', async (t) => {
   const h = await crewAuthoritySurfaceFixture(t);
   h.m02(async () => { throw crewAuthorityFailure(401, 'unauthenticated'); });
-  await assert.rejects(h.notice(), error => error.response?.status === 401);
+  await assert.rejects(h.authorityRead(), error => error.response?.status === 401);
   assert.equal(await h.reopen(), null);
   assert.notEqual(JSON.parse(h.authority()).revoked, true);
   h.m02(async () => { throw Error('network_error'); });
   await assert.rejects(h.map(), /network_error/);
   h.m02(async () => ({ data: h.detail }));
-  await h.notice();
+  await h.authorityRead();
   assert.ok(await h.reopen());
 });
 
@@ -983,7 +987,7 @@ test('CP07 a raw M02 401 after auth signs out still requires revalidation on col
     h.signOut();
     throw crewAuthorityFailure(401, 'unauthenticated');
   });
-  await assert.rejects(h.notice(), error => error.response?.status === 401);
+  await assert.rejects(h.authorityRead(), error => error.response?.status === 401);
   assert.equal(await h.reopen(), null);
   assert.equal(JSON.parse(h.authority()).revalidationRequired, true);
 });
@@ -993,7 +997,7 @@ test('CP07 network, wrong resource and late responses after switching session do
   h.m02(async () => { throw Error('network_error'); });
   assert.equal((await h.map()).coordinates.length, 2);
   h.m02(async () => ({ data: { ...h.detail, projectId: ROUTE_ID } }));
-  await assert.rejects(h.notice());
+  await assert.rejects(h.authorityRead());
   let reject;
   h.m02(() => new Promise((_resolve, fail) => { reject = fail; }));
   const load = h.map();
@@ -1004,10 +1008,10 @@ test('CP07 network, wrong resource and late responses after switching session do
   assert.ok(await h.reopen());
 });
 
-test('CP07 a matching resource assigned to another actor blocks both surfaces and the cold offline reader', async (t) => {
+test('CP07 a matching resource assigned to another actor blocks the R4 map and cold offline reader', async (t) => {
   const h = await crewAuthoritySurfaceFixture(t);
   h.m02(async () => ({ data: { ...h.detail, crewId: CREW_B } }));
-  await assert.rejects(h.notice(), /assignment_revoked/);
+  await assert.rejects(h.authorityRead(), /assignment_revoked/);
   await assert.rejects(h.map(), /assignment_revoked/);
   assert.equal(await h.reopen(), null);
 });
@@ -1126,6 +1130,12 @@ test('M06 partial progress survives stop, retry skips intact bytes and renews ex
  }
  await assert.rejects(runWithRevocation(),/assignment_revoked/);
  function runWithRevocation(){return store.downloadAndVerifyCrewR4EvidenceRefs(port,scope,PROJECT_ID,TASK_ID,{...deps,downloadBytes:async()=>{attempts++;throw {response:{status:403}}}})}
+ assert.equal(attempts,1);
+ attempts=0;
+ await assert.rejects(store.downloadAndVerifyCrewR4EvidenceRefs(port,scope,PROJECT_ID,TASK_ID,{
+   ...deps,
+   fetchEvidenceMeta:async()=>{attempts++;throw {response:{status:409,data:{code:'assignment_revoked'}}};},
+ }), /assignment_revoked/);
  assert.equal(attempts,1);
 });
 test('M06 binary GET stays on configured API, bound to these IDs, and preserves proof bytes',async()=>{

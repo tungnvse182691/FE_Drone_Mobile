@@ -1076,6 +1076,10 @@ async function admitCrewR4StoredPhoto(
   }
 }
 
+export type CrewR4PhotoProgress =
+  | { phase: 'transferring'; percent?: number }
+  | { phase: 'verifying' };
+
 export interface CrewR4PhotoTransferProgress {
   phase: 'preparing' | 'transferring' | 'verifying';
   acknowledgedBytes: number;
@@ -1083,12 +1087,70 @@ export interface CrewR4PhotoTransferProgress {
   totalBytes: number;
   totalPhotos: number;
   activePhotos: number[];
+  photoProgress?: Readonly<Record<string, CrewR4PhotoProgress>>;
+}
+
+const manualPhotoUploads = new Map<string, Promise<void>>();
+
+function manualPhotoKey(identity: QueueIdentity, bundle: M05CrewTaskBundleResponse, rowKey: string, captureOriginId: string) {
+  return JSON.stringify([identity.actor, identity.role, identity.environment, identity.scope,
+    draftId(identity, bundle, rowKey), bundle.task.version, bundle.task.revisionId, bundle.timeAnchorId,
+    bundle.deviceId, captureOriginId]);
+}
+
+/** An explicit upload stages the signed source and file, without creating a result or locking the draft. */
+export async function uploadCrewR4WorkPhoto(
+  identity: QueueIdentity, bundle: M05CrewTaskBundleResponse, rowKey: string, captureOriginId: string,
+  options: {
+    assertCurrent: () => void;
+    assertDevice: (registrationId: string) => Promise<void>;
+    onProgress?: (progress: CrewR4PhotoTransferProgress) => void;
+  },
+) {
+  const check = () => { crewReadGuard(identity); options.assertCurrent(); };
+  check();
+  const key = manualPhotoKey(identity, bundle, rowKey, captureOriginId);
+  const existing = manualPhotoUploads.get(key);
+  if (existing) {
+    await existing;
+    check();
+    return;
+  }
+  const readPhoto = async (starting: boolean) => {
+    check();
+    const draft = await readCrewR4WorkDraft(identity, bundle, rowKey);
+    check();
+    const capture = draft?.captures.find(item => item.evidence.captureOriginId === captureOriginId);
+    if (!draft || !capture || capture.clientResultId !== draft.clientResultId || !capture.registrationId) {
+      throw Error('crew_signed_photo_required');
+    }
+    if (starting) assertEditableDraft(draft);
+    return capture;
+  };
+  const pending = (async () => {
+    const capture = await readPhoto(true);
+    const assertSamePhoto = async () => {
+      if (JSON.stringify(await readPhoto(false)) !== JSON.stringify(capture)) throw Error('crew_work_draft_changed');
+      check();
+    };
+    await uploadCrewR4StoredPhotos([capture], check, options.onProgress, async (stored, measure) => {
+      await options.assertDevice(stored.registrationId);
+      check();
+      await verifyStoredCrewR4Capture(identity, bundle, stored);
+      await assertSamePhoto();
+      return admitCrewR4StoredPhoto(identity, bundle, stored, check, measure);
+    });
+    await assertSamePhoto();
+  })().finally(() => { manualPhotoUploads.delete(key); });
+  manualPhotoUploads.set(key, pending);
+  await pending;
+  check();
 }
 
 export async function verifyAndUploadCrewR4WorkPhotos(
   identity: QueueIdentity, bundle: M05CrewTaskBundleResponse, draft: CrewR4WorkDraft, entry: M07ResultEntry,
   onProgress?: (progress: CrewR4PhotoTransferProgress) => void,
-  options?: { allowLockedBeforeCancellation?: boolean; assertCurrent?: () => void },
+  options?: { rowKey?: string; allowLockedBeforeCancellation?: boolean; assertCurrent?: () => void },
 ) {
   const check = () => { crewReadGuard(identity); options?.assertCurrent?.(); };
   check();
@@ -1100,6 +1162,20 @@ export async function verifyAndUploadCrewR4WorkPhotos(
       JSON.stringify(stored.evidence) !== JSON.stringify(photo)) throw Error('crew_signed_photo_required');
     return stored;
   });
+  const rowKey = options?.rowKey;
+  if (rowKey !== undefined) {
+    const pending = captures.flatMap(({ evidence }) => {
+      const upload = manualPhotoUploads.get(manualPhotoKey(identity, bundle, rowKey, evidence.captureOriginId));
+      return upload ? [upload] : [];
+    });
+    if (pending.length) {
+      onProgress?.({ phase: 'preparing', totalPhotos: captures.length,
+        totalBytes: captures.reduce((sum, photo) => sum + photo.vault.sizeBytes, 0), acknowledgedBytes: 0, activePhotos: [] });
+      // Both actions recover through the same M30 journal. Re-read M28/M29 for final submission.
+      await Promise.allSettled(pending);
+      check();
+    }
+  }
   let verifiedLock: ReturnType<typeof verifyCrewR4CompletedBeforeLock> | undefined;
   const acceptMissing = async (stored: StoredCapture<CapturePhase>) => {
     const subject = draft.repair?.beforeLockSubject;
@@ -1163,12 +1239,23 @@ async function uploadCrewR4StoredPhotos(
   const totalBytes = photos.reduce((sum, photo) => sum + photo.size, 0);
   const acknowledged = new Map<number, number>();
   const inFlight = new Map<number, number>();
+  const observedBytes = new Map<number, number>();
   const active = new Set<number>();
+  const awaitingVerification = new Set<number>();
   const publish = (phase: CrewR4PhotoTransferProgress['phase']) => onProgress?.({
     phase, totalBytes, totalPhotos: photos.length,
     acknowledgedBytes: [...acknowledged.values()].reduce((sum, size) => sum + size, 0),
     inFlightBytes: [...inFlight.values()].reduce((sum, size) => sum + size, 0),
     activePhotos: [...active].sort((a, b) => a - b).map(index => index + 1),
+    photoProgress: Object.fromEntries(photos.flatMap<[string, CrewR4PhotoProgress]>(({ capture, index, size }) => {
+      if (!active.has(index) && !awaitingVerification.has(index)) return [];
+      const bytes = Math.max(acknowledged.get(index) ?? 0, observedBytes.get(index) ?? 0);
+      const progress: CrewR4PhotoProgress = awaitingVerification.has(index) || bytes >= size
+        ? { phase: 'verifying' }
+        : bytes ? { phase: 'transferring', percent: Math.min(99, Math.floor(100 * bytes / size)) }
+          : { phase: 'transferring' };
+      return [[capture.evidence.captureOriginId, progress]];
+    })),
   });
   try {
     if (photos.length) publish('preparing');
@@ -1177,13 +1264,17 @@ async function uploadCrewR4StoredPhotos(
       const input = await admit(capture, measure);
       return async () => {
         try {
-          return await transferCrewR4Evidence({ ...input, measure,
+          const ticket = await transferCrewR4Evidence({ ...input, measure,
             onPartStarted: () => {
               active.add(index);
               publish('transferring');
             },
             onInFlight: onProgress ? bytes => {
-              inFlight.set(index, Math.min(bytes, size - (acknowledged.get(index) ?? 0)));
+              const ack = acknowledged.get(index) ?? 0;
+              const loaded = Math.min(bytes, size - ack);
+              inFlight.set(index, loaded);
+              // The PUT callback clears its provisional bytes before the part ACK is saved.
+              if (loaded > 0) observedBytes.set(index, Math.max(observedBytes.get(index) ?? 0, ack + loaded));
               publish('transferring');
             } : undefined,
             onAcknowledged: bytes => {
@@ -1191,6 +1282,10 @@ async function uploadCrewR4StoredPhotos(
               if (bytes || active.size) publish('transferring');
             },
           });
+          if (!ticket.lostBefore && (ticket.status === 'VERIFYING' || ticket.status === 'VERIFIED')) {
+            awaitingVerification.add(index);
+          }
+          return ticket;
         } finally {
           input.bytes?.fill(0);
           inFlight.delete(index);

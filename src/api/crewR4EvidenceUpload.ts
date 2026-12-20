@@ -381,7 +381,21 @@ export async function uploadCrewR4Evidence(input: CrewR4EvidenceUpload) {
   }))[0];
 }
 
-/** Serial signed admission, at most two independent transfers in flight, output in capture order. */
+const crewTransferWaiters: (() => void)[] = [];
+let reservedCrewTransfers = 0;
+
+/** Reserve before opening the vault so queued photos do not hold decrypted bytes in memory. */
+async function reserveCrewTransfer() {
+  if (reservedCrewTransfers < 2) reservedCrewTransfers++;
+  else await new Promise<void>(resolve => crewTransferWaiters.push(resolve));
+  return () => {
+    const next = crewTransferWaiters.shift();
+    if (next) next();
+    else reservedCrewTransfers--;
+  };
+}
+
+/** Serial admission per batch, at most two transfers across actions, output in capture order. */
 export async function runCrewR4Transfers<T, U, R>(
   photos: readonly T[], admit: (photo: T) => Promise<() => Promise<U>>,
   verify: (tickets: U[]) => Promise<R>, concurrency: 1 | 2 = 2,
@@ -393,11 +407,21 @@ export async function runCrewR4Transfers<T, U, R>(
     for (const [index, photo] of photos.entries()) {
       if (activeTransfers.size >= concurrency) await Promise.race(activeTransfers);
       if (failures.length) break;
-      const transfer = await admit(photo);
-      if (failures.length) break;
-      const pending = transfer().then(ticket => { tickets[index] = ticket; })
+      const release = await reserveCrewTransfer();
+      if (failures.length) {
+        release();
+        break;
+      }
+      let transfer: () => Promise<U>;
+      try {
+        transfer = await admit(photo);
+      } catch (error) {
+        release();
+        throw error;
+      }
+      const pending = Promise.resolve().then(transfer).then(ticket => { tickets[index] = ticket; })
         .catch(error => { failures.push(error); })
-        .finally(() => { activeTransfers.delete(pending); });
+        .finally(() => { activeTransfers.delete(pending); release(); });
       activeTransfers.add(pending);
     }
   } finally {
