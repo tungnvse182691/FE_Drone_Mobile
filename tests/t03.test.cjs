@@ -322,7 +322,7 @@ test('Reporter lists and detail do not present generated report ID codes to resi
  for(const file of ['home','track','report-detail']){
   const s=screenHarness(`app/(reporter)/${file}.tsx`);s.render();
   const visible=s.nodes().filter(n=>n.type==='Text'||n.props?.accessibilityLabel).map(n=>JSON.stringify(n.type==='Text'?n.props.children:n.props.accessibilityLabel)).join(' ');
-  assert.doesNotMatch(visible,/REPORT-r/);
+  assert.doesNotMatch(visible,/REPORT-r|\["Mã ","r"\]/);
  }
 });
 
@@ -361,7 +361,8 @@ function screenHarness(file,overrides={}){
       if(name.endsWith('/api/authApi'))return {passwordSessionIdentity:token=>token?JSON.stringify(JSON.parse(Buffer.from(token.split('.')[1],'base64url'))):null,fetchProfile:async()=>overrides.wireProfile??profile};
       if(name.endsWith('/api/uploads'))return {isReporterSession:s=>s.user?.role_code==='REPORTER'&&!!s.token&&['AUTHENTICATED','REFRESHING'].includes(s.status)};
       if(name.endsWith('/api/reporterApi'))return {reporterReportsOptions:scope=>({queryKey:['reporter-reports',scope]}),reportItemsFromPages:pages=>pages?.flatMap(p=>p.items)??[],canShowReportPages:q=>!q.isError||(q.isFetchNextPageError&&q.error?.response?.status===503),getOwnReportReal(){},downloadReportEvidenceReal(){}};
-      if(name.endsWith('/api/report-display-code'))return {reporterReportCode:id=>'REPORT-'+id};
+      if(name.endsWith('/api/report-display-code'))return load('src/api/report-display-code.ts');
+      if(name.endsWith('/utils/display-code'))return load('src/utils/display-code.ts');
       if(name.endsWith('/design-tokens'))return load('src/design-tokens.ts');
       if(name.endsWith('/Button'))return {Button:'Button'};
       if(name.endsWith('/EmptyState'))return {EmptyState:'EmptyState'};

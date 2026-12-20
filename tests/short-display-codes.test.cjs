@@ -22,7 +22,8 @@ test('G02 extends collisions case-insensitively, preserves leading zeroes, and n
 });
 test('G02 keeps Reporter convention and Operator short labels through the shared collision rule',()=>{
  const h=harness(),report=h.load('src/api/report-display-code.ts'),operator=h.load('src/api/operator-task-view.ts');
- assert.equal(report.reporterReportCode(a),'#HH-0012ABCD');
+ assert.equal(report.reporterReportCode(a),'0012ABCD');
+ assert.equal(report.reporterReportCode('REPORT-r'),'');
  assert.notEqual(report.reporterReportCode(a,[a,b]),report.reporterReportCode(b,[a,b]));
  assert.equal(operator.operatorTaskDisplayCode(a),'0012abcd');
  assert.notEqual(operator.operatorTaskDisplayCode(a,null,[a,b]),operator.operatorTaskDisplayCode(b,null,[a,b]));

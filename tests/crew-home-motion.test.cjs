@@ -205,3 +205,21 @@ test('Home exposes loading and pagination controls before any task cards, includ
   s.unmount();
  }
 });
+
+test('Crew calendar filters by Vietnam midnight, clears selection and opens assigned batches', () => {
+ const midnight = Math.floor((Date.now()+7*3600000)/86400000)*86400000-7*3600000;
+ const tasks = [midnight-1, midnight, midnight+86400000].map((due, i) => ({
+  id:`task-${i}`,projectId:'project',version:'version',task_mode:'MEASURE_ONLY',status:'InProgress',due_label:new Date(due).toISOString(),
+ }));
+ const {s,nav}=home({enabled:true,tasks,query:{}});
+ const rows=()=>s.nodes().filter(n=>n.type==='Pressable'&&n.props.accessibilityRole==='button');
+ const press=label=>s.nodes().find(n=>n.props.accessibilityLabel===label).props.onPress();
+ try {
+  s.render(); assert.equal(rows().length,3);
+  press('Về hôm nay'); s.render(); assert.equal(rows().length,1);
+  rows()[0].props.onPress(); assert.equal(nav[0].params.id,'task-1');
+  s.nodes().find(n=>n.props.accessibilityState?.selected && n.props.accessibilityLabel?.startsWith('Hôm nay,')).props.onPress();
+  s.render(); assert.equal(rows().length,3);
+  press('Lô đo và nhóm sửa chữa'); assert.equal(nav[1],'/(crew)/group-batches');
+ } finally {s.unmount();}
+});

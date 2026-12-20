@@ -36,7 +36,7 @@ test('own-report cards show short code, bounded description, date, evidence coun
  assert.match(text(s),/Đã phân tuyến/);
  const description=s.nodes().find(n=>n.type==='Text'&&n.props.children.includes('Nứt tấm bê tông gần cầu'));
  assert.equal(description.props.numberOfLines,2);
- assert.match(text(s),/#HH-89E9B452/);
+ assert.match(text(s),/89E9B452/);
  assert.ok(!text(s).includes(id));
  assert.doesNotMatch(text(s),/%|hoàn thành|tiến độ/i);
  assert.equal(s.nodes().filter(n=>n.type==='InputField'||n.type==='TextInput').length,0);s.unmount();

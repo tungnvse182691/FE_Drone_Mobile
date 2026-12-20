@@ -10,6 +10,7 @@ import { useCrewInbox } from './tasks';
 import { crewTaskIsComplete } from '../../src/api/crewApi';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { CrewContentTransition, CrewPressable } from '../../src/components/crew/CrewMotion';
+import { ProfileAvatar, R4ProfileCover } from '../../src/components/profile/R4ProfileCover';
 
 const PERFORMANCE_STATS = [
   {
@@ -112,11 +113,9 @@ export default function CrewProfileScreen() {
     <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Hồ sơ" />}>
       <CrewContentTransition ready>
       <View style={styles.profileHeader}>
-        <Text style={styles.eyebrow}>TÀI KHOẢN HOÀNG HẢI</Text>
+        <R4ProfileCover role="crew" />
         <View style={styles.identityRow}>
-          <View style={styles.avatar} accessibilityLabel="Biểu tượng tài khoản">
-            <MaterialIcons name="person" size={32} color={colors.primaryDark} />
-          </View>
+          <ProfileAvatar name={inbox.enabled ? user?.full_name : undefined} />
           <View style={styles.identityText}>
             <Text style={[typography.titleLg, styles.name]}>{displayName}</Text>
             <Text style={[typography.caption, styles.roleText]}>Kỹ thuật viên sửa chữa</Text>
@@ -205,31 +204,22 @@ export default function CrewProfileScreen() {
 }
 
 const styles = StyleSheet.create({
-  eyebrow: { ...typography.labelSm, color: colors.primaryDark, letterSpacing: 1, marginBottom: spacing.md },
   settingsGroup: { marginBottom: spacing.lg, gap: spacing.sm },
   groupTitle: { ...typography.titleMd, color: colors.neutral },
   appearanceRow: { flexDirection: 'row', gap: spacing.md, alignItems: 'center', padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.accentSubtle, marginBottom: spacing.lg },
   appearanceIcon: { paddingRight: spacing.md, borderRightWidth: 1, borderColor: colors.accentBorder },
   profileHeader: {
-    padding: spacing.md,
     borderRadius: radius.lg,
-    backgroundColor: colors.shell,
+    backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
     marginBottom: spacing.lg,
+    overflow: 'hidden',
   },
-  identityRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  identityText: { flex: 1, minWidth: 0, gap: spacing.xs },
-  accountDetails: { marginTop: spacing.md, gap: spacing.sm },
-  avatar: {
-    width: 64,
-    height: 64,
-    flexShrink: 0,
-    borderRadius: radius.full,
-    backgroundColor: colors.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  identityRow: { paddingHorizontal: spacing.md },
+  identityText: { minWidth: 0, gap: spacing.xs },
+  accountDetails: { padding: spacing.md, paddingTop: spacing.sm, gap: spacing.xs },
+
   name: {
     color: colors.neutral,
   },

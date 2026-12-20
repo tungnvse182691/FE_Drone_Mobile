@@ -1,5 +1,5 @@
-import React from 'react';
-import { ImageBackground, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { useColorScheme, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { crewTaskOpenParam } from '../../src/utils/crewTaskOpenTrace';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -18,7 +18,39 @@ import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { useCrewInbox, CrewInboxState, TASK_MODE_CHIP, crewStatusLabel, crewDateTime } from './tasks';
 import { crewTaskIsComplete } from '../../src/api/crewApi';
 import { crewTaskLocationLabel } from '../../src/utils/crew-task-location';
-import { CREW_RECEIVING } from '../../src/constants/routes';
+import { OverviewRoadImage, homeOverviewStyles as overview } from '../../src/components/OverviewRoadImage';
+import { CREW_GROUP_BATCHES, CREW_RECEIVING } from '../../src/constants/routes';
+
+const VN_OFFSET_MS = 7 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const WEEKDAY_LABELS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+
+function vietnamDayIndex(ms: number): number {
+  return Math.floor((ms + VN_OFFSET_MS) / DAY_MS);
+}
+
+function dayIndexToShortDate(dayIndex: number): string {
+  const d = new Date(dayIndex * DAY_MS);
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  return `${dd}/${mm}`;
+}
+
+function dayIndexToDayNumber(dayIndex: number): string {
+  return String(new Date(dayIndex * DAY_MS).getUTCDate());
+}
+
+function dayIndexToMonthTitle(dayIndex: number): string {
+  const d = new Date(dayIndex * DAY_MS);
+  return `Tháng ${d.getUTCMonth() + 1}/${d.getUTCFullYear()}`;
+}
+
+function mondayOfWeek(dayIndex: number): number {
+  const dow = new Date(dayIndex * DAY_MS).getUTCDay(); // 0=Sun..6=Sat
+  const offsetFromMonday = dow === 0 ? 6 : dow - 1;
+  return dayIndex - offsetFromMonday;
+}
+
 
 interface CrewMetric {
   label: string;
@@ -55,48 +87,134 @@ export default function CrewHomeScreen() {
   const { width, fontScale } = useWindowDimensions();
   const { compact, inset, stackedHomeMetrics: stackedMetrics } = crewAdaptiveLayout(width, fontScale);
   const stackedHeading = (width - spacing.screenMargin * 2 - spacing.md * 2) / fontScale < 240;
-  const tasks = inbox.tasks.filter(t => !crewTaskIsComplete(t));
-  const displayName = normalizeName(inbox.enabled ? user?.full_name : undefined, 'Chưa có tên tài khoản');
-  const employeeCode = inbox.enabled ? user?.employee_code?.trim() || 'Chưa có mã nhân viên' : 'Chưa đăng nhập';
-
+  const dark = useColorScheme?.() === 'dark';
+  const narrowWeek = width < 384 || fontScale > 1;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const tick = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(tick);
+  }, []);
+  const todayDay = vietnamDayIndex(now);
+  const [selectedDay, setSelectedDay] = useState<number | null>(null);
+  const [weekOffset, setWeekOffset] = useState(0);
+  const weekStart = mondayOfWeek(todayDay) + weekOffset * 7;
+  const weekDays = Array.from({ length: 7 }, (_, i) => weekStart + i);
+  const dueDay = (task: typeof inbox.tasks[number]) => vietnamDayIndex(Date.parse(task.due_label));
+  const dueDaysWithTasks = new Set(inbox.tasks.map(dueDay).filter(Number.isFinite));
+  const open = inbox.tasks.filter(t => !crewTaskIsComplete(t));
+  const tasks = selectedDay === null ? open : inbox.tasks.filter(t => dueDay(t) === selectedDay);
+  const today = inbox.tasks.filter(t => dueDay(t) === todayDay);
+  const done = today.filter(t => crewTaskIsComplete(t) || t.status?.toUpperCase() === 'SUBMITTED').length;
+  const known = inbox.enabled && !inbox.error && !inbox.query.isPending;
+  const displayName = normalizeName(inbox.enabled ? user?.full_name : undefined, (inbox.enabled && user?.employee_code?.trim() || 'Chưa có tên tài khoản'));
+  const dateLabel = new Intl.DateTimeFormat('vi-VN', { weekday: 'long', day: 'numeric', month: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' }).format(now);
   return (
     <View style={styles.screen}>
       <SafeAreaScreen appearance="crew" scroll contentContainerStyle={styles.scrollContent}>
-        <ImageBackground testID="crew-home-terrain-hero" source={require('../../assets/reporter/terrain-road.png')} resizeMode="cover"
-          style={[styles.heroImage, { minHeight: compact ? 184 : Math.max(196, Math.min(width * 0.50, 228)) }]} imageStyle={styles.heroImageRadius}>
-        <View style={styles.heroScrim}>
-        <AppHeader subtitle="Đội sửa chữa" variant="crewHero" />
-        <View style={[styles.heroSection, compact && styles.compactHeroSection]}>
-          <View style={styles.heroTextCol}>
-            <Text style={[typography.caption, styles.heroSub]}>Xin chào,</Text>
-            <Text style={[typography.headlineLg, styles.heroName, compact && crewCompact.headline]}>{displayName}</Text>
-          </View>
-          <View style={styles.badgeWrapper}>
-            <Text style={[typography.labelSm, styles.badgeText]}>{employeeCode}</Text>
-          </View>
-        </View>
-
-        </View>
-        </ImageBackground>
+        <View style={styles.header}><AppHeader subtitle={dateLabel} title={`Chào ${displayName}!`} variant="crewHero" /></View>
         <View style={[styles.body, { paddingHorizontal: inset }]}>
-        <View style={[styles.overview, compact && styles.compactSection]}>
+        <View testID="crew-home-terrain-hero" style={[overview.card, overview.body]}>
+          <OverviewRoadImage testID="crew-home-agenda-art" source={require('../../assets/reporter/terrain-road.png')} />
+          <View style={overview.heading}>
+            <Text style={overview.title}>Tiến độ hôm nay</Text>
+            {known && !today.length ? <Text style={overview.description}>Chưa có việc đến hạn hôm nay</Text> : null}
+            {known && today.length > 0 ? <Text style={overview.description}><Text style={overview.metric}>{done}/{today.length}</Text> đã nộp</Text> : null}
+            {known && today.length > 0 ? <View style={overview.progressTrack} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: today.length, now: done }}>
+              <View style={[overview.progressFill, { width: `${100 * done / today.length}%` }]} />
+            </View> : null}
+          </View>
+          <View style={[overview.panel, dark && overview.darkPanel]}>
         <View style={styles.metricRow}>
           {CREW_METRICS.map((metric, index) => (
-            <View key={metric.label} style={[styles.metricCard, { backgroundColor: metric.background }, compact && styles.compactMetric, stackedMetrics && styles.stackedMetric]}>
+            <View key={metric.label} style={[overview.statCell, index > 0 && overview.statDivider, stackedMetrics && styles.stackedMetric]}>
               <View style={styles.metricTopRow}>
                 <MaterialIcons name={metric.icon} size={compact ? 21 : 23} color={metric.tone} importantForAccessibility="no" />
-                <Text style={[typography.titleLg, styles.metricValue, compact && crewCompact.metric, { color: metric.tone }]}>
-                  {inbox.error || inbox.query.isPending ? '—' : String(index === 0 ? tasks.length : inbox.tasks.filter(crewTaskIsComplete).length)}
+                <Text style={[overview.statCount, { color: metric.tone }]}>
+                  {inbox.error || inbox.query.isPending ? '—' : String(index === 0 ? open.length : inbox.tasks.filter(crewTaskIsComplete).length)}
                 </Text>
               </View>
-              <Text style={[typography.bodyMd, styles.metricLabel, compact && crewCompact.text]}>{metric.label}</Text>
+              <Text style={[overview.statLabel]}>{metric.label}</Text>
             </View>
           ))}
         </View>
-        <Text style={styles.overviewNote}>Thống kê trong các nhiệm vụ đã tải</Text>
+        <Text style={styles.scopeNote}>Thống kê trong các nhiệm vụ đã tải</Text>
+        </View>
         </View>
 
+          {/* Compact Week Calendar */}
+          <Card style={styles.calendarCard}>
+            <View style={styles.calendarHeader}>
+              <Text style={[typography.labelLg, styles.calendarTitle]}>
+                {dayIndexToMonthTitle(weekDays[3])}
+              </Text>
+              <View style={styles.weekActions}>
+                <CrewPressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Về hôm nay"
+                  style={styles.todayBtn}
+                  onPress={() => {
+                    setWeekOffset(0);
+                    setSelectedDay(todayDay);
+                  }}
+                >
+                  <Text style={[typography.labelSm, styles.todayBtnText]}>Hôm nay</Text>
+                </CrewPressable>
+                <CrewPressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Tuần trước"
+                  style={styles.weekIconBtn}
+                  onPress={() => { setSelectedDay(null); setWeekOffset(w => w - 1); }}
+                >
+                  <MaterialIcons name="chevron-left" size={20} color={colors.neutral} />
+                </CrewPressable>
+                <CrewPressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Tuần sau"
+                  style={styles.weekIconBtn}
+                  onPress={() => { setSelectedDay(null); setWeekOffset(w => w + 1); }}
+                >
+                  <MaterialIcons name="chevron-right" size={20} color={colors.neutral} />
+                </CrewPressable>
+              </View>
+            </View>
+            <View style={styles.weekStrip} accessibilityLabel="Lịch theo hạn nhiệm vụ">
+              {weekDays.map((dayIdx, i) => {
+                const isToday = dayIdx === todayDay;
+                const isSelected = selectedDay === dayIdx;
+                const hasDue = dueDaysWithTasks.has(dayIdx);
+                const highlighted = isSelected || (isToday && selectedDay === null);
+                return (
+                  <CrewPressable
+                    key={dayIdx}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${isToday ? 'Hôm nay, ' : ''}${WEEKDAY_LABELS[i]} ${dayIndexToShortDate(dayIdx)}`}
+                    accessibilityState={{ selected: isSelected }}
+                    style={[
+                      styles.dayCell,
+                      isToday && styles.dayCellToday,
+                      highlighted && styles.dayCellSelected,
+                    ]}
+                    onPress={() => { setSelectedDay((prev) => (prev === dayIdx ? null : dayIdx)); }}
+                  >
+                    <Text style={[typography.caption, styles.dayDow, highlighted && styles.dayTextSelected]}>
+                      {!narrowWeek && i < 6 ? `Thứ ${i + 2}` : WEEKDAY_LABELS[i]}
+                    </Text>
+                    <Text style={[typography.labelLg, styles.dayNum, highlighted && styles.dayTextSelected]}>
+                      {dayIndexToDayNumber(dayIdx)}
+                    </Text>
+                    <View style={[styles.dueDot, !hasDue && styles.dueDotHidden, highlighted && styles.dueDotSelected]} />
+                  </CrewPressable>
+                );
+              })}
+            </View>
+          </Card>
         <View testID="crew-home-actions" style={[styles.quickActions, compact && styles.compactSection]}>
+        <CrewPressable accessibilityRole="button" accessibilityLabel="Lô đo và nhóm sửa chữa" onPress={() => router.push(CREW_GROUP_BATCHES)}
+          style={({ pressed }) => [styles.receivingBtn, compact && styles.compactAction, pressed && styles.receivingBtnPressed]}>
+          <MaterialIcons name="assignment" size={22} color={colors.neutral} />
+          <Text style={[typography.labelLg, styles.receivingBtnText]}>Lô đo và nhóm sửa chữa</Text>
+          <MaterialIcons name="chevron-right" size={18} color={colors.secondary} />
+        </CrewPressable>
         {/* Nút inline Chọn nhiệm vụ để chụp ảnh */}
         <CrewPressable
           style={({ pressed }) => [styles.captureBtn, compact && styles.compactAction, pressed && styles.captureBtnPressed]}
@@ -129,7 +247,7 @@ export default function CrewHomeScreen() {
         {/* SECTION HEADER: Danh sách việc */}
         <View style={styles.taskSectionSummary}>
         <View style={[styles.sectionHeader, stackedHeading && styles.stackedSectionHeader]}>
-          <Text style={[typography.titleMd, styles.sectionTitle, compact && styles.compactSectionTitle, stackedHeading && styles.stackedSectionTitle]}>Nhiệm vụ được giao</Text>
+          <Text style={[typography.titleMd, styles.sectionTitle, compact && styles.compactSectionTitle, stackedHeading && styles.stackedSectionTitle]}>{selectedDay === null ? 'Nhiệm vụ được giao' : `Việc ngày ${dayIndexToShortDate(selectedDay)}`}</Text>
           <CrewPressable
             onPress={() => router.push('/(crew)/tasks')}
             accessibilityRole="button"
@@ -154,6 +272,7 @@ export default function CrewHomeScreen() {
             <View style={[styles.loadingLine, { width: '55%' }]} />
           </View>)}
         </View> : null}
+        {known && selectedDay !== null && !tasks.length ? <Text style={typography.bodyMd}>Không có nhiệm vụ đến hạn ngày này.</Text> : null}
         <CrewContentTransition ready={!inbox.query.isPending}>
         <View style={styles.taskList}>
           {tasks.map((task) => {
@@ -253,19 +372,42 @@ export default function CrewHomeScreen() {
 }
 
 const styles = StyleSheet.create({
-  compactHeroSection: { paddingHorizontal: crewCompact.inset, paddingTop: spacing.md, paddingBottom: spacing.lg },
+  scopeNote: { color: '#4D453E', paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
+  calendarCard: { marginVertical: spacing.sm, gap: 2, padding: 9, borderRadius: 22 },
+  calendarHeader: { paddingLeft: 6, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' },
+  calendarTitle: { color: colors.neutral, fontFamily: 'Roboto-Medium', fontSize: 16 },
+  weekActions: { flexDirection: 'row', alignItems: 'center' },
+  todayBtn: { minHeight: 48, paddingHorizontal: 6, justifyContent: 'center' },
+  todayBtnText: { color: colors.accentText },
+  weekIconBtn: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 16 },
+  weekStrip: { flexDirection: 'row', marginHorizontal: -7 },
+  dayCell: {
+    flexGrow: 1,
+    flexBasis: 0,
+    minWidth: 0,
+    minHeight: 54,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  dayCellToday: { borderColor: colors.primary, backgroundColor: colors.accentSubtle },
+  dayCellSelected: { backgroundColor: colors.primary, borderColor: colors.primary },
+  dayDow: { color: colors.secondary, fontSize: 11, textAlign: 'center' },
+  dayNum: { color: colors.neutral, fontVariant: ['tabular-nums'] },
+  dayTextSelected: { color: colors.onPrimary },
+  dueDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: colors.primaryDark },
+  dueDotHidden: { opacity: 0 },
+  dueDotSelected: { backgroundColor: colors.onPrimary },
+  header: { backgroundColor: colors.neutral },
   compactSection: { marginBottom: spacing.md },
-  compactMetric: { padding: spacing.sm, minHeight: 80 },
   compactAction: { minHeight: 52, paddingVertical: spacing.sm, gap: spacing.sm },
   compactActionIcon: { minWidth: 32 },
   compactSectionTitle: { fontSize: 18, lineHeight: 24 },
   scrollContent: { padding: 0 },
   body: { padding: spacing.screenMargin },
-  overview: { marginBottom: spacing.lg, gap: spacing.sm },
-  heroImage: { backgroundColor: '#35241C', borderBottomLeftRadius: radius.lg, borderBottomRightRadius: radius.lg, overflow: 'hidden' },
-  heroImageRadius: { borderBottomLeftRadius: radius.lg, borderBottomRightRadius: radius.lg },
-  heroScrim: { flex: 1, backgroundColor: 'rgba(28,20,14,0.08)' },
-  overviewNote: { ...typography.caption, color: colors.secondary, fontSize: 12, lineHeight: 18 },
   quickActions: { flexDirection: 'column', gap: spacing.sm, marginBottom: spacing.lg },
   actionIcon: { minWidth: 40, alignItems: 'center', paddingRight: spacing.sm, borderRightWidth: 1, borderRightColor: 'rgba(255,249,243,0.5)' },
   secondaryActionIcon: { borderRightColor: colors.border },
@@ -275,58 +417,11 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceAlt,
   },
 
-  /* Hero Section */
-  heroSection: {
-    flexDirection: 'column',
-    gap: spacing.sm,
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.screenMargin,
-    paddingTop: spacing.lg,
-    paddingBottom: spacing.lg,
-  },
-  heroTextCol: {
-    minWidth: 0,
-  },
-  heroSub: {
-    color: '#EAD8CA',
-    marginBottom: 2,
-  },
-  heroName: {
-    color: '#FFFFFF',
-    fontSize: 28,
-    lineHeight: 36,
-    fontFamily: 'Roboto-Bold',
-  },
-  badgeWrapper: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingVertical: 4,
-    maxWidth: '100%',
-  },
-  badgeText: {
-    color: '#EAD8CA',
-    fontSize: 12,
-    lineHeight: 18,
-    flexShrink: 1,
-  },
-
   /* Metrics Row */
   metricRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: spacing.sm,
-  },
-  metricCard: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 88,
-    gap: spacing.xs,
-    padding: spacing.sm + spacing.xs,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: radius.lg,
   },
   stackedMetric: { flexBasis: '100%', minHeight: 0 },
   metricTopRow: {
@@ -334,17 +429,6 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     alignItems: 'center',
     gap: spacing.sm,
-  },
-  metricLabel: {
-    color: colors.neutral,
-    lineHeight: 20,
-  },
-  metricValue: {
-    fontSize: 26,
-    lineHeight: 34,
-    flexShrink: 1,
-    fontVariant: ['tabular-nums'],
-    fontFamily: 'Roboto-Medium',
   },
 
   /* Section Header */
@@ -526,13 +610,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexShrink: 1,
   },
-  woCodeBadge: {
-    maxWidth: '100%',
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-    borderRadius: radius.sm,
-    backgroundColor: '#F1F3F5',
-  },
   woCodeText: {
     color: colors.neutral,
     fontSize: 12,
@@ -551,7 +628,6 @@ const styles = StyleSheet.create({
     color: colors.secondary,
     fontSize: 12,
   },
-  taskStatus: { width: '100%' },
   loadingCard: { minHeight: 140, padding: spacing.md, gap: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surface },
   loadingLine: { height: 16, borderRadius: radius.sm, backgroundColor: colors.border },
 });

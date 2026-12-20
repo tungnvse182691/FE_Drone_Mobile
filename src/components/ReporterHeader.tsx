@@ -5,7 +5,13 @@ import { crewCompact, radius, reporterTerrain, spacing, warmColors, warmTypograp
 import { crewAdaptiveLayout } from './crew/crewAdaptiveLayout';
 
 // Screen-owned actions are optional; the header does not dispatch API calls.
-export function ReporterHeader({ title, onBack, rightAction, variant = 'inner' }: { title: string; onBack?: () => void; rightAction?: React.ReactNode; variant?: 'inner' | 'hero' }) {
+export function ReporterHeader({ title, subtitle, onBack, rightAction, variant = 'inner' }: {
+  title: string;
+  subtitle?: string;
+  onBack?: () => void;
+  rightAction?: React.ReactNode;
+  variant?: 'inner' | 'hero';
+}) {
   const { width, fontScale } = useWindowDimensions();
   const compact = width / Math.max(fontScale, 1) < 360;
   const compactLogo = crewAdaptiveLayout(width, fontScale).compact;
@@ -24,6 +30,7 @@ export function ReporterHeader({ title, onBack, rightAction, variant = 'inner' }
       <View style={styles.textBlock}>
         <Text style={[typography.labelSm, styles.brand]}>BÊ TÔNG HOÀNG HẢI</Text>
         {!hero ? <Text accessibilityRole="header" style={[typography.titleLg, styles.title]}>{title}</Text> : null}
+        {subtitle ? <Text style={[typography.caption, styles.subtitle]}>{subtitle}</Text> : null}
       </View>
       {rightAction}
     </View>
@@ -47,4 +54,5 @@ const styles = StyleSheet.create({
   textBlock: { flex: 1, minWidth: 0, gap: spacing.xs },
   brand: { color: reporterTerrain.onHeaderMuted },
   title: { color: reporterTerrain.onHeader },
+  subtitle: { color: reporterTerrain.onHeaderMuted },
 });

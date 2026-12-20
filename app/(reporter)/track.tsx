@@ -1,7 +1,7 @@
 import { reporterReportCode } from '../../src/api/report-display-code';
-import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { reporterAppearance, reporterCard } from '../../src/components/reporter/appearance';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
+import { ReporterReportThumbnail } from '../../src/components/reporter/ReporterReportThumbnail';
 import React, { useCallback } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -34,6 +34,7 @@ export default function ReporterTrackScreen() {
   const { refetch } = query;
   useFocusEffect(useCallback(() => { if (enabled) void refetch(); }, [enabled, refetch]));
   const reports = enabled && canShowReportPages(query) ? reportItemsFromPages(query.data?.pages) : [];
+  const peerIds = reports.map(item => item.id);
   const loading = enabled && query.isFetching && !query.isFetchingNextPage;
   const error = query.isError && enabled ? (canShowReportPages(query) ? 'Không tải thêm được. Đang hiển thị phản ánh đã tải; thử tải thêm hoặc làm mới.' : LOAD_ERROR) : null;
   const load = () => { if (enabled) void query.refetch(); };
@@ -90,33 +91,45 @@ export default function ReporterTrackScreen() {
               accessibilityLabel={`Xem chi tiết phản ánh gửi lúc ${formatDate(report.createdAt)}`}
             >
               <Card style={styles.reportCard}>
-                <DisplayCodeText value={report.id} label={reporterReportCode(report.id, reports.map(item => item.id))} style={typography.caption} />
-                <View style={styles.reportHeader}>
-                  <Text style={[typography.titleMd, styles.description]} numberOfLines={2}>
-                    {report.description || 'Chưa có mô tả'}
-                  </Text>
-                  <MaterialIcons name="chevron-right" size={20} color={colors.secondary} />
-                </View>
-                <View style={styles.routingChip}>
-                  <Text style={[typography.caption, styles.metaText]}>
-                    {report.routingStatus === 'UNASSIGNED' ? 'Chưa phân tuyến' : report.routingStatus === 'ASSIGNED' ? 'Đã phân tuyến' : 'Chưa có thông tin phân tuyến'}
-                  </Text>
-                </View>
-                {progress ? <View testID="repair-progress" style={[styles.progressChip, { borderColor: colors[progress.tone] }]}>
-                  <MaterialIcons name={progress.tone === 'success' ? 'check-circle' : 'construction'} size={16} color={colors[progress.tone]} />
-                  <Text style={[typography.caption, { color: colors[progress.tone], flexShrink: 1 }]}>{progress.label}</Text>
-                </View> : null}
-                <View style={styles.metaRow}>
-                  <Text style={[typography.caption, styles.reportDate]}>{formatDate(report.createdAt)}</Text>
-                  <MaterialIcons name="photo-library" size={14} color={colors.secondary} />
-                  <Text style={[typography.caption, styles.metaText]}>
-                    {report.evidence.length} ảnh hiện trường
-                  </Text>
-                  {report.supplements.length > 0 ? (
-                    <Text style={[typography.caption, styles.metaText]}>
-                      · {report.supplements.length} bổ sung
+                <View style={styles.reportRow}>
+                  <ReporterReportThumbnail
+                    report={report}
+                    scope={enabled ? scope : null}
+                    imageStyle={styles.thumbnailImage}
+                    fallback={<View style={styles.thumbnailFallback}>
+                      <MaterialIcons name={report.evidence.length ? 'photo-library' : 'image-not-supported'} size={23} color={colors.secondary} />
+                    </View>}
+                  />
+                  <View style={styles.reportCopy}>
+                    <View style={styles.reportHeader}>
+                      {!!reporterReportCode(report.id) && <Text style={[typography.caption, styles.metaText]} numberOfLines={1}>Mã {reporterReportCode(report.id, peerIds)}</Text>}
+                      <MaterialIcons name="chevron-right" size={20} color={colors.secondary} />
+                    </View>
+                    <Text style={[typography.titleMd, styles.description]} numberOfLines={2}>
+                      {report.description || 'Chưa có mô tả'}
                     </Text>
-                  ) : null}
+                    <View style={styles.routingChip}>
+                      <Text style={[typography.caption, styles.metaText]}>
+                        {report.routingStatus === 'UNASSIGNED' ? 'Chưa phân tuyến' : report.routingStatus === 'ASSIGNED' ? 'Đã phân tuyến' : 'Chưa có thông tin phân tuyến'}
+                      </Text>
+                    </View>
+                    {progress ? <View testID="repair-progress" style={[styles.progressChip, { borderColor: colors[progress.tone] }]}>
+                      <MaterialIcons name={progress.tone === 'success' ? 'check-circle' : 'construction'} size={16} color={colors[progress.tone]} />
+                      <Text style={[typography.caption, { color: colors[progress.tone], flexShrink: 1 }]}>{progress.label}</Text>
+                    </View> : null}
+                    <View style={styles.metaRow}>
+                      <Text style={[typography.caption, styles.reportDate]}>{formatDate(report.createdAt)}</Text>
+                      <MaterialIcons name="photo-library" size={14} color={colors.secondary} />
+                      <Text style={[typography.caption, styles.metaText]}>
+                        {report.evidence.length} ảnh hiện trường
+                      </Text>
+                      {report.supplements.length > 0 ? (
+                        <Text style={[typography.caption, styles.metaText]}>
+                          · {report.supplements.length} bổ sung
+                        </Text>
+                      ) : null}
+                    </View>
+                  </View>
                 </View>
               </Card>
             </AnimatedPressable>
@@ -156,6 +169,10 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     ...reporterCard,
   },
+  reportRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+  thumbnailImage: { width: 78, height: 92, borderRadius: radius.md, backgroundColor: colors.shell },
+  thumbnailFallback: { width: 78, height: 92, borderRadius: radius.md, backgroundColor: colors.shell, alignItems: 'center', justifyContent: 'center' },
+  reportCopy: { flex: 1, minWidth: 0, gap: spacing.xs },
   reportHeader: {
     flexDirection: 'row',
     alignItems: 'center',

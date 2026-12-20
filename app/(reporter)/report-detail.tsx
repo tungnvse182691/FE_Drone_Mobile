@@ -1,5 +1,4 @@
 import { reporterReportCode } from '../../src/api/report-display-code';
-import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { CrewPhotoInfo } from '../../src/components/crew/CrewPhotoInfo';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
 import React, { useCallback, useRef, useState } from 'react';
@@ -65,7 +64,7 @@ export default function ReporterReportDetailScreen() {
           <Pressable testID="refresh-report" accessibilityRole="button" accessibilityLabel="Làm mới phản ánh"
             accessibilityState={{ disabled: !enabled || loading, busy: loading }} disabled={!enabled || loading}
             onPress={load} style={styles.iconButton}>
-            {loading ? <ActivityIndicator color={reporterTerrain.onHeader} /> : <MaterialIcons name="refresh" size={24} color={reporterTerrain.onHeader} />}
+            {loading ? <ActivityIndicator color={colors.secondary} /> : <MaterialIcons name="refresh" size={24} color={colors.secondary} />}
           </Pressable>
         }
       />
@@ -94,7 +93,7 @@ export default function ReporterReportDetailScreen() {
             </Card> : null}
             <Card style={styles.card}>
               <Text accessibilityRole="header" style={[typography.titleMd, styles.sectionTitle]}>Mô tả hiện trạng</Text>
-              <DisplayCodeText value={report.id} label={reporterReportCode(report.id)} style={typography.caption} />
+              {!!reporterReportCode(report.id) && <Text style={[typography.caption, styles.metaText]}>Mã {reporterReportCode(report.id)}</Text>}
               <ExpandableDescription key={`${scope}:${report.id}`} value={report.description} />
               <Text style={[typography.caption, styles.status]}>
                 {report.routingStatus === 'UNASSIGNED' ? 'Chưa phân tuyến' : report.routingStatus === 'ASSIGNED' ? 'Đã phân tuyến' : 'Chưa có thông tin phân tuyến'}
@@ -339,11 +338,11 @@ function formatDate(iso: string) {
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: reporterTerrain.header },
-  content: { padding: spacing.screenMargin, paddingBottom: spacing.xl, gap: spacing.md },
-  iconButton: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-end' },
+  content: { paddingTop: spacing.sm, paddingHorizontal: 16, paddingBottom: 24, gap: 10 },
+  iconButton: { minWidth: 48, minHeight: 48, borderRadius: 24, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-end' },
   errorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   error: { color: colors.error, flex: 1 },
-  card: { backgroundColor: colors.surfaceWarm, gap: spacing.md, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.border },
+  card: { backgroundColor: colors.surfaceWarm, gap: 8, padding: 12, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.border },
   status: { color: colors.onSurface, alignSelf: 'flex-start', backgroundColor: colors.accentSubtle, paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.full },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   metaText: { color: colors.secondary, flex: 1 },

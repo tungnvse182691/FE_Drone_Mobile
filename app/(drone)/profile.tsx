@@ -9,6 +9,7 @@ import { Card } from '../../src/components/Card';
 import { operatorAppearance } from '../../src/components/drone/appearance';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { useAuthStore } from '../../src/store/auth';
+import { ProfileAvatar, R4ProfileCover } from '../../src/components/profile/R4ProfileCover';
 
 function normalizeName(name: string): string {
   return name.replace(/\s*\([^)]*\)/g, '').trim();
@@ -31,10 +32,8 @@ export default function DroneProfileScreen() {
     <SafeAreaScreen appearance="operator" scroll header={<AppHeader subtitle="Hồ sơ" variant="operatorCompact" />}>
       {/* Avatar & Personal Header */}
       <View style={styles.profileHeader}>
-        <View style={styles.avatarCircle}>
-          <MaterialIcons name="person" size={40} color={colors.primary} />
-
-        </View>
+        <R4ProfileCover role="operator" />
+        <ProfileAvatar name={user?.full_name} />
 
         <View style={styles.profileIdentity}>
           <Text style={[typography.titleLg, styles.userName]}>
@@ -166,53 +165,16 @@ export default function DroneProfileScreen() {
 }
 
 const styles = StyleSheet.create({
-  toast: {
-    backgroundColor: colors.neutral,
-    padding: spacing.sm,
-    borderRadius: radius.md,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    marginBottom: spacing.sm,
-  },
-  toastText: {
-    color: colors.surface,
-    fontSize: 12,
-    flex: 1,
-  },
   profileHeader: {
     alignItems: 'center',
-    padding: 20,
     marginBottom: spacing.lg,
     backgroundColor: colors.surface,
     borderRadius: 20,
     borderWidth: 1,
     borderColor: colors.border,
+    overflow: 'hidden',
   },
-  avatarCircle: {
-    width: 64,
-    height: 64,
-    borderRadius: radius.full,
-    backgroundColor: colors.accentSoft,
-    alignItems: 'center',
-    justifyContent: 'center',
-    position: 'relative',
-    flexShrink: 0,
-    marginBottom: 12,
-  },
-  verifiedCheck: {
-    position: 'absolute',
-    bottom: 0,
-    right: 0,
-    width: 22,
-    height: 22,
-    borderRadius: radius.full,
-    backgroundColor: colors.success,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 2,
-    borderColor: colors.surface,
-  },
+
   userName: {
     color: colors.neutral,
     fontSize: 20,
@@ -225,7 +187,7 @@ const styles = StyleSheet.create({
     marginTop: spacing.xs,
     textAlign: 'center',
   },
-  profileIdentity: { alignSelf: 'stretch', minWidth: 0, alignItems: 'center' },
+  profileIdentity: { paddingHorizontal: spacing.md, paddingBottom: spacing.md, alignSelf: 'stretch', minWidth: 0, alignItems: 'center' },
   roleChip: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -244,62 +206,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
     fontFamily: 'Roboto',
-  },
-  statsCard: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    alignItems: 'center',
-    paddingVertical: spacing.md,
-    marginBottom: spacing.sm,
-    ...operatorAppearance.card,
-  },
-  statItem: {
-    alignItems: 'center',
-    flex: 1,
-  },
-  statNumber: {
-    color: colors.neutral,
-  },
-  statSuccess: {
-    color: colors.success,
-  },
-  statLabel: {
-    color: colors.secondary,
-    marginTop: 2,
-  },
-  statDivider: {
-    width: 1,
-    height: 32,
-    backgroundColor: colors.border,
-  },
-  deviceCard: {
-    marginBottom: spacing.sm,
-    gap: spacing.xs,
-  },
-  deviceHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginBottom: spacing.xs,
-  },
-  deviceTitle: {
-    color: colors.secondary,
-  },
-  deviceList: {
-    gap: 8,
-  },
-  deviceRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: colors.surfaceAlt,
-    padding: spacing.xs,
-    borderRadius: radius.sm,
-  },
-  deviceName: {
-    color: colors.neutral,
-    fontSize: 13,
-    flex: 1,
   },
   menuCard: {
     ...operatorAppearance.card,

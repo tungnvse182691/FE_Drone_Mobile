@@ -353,6 +353,15 @@ export default function ReporterReportScreen() {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
+          <View testID="reporter-location-section" style={[styles.formSection, styles.gpsCard]}>
+            <Text style={[typography.labelLg, styles.label]}>Vị trí (không bắt buộc) · ảnh chính</Text>
+            <View style={styles.gpsRow}>
+              <MaterialIcons name={coords ? 'my-location' : 'location-off'} size={20} color={colors.secondary} />
+              <Text style={[typography.caption, styles.gpsText]}>{gpsLoading ? 'Đang lấy vị trí…' : coords ? 'Vị trí ảnh chính' : gpsStatus}</Text>
+            </View>
+            {coords ? <Text testID="reporter-coordinate" style={[typography.caption, styles.fieldHint]}>{coords.latitude.toFixed(6)}, {coords.longitude.toFixed(6)}{coords.accuracyMeters !== null ? ` · Sai số khoảng ${Math.round(coords.accuracyMeters)} m` : ' · Chưa có sai số'}</Text> : null}
+            {errors.coords ? <Text style={[typography.caption, styles.error]}>{errors.coords}</Text> : null}
+          </View>
           <View style={styles.formSection}>
           <View style={styles.sectionHeading}>
             <Text style={[typography.labelLg, styles.label]}>Ảnh hiện trường</Text>
@@ -439,15 +448,6 @@ export default function ReporterReportScreen() {
             <Text style={[typography.caption, styles.error]}>Chưa lưu được mô tả. Chạm để thử lại.</Text>
           </Pressable> : null}
           </View>
-          <View style={[styles.formSection, styles.gpsCard]}>
-            <Text style={[typography.labelLg, styles.label]}>Vị trí (không bắt buộc)</Text>
-            <View style={styles.gpsRow}>
-              <MaterialIcons name={coords ? 'my-location' : 'location-off'} size={20} color={colors.secondary} />
-              <Text style={[typography.caption, styles.gpsText]}>{gpsLoading ? 'Đang lấy vị trí…' : coords ? 'Vị trí ảnh chính' : gpsStatus}</Text>
-            </View>
-            {coords ? <Text testID="reporter-coordinate" style={[typography.caption, styles.fieldHint]}>{coords.latitude.toFixed(6)}, {coords.longitude.toFixed(6)}{coords.accuracyMeters !== null ? ` · Sai số khoảng ${Math.round(coords.accuracyMeters)} m` : ' · Chưa có sai số'}</Text> : null}
-            {errors.coords ? <Text style={[typography.caption, styles.error]}>{errors.coords}</Text> : null}
-          </View>
           {draftLocked && !submitting && !submitError ? <Text style={typography.caption}>Lần gửi trước chưa hoàn tất. Nội dung và ảnh vẫn được giữ.</Text> : null}
 
           {submitError ? (
@@ -495,8 +495,8 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.xl,
   },
   recoveryCard: {
-    backgroundColor: colors.surfaceAlt,
-    borderRadius: radius.lg,
+    backgroundColor: colors.surface,
+    borderRadius: 22,
     borderWidth: 1,
     borderColor: colors.border,
     padding: spacing.lg,
@@ -541,8 +541,8 @@ const styles = StyleSheet.create({
   },
   safe: { flex: 1, backgroundColor: reporterTerrain.header },
   flex: { flex: 1, backgroundColor: colors.background },
-  content: { padding: spacing.screenMargin, paddingBottom: spacing.lg, gap: spacing.md },
-  formSection: { backgroundColor: colors.surfaceWarm, borderRadius: radius.xl, padding: spacing.md, borderWidth: 1, borderColor: colors.border },
+  content: { paddingHorizontal: 16, paddingBottom: 24, gap: 10 },
+  formSection: { backgroundColor: colors.surfaceWarm, borderRadius: 22, padding: 12, borderWidth: 1, borderColor: colors.border },
   statusLink: { minHeight: 48, marginTop: spacing.sm, borderTopWidth: 1, borderTopColor: colors.border, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   statusLinkLabel: { flex: 1 },
   photoActionsDisabled: { opacity: 0.45 },
@@ -553,7 +553,7 @@ const styles = StyleSheet.create({
   candidateRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
   candidatePhoto: { width: 56, height: 56, borderRadius: radius.md },
   candidateAction: { flex: 1 },
-  submitButton: { minHeight: 52, borderRadius: radius.lg },
+  submitButton: { minHeight: 52, borderRadius: 24 },
   subtitle: { color: colors.secondary, marginTop: spacing.xs, marginBottom: spacing.lg },
   label: { ...typography.titleMd, fontFamily: 'Roboto-Bold', color: colors.neutral },
   chipWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginBottom: spacing.sm },
@@ -601,8 +601,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     borderRadius: radius.lg,
     borderWidth: 1,
-    backgroundColor: colors.surfaceAlt,
-    borderColor: colors.border,
+    backgroundColor: colors.accentSubtle,
+    borderColor: colors.accentBorder,
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.sm,

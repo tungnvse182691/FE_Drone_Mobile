@@ -1,21 +1,23 @@
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
 import { readOperatorSnapshot, operatorCachedNotice } from '../../src/api/operatorOfflineCache';
 import React, { useCallback, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View, ImageBackground, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View, useColorScheme, useWindowDimensions } from 'react-native';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
+import { OverviewRoadImage, homeOverviewStyles as overview } from '../../src/components/OverviewRoadImage';
 import { AppHeader } from '../../src/components/AppHeader';
 import { operatorTaskVisual, OperatorTaskSkeleton } from '../../src/components/drone/OperatorTaskRow';
 import { EmptyState } from '../../src/components/EmptyState';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
-import { warmColors as colors, warmTypography as typography, reporterTerrain } from '../../src/design-tokens';
+import { warmColors as colors, warmTypography as typography } from '../../src/design-tokens';
 import { useAuthStore } from '../../src/store/auth';
 import { listOperatorSurveyTasksReal, type SurveyTaskV2ResponseDto } from '../../src/api/droneApi';
 import { operatorSurveyTypeLabel, operatorTaskDisplayCode, operatorTaskStatusLabel, operatorTaskTargetBand } from '../../src/api/operator-task-view';
 import { operatorAppearance } from '../../src/components/drone/appearance';
 
 export default function DroneHomeScreen() {
+  const dark = useColorScheme?.() === 'dark';
   const router = useRouter();
   const { width } = useWindowDimensions();
   const compact = width < 380;
@@ -67,26 +69,30 @@ export default function DroneHomeScreen() {
 
   return (
     <SafeAreaScreen appearance="operator" scroll contentContainerStyle={styles.screenContent}>
-      <ImageBackground source={require('../../assets/drone/terrain-hero.jpg')} resizeMode="cover" style={styles.hero}>
-      <AppHeader subtitle="Phi công hiện trường" variant="operatorHero" />
-      <View style={[styles.greetingHeader, compact && styles.compactGreeting]}>
-        <Text style={styles.greetingMeta}>Xin chào,</Text>
-        <Text style={[styles.greetingName, compact && styles.compactName]}>{user?.full_name?.trim() || 'Phi công'}</Text>
-      </View>
-      </ImageBackground>
+      <AppHeader title={`Chào ${user?.full_name?.trim() || 'Phi công'}!`} subtitle="Phi công hiện trường" variant="operatorCompact" />
       <View style={[styles.overview, compact && styles.compactOverview]}>
-      <View style={styles.metrics}>
+      <View testID="survey-home-progress" style={[overview.card, overview.body]}>
+        <OverviewRoadImage testID="operator-home-progress-art" showDrone source={require('../../assets/drone/terrain-hero.jpg')} />
+        <View style={overview.heading}>
+          <Text style={overview.title}>Tiến độ khảo sát</Text>
+          <Text style={overview.description}>{tasks.length ? <><Text style={overview.metric}>{submittedCount}/{tasks.length}</Text> đã nộp dữ liệu</> : loading || loadError ? '—' : 'Chưa có nhiệm vụ khảo sát'}</Text>
+          {tasks.length > 0 ? <View style={overview.progressTrack} accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: tasks.length, now: submittedCount }}>
+            <View style={[overview.progressFill, { width: `${100 * submittedCount / tasks.length}%` }]} />
+          </View> : null}
+        </View>
+      <View style={[overview.panel, overview.stats, dark && overview.darkPanel]}>
         {[
           { key: 'loaded', count: tasks.length, label: 'Đã tải', icon: 'download' as const, color: colors.accentText, background: colors.accentSoft },
           { key: 'ongoing', count: ongoingCount, label: 'Đang thực hiện', icon: 'autorenew' as const, color: colors.warning, background: `${colors.warning}0D` },
           { key: 'submitted', count: submittedCount, label: 'Đã nộp', icon: 'check-circle' as const, color: colors.success, background: `${colors.success}0D` },
         ].map(metric => (
-          <View key={metric.key} style={[styles.metricColumn, { borderLeftColor: metric.color, backgroundColor: metric.background }, compact && styles.compactMetric]}>
+          <View key={metric.key} style={[overview.statCell, metric.key !== 'loaded' && overview.statDivider]}>
             <View style={styles.metricTopRow}><MaterialIcons name={metric.icon} size={compact ? 18 : 20} color={metric.color} accessible={false} />
-            <Text testID={`operator-kpi-${metric.key}`} style={[styles.metricNumber, compact && styles.compactMetricNumber, { color: metric.color }]}>{metric.count}{''}</Text></View>
-            <Text style={[styles.metricLabel, compact && styles.compactMetricLabel]}>{metric.label}</Text>
+            <Text testID={`operator-kpi-${metric.key}`} style={[overview.statCount, styles.metricNumber]}>{metric.count}{''}</Text></View>
+            <Text style={[overview.statLabel]}>{metric.label}</Text>
           </View>
         ))}
+      </View>
       </View>
       {hasMore ? <Text style={styles.pageNote}>Số liệu của trang đầu đã tải.</Text> : null}
       </View>
@@ -172,22 +178,10 @@ export function OperatorTaskRow({ task, onPress, peerIds = [] }: { task: SurveyT
 const premium = { navy: colors.neutral, muted: colors.secondary, line: colors.border, soft: colors.shell, onNavy: colors.secondary };
 const styles = StyleSheet.create({
   screenContent: { padding: 0 },
-  hero: { backgroundColor: reporterTerrain.header, borderBottomLeftRadius: 20, borderBottomRightRadius: 20, overflow: 'hidden' },
-  compactGreeting: { minHeight: 136, paddingHorizontal: 12, paddingTop: 16 },
-  compactName: { fontSize: 24, lineHeight: 32 },
   compactOverview: { marginHorizontal: 12, marginTop: 12, marginBottom: 12 },
-  compactMetric: { padding: 8, gap: 4, minHeight: 80 },
-  compactMetricNumber: { fontSize: 24, lineHeight: 30 },
-  compactMetricLabel: { fontSize: 11, lineHeight: 16 },
   overview: { marginHorizontal: 16, marginTop: 16, marginBottom: 16, gap: 8 },
-  greetingHeader: { gap: 4, padding: 16, paddingTop: 20, minHeight: 132 },
-  greetingName: { ...typography.headlineLg, color: reporterTerrain.onHeader },
-  greetingMeta: { ...typography.caption, lineHeight: 20, color: reporterTerrain.onHeaderMuted },
   metricTopRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
-  metrics: { flexDirection: 'row', alignItems: 'stretch', gap: 8 },
-  metricColumn: { flex: 1, minWidth: 0, gap: 4, padding: 12, minHeight: 88, borderRadius: 12, borderWidth: 1, borderColor: colors.border, borderLeftWidth: 2, backgroundColor: colors.shell },
   metricNumber: { fontFamily: 'Roboto-Medium', fontSize: 26, fontWeight: '500', lineHeight: 34, color: colors.neutral, fontVariant: ['tabular-nums'] },
-  metricLabel: { ...typography.caption, lineHeight: 18, minHeight: 36, alignSelf: 'stretch', color: colors.neutral },
   pageNote: { ...typography.caption, lineHeight: 18, color: premium.onNavy },
   sectionHeader: { marginHorizontal: 16, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 12 },
   sectionTitle: { color: premium.navy, fontWeight: '500' },

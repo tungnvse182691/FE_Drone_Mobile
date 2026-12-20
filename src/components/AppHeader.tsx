@@ -8,6 +8,7 @@ import { useAuthStore } from '../store/auth';
 import { RoleCode } from '../types/enums';
 
 interface AppHeaderProps {
+  title?: string;
   subtitle: string;
   variant?: 'operatorCompact' | 'operatorHero' | 'crewHero';
   showBack?: boolean;
@@ -17,7 +18,7 @@ interface AppHeaderProps {
   fallbackRoute?: string;
 }
 
-export function AppHeader({ subtitle, showBack = false, showProfile = true, onBack, onNotifications, fallbackRoute, variant }: AppHeaderProps) {
+export function AppHeader({ title, subtitle, showBack = false, showProfile = true, onBack, onNotifications, fallbackRoute, variant }: AppHeaderProps) {
   const router = useRouter();
   const role = useAuthStore((state) => state.role);
 
@@ -73,7 +74,7 @@ export function AppHeader({ subtitle, showBack = false, showProfile = true, onBa
           <View style={[styles.crewLogoBacking, narrowCrew && styles.narrowCrewLogo]}><Image source={require('../../assets/logo_hoanghai_icon.png')}
             style={styles.crewLogo} resizeMode="contain" accessibilityLabel="Logo Bê tông Hoàng Hải" /></View>
           <View style={styles.compactBrandText}>
-            <Text accessibilityLabel="BÊ TÔNG HOÀNG HẢI" style={[warmTypography.labelLg, styles.crewBrand, narrowCrew && crewCompact.headerText]}>BÊ TÔNG HOÀNG HẢI</Text>
+            <Text accessibilityLabel={title ?? "BÊ TÔNG HOÀNG HẢI"} style={[warmTypography.labelLg, styles.crewBrand, narrowCrew && crewCompact.headerText]}>{title ?? 'BÊ TÔNG HOÀNG HẢI'}</Text>
             <Text style={[warmTypography.bodyMd, styles.crewSubtitle, narrowCrew && crewCompact.headerText]}>{subtitle}</Text>
           </View>
         </View>

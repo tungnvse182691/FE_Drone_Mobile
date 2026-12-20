@@ -19,6 +19,7 @@ import { fetchProfile, passwordSessionIdentity } from '../../src/api/authApi';
 import { isReporterSession } from '../../src/api/uploads';
 import { useReporterLogout } from '../../src/components/reporter/logoutTransition';
 import { REPORTER_ACCOUNT, REPORTER_REPORT, REPORTER_TRACK } from '../../src/constants/routes';
+import { ProfileAvatar, R4ProfileCover } from '../../src/components/profile/R4ProfileCover';
 
 
 function normalizeName(fullName?: string | null): string {
@@ -97,10 +98,9 @@ export default function ReporterProfileScreen() {
         {refreshing ? <ActivityIndicator size="small" color={reporterTerrain.onHeader} /> : <MaterialIcons name="refresh" size={24} color={reporterTerrain.onHeader} />}
       </Pressable>} />}>
       <View style={styles.profileHeader}>
+        <R4ProfileCover role="reporter" />
         <View style={styles.identityRow}>
-          <View style={styles.avatar}>
-            <MaterialIcons name="person" size={32} color={colors.secondary} />
-          </View>
+          <ProfileAvatar name={profile?.displayName} />
           <View style={styles.identityText}>
             <Text style={[typography.titleMd, styles.name]}>{displayName}</Text>
             <Text style={[typography.bodyMd, styles.email]}>
@@ -217,23 +217,15 @@ export default function ReporterProfileScreen() {
 const styles = StyleSheet.create({
   profileHeader: {
     ...reporterCard,
-    padding: spacing.md,
-    gap: spacing.md,
     marginBottom: spacing.md,
     backgroundColor: colors.surfaceWarm,
     borderWidth: 1,
     borderColor: colors.border,
+    overflow: 'hidden',
   },
-  identityRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  identityText: { flex: 1, minWidth: 0 },
-  avatar: {
-    width: 64,
-    height: 64,
-    borderRadius: radius.full,
-    backgroundColor: colors.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  identityRow: { paddingHorizontal: spacing.md },
+  identityText: { minWidth: 0 },
+
   name: {
     color: colors.neutral,
     ...typography.titleLg,
@@ -244,6 +236,7 @@ const styles = StyleSheet.create({
     marginBottom: spacing.xs,
   },
   statusPill: {
+    marginHorizontal: spacing.md, marginBottom: spacing.md, flexShrink: 1,
     alignSelf: 'flex-start',
     maxWidth: '100%',
     flexDirection: 'row',

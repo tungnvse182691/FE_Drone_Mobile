@@ -15,7 +15,7 @@ test('Crew Home keeps a single account summary and task capture navigation', () 
     '../../src/components/crew/CrewHomeTaskPressable': { CrewHomeTaskPressable: 'Pressable' },
   } });
   s.render();
-  const text = s.nodes().filter(n => n.type === 'Text').map(n => n.props.children.flat(Infinity).join('')).join(' ');
+  const text = s.nodes().map(n => n.type === 'AppHeader' ? n.props.title : n.type === 'Text' ? n.props.children.flat(Infinity).join('') : '').join(' ');
   assert.doesNotMatch(text, /TÀI KHOẢN HIỆN TRƯỜNG/);
   assert.equal((text.match(/Chưa có tên tài khoản/g) || []).length, 1);
   assert.ok(s.nodes().some(n => n.props.accessibilityLabel === 'Chọn nhiệm vụ để chụp ảnh'));

@@ -1,12 +1,10 @@
-import { reporterReportCode } from '../../src/api/report-display-code';
-import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { reporterAppearance, reporterCard } from '../../src/components/reporter/appearance';
 import { listHistoricalReporterCommands, openHistoricalReporterCommand, type HistoricalReporterCommand } from '../../src/store/reporterRecovery';
 import { startNewReporterForm } from '../../src/store/uploads';
 import { useReporterDraftScope } from '../../src/store/reporter';
 import React, { useCallback, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
-import { ActivityIndicator, ImageBackground, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View, useColorScheme } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
@@ -15,13 +13,17 @@ import { ProviderInsetScreens, SafeAreaScreen } from '../../src/components/SafeA
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { warmColors as colors, reporterTerrain, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { reporterReportsOptions, reportItemsFromPages, canShowReportPages } from '../../src/api/reporterApi';
+import { publishedRepairProgress } from '../../src/api/reporterProgress';
 import { passwordSessionIdentity } from '../../src/api/authApi';
 import { isReporterSession } from '../../src/api/uploads';
 import { Button } from '../../src/components/Button';
 import { useAuthStore } from '../../src/store/auth';
 import { REPORTER_PROFILE, REPORTER_REPORT, REPORTER_TRACK, REPORTER_REPORT_DETAIL } from '../../src/constants/routes';
+import { OverviewRoadImage, homeOverviewStyles as overview } from '../../src/components/OverviewRoadImage';
+import { ReporterReportThumbnail } from '../../src/components/reporter/ReporterReportThumbnail';
 
 export default function ReporterHomeScreen() {
+  const dark = useColorScheme?.() === 'dark';
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
   const token = useAuthStore(state => state.token);
@@ -33,6 +35,20 @@ export default function ReporterHomeScreen() {
   useFocusEffect(useCallback(() => { if (enabled) void refetch(); }, [enabled, refetch]));
   const reports = enabled && canShowReportPages(query) ? reportItemsFromPages(query.data?.pages) : [];
   const activeEmail = enabled ? user?.phone_or_email : null;
+  const dateLabel = new Date().toLocaleDateString('vi-VN', {
+    weekday: 'short',
+    day: '2-digit',
+    month: '2-digit',
+    timeZone: 'Asia/Ho_Chi_Minh',
+  });
+  const published = reports.filter(item => publishedRepairProgress(item.repairProgress));
+  const summary = {
+    completedCount: published.filter(item => item.repairProgress?.status === 'ACCEPTED').length,
+    inProgressCount: published.filter(item => item.repairProgress?.status === 'IN_PROGRESS').length,
+    total: reports.length,
+  };
+  const summaryReady = enabled && !query.isPending && !query.isError && !query.hasNextPage;
+  const statusesKnown = summary.total > 0 && published.length === summary.total;
 
   const recoveryScope = useReporterDraftScope();
   const [history, setHistory] = useState<{ scope: string; rows: HistoricalReporterCommand[] } | null>(null);
@@ -69,35 +85,42 @@ export default function ReporterHomeScreen() {
   return (
     <ProviderInsetScreens>
     <SafeAreaScreen appearance="reporter" scroll contentContainerStyle={styles.homeScroll}>
-      <ImageBackground testID="reporter-home-terrain-hero" source={require('../../assets/reporter/terrain-road.png')} resizeMode="cover" style={styles.hero} imageStyle={styles.heroImage}>
-        <ReporterHeader title="Cổng phản ánh dân sinh" variant="hero" rightAction={
+      <ReporterHeader title={user?.full_name ? `Chào ${user.full_name.trim().split(/\s+/).at(-1)}!` : 'Trang chủ'} subtitle={dateLabel} rightAction={
           <Pressable onPress={() => router.push(REPORTER_PROFILE)}
             style={({ pressed }) => [styles.profileBtn, pressed && styles.profileBtnPressed]}
             accessibilityRole="button" accessibilityLabel="Hồ sơ tài khoản">
-            <MaterialIcons name="person" size={28} color={reporterTerrain.onHeader} />
+            <MaterialIcons name="person-outline" size={22} color={colors.onSurface} />
           </Pressable>
         } />
-        <View style={styles.heroContent}>
-          <Text accessibilityRole="header" style={styles.heroTitle}>Cổng phản ánh{'\n'}dân sinh</Text>
-        <ActionCard
-          icon="add-circle"
-          primary
-          title="Gửi phản ánh"
-          description="Ảnh hiện trường · Mô tả · Vị trí"
-          onPress={() => { startNewReporterForm(); router.push(REPORTER_REPORT); }}
-          testID="reporter-action-report"
-        />
-        </View>
-      </ImageBackground>
       <View style={styles.homeBody}>
+      {enabled && !query.isPending && !query.isError ? (
+        <View testID="reporter-home-overview">
+          <Card style={overview.card}>
+            <View style={overview.body}>
+              <OverviewRoadImage testID="reporter-home-overview-art" source={require('../../assets/reporter/terrain-road.png')} />
+              <View style={overview.heading}>
+                <Text style={overview.title}>Phản ánh của tôi</Text>
+                <Text accessibilityLiveRegion="polite" style={overview.description}>
+                  {summaryReady && statusesKnown ? <><Text style={overview.metric}>{summary.completedCount}/{summary.total}</Text> đã hoàn tất</> : summaryReady ? `${published.length}/${summary.total} phản ánh có tiến độ công bố` : 'Mở danh sách để xem thêm phản ánh.'}
+                </Text>
+                {summaryReady && statusesKnown ? <View style={overview.progressTrack}><View style={[overview.progressFill, { width: `${summary.total ? Math.round(summary.completedCount / summary.total * 100) : 0}%` }]} /></View> : null}
+              </View>
+              {summaryReady ? <View style={[overview.panel, overview.stats, dark && overview.darkPanel]}>
+                <View style={overview.statCell}><Text style={overview.statCount}>{summary.total}</Text><Text style={overview.statLabel}>Đã gửi</Text></View>
+                <View style={[overview.statCell, overview.statDivider]}><Text style={overview.statCount}>{summary.inProgressCount}</Text><Text style={overview.statLabel}>Đang sửa</Text></View>
+                <View style={[overview.statCell, overview.statDivider]}><Text style={overview.statCount}>{summary.completedCount}</Text><Text style={overview.statLabel}>Đã nghiệm thu</Text></View>
+              </View> : null}
+            </View>
+          </Card>
+        </View>
+      ) : null}
       <View style={styles.actions}>
-        <ActionCard
-          icon="search"
-          title="Phản ánh của tôi"
-          description="Xem cập nhật và bổ sung thông tin"
-          onPress={() => router.push(REPORTER_TRACK)}
-          testID="reporter-action-track"
-        />
+        <Pressable testID="reporter-action-report" accessibilityRole="button" accessibilityLabel="Gửi phản ánh" onPress={() => { startNewReporterForm(); router.push(REPORTER_REPORT); }} style={({ pressed }) => [styles.quickAction, styles.primaryAction, pressed && styles.actionPressed]}>
+          <MaterialIcons name="photo-camera" size={19} color={colors.onPrimary} /><Text style={[typography.labelLg, styles.primaryActionText]}>Gửi phản ánh</Text>
+        </Pressable>
+        <Pressable testID="reporter-action-track" accessibilityRole="button" accessibilityLabel="Phản ánh của tôi" onPress={() => router.push(REPORTER_TRACK)} style={({ pressed }) => [styles.quickAction, pressed && styles.actionPressed]}>
+          <MaterialIcons name="search" size={19} color={colors.onSurface} /><Text style={[typography.labelLg, styles.quickActionLabel]}>Phản ánh của tôi</Text>
+        </Pressable>
       </View>
 
       {enabled && history?.scope === recoveryScope.key && history.rows.length ? <Card style={styles.recoveryCard}>
@@ -175,7 +198,16 @@ export default function ReporterHomeScreen() {
         </Card>
       ) : (
         <View style={styles.reportList}>
-          {reports.map((report) => (
+          {reports.slice(0, 3).map((report) => {
+            const itemProgress = deriveReporterHomeProgress(report);
+            const progressColor = itemProgress.tone === 'warning'
+              ? colors.warning
+              : itemProgress.tone === 'success'
+                ? colors.success
+                : itemProgress.tone === 'info'
+                  ? colors.info
+                  : colors.secondary;
+            return (
             <AnimatedPressable
               key={report.id}
               onPress={() =>
@@ -188,26 +220,36 @@ export default function ReporterHomeScreen() {
               accessibilityLabel={`Xem chi tiết phản ánh gửi lúc ${formatDate(report.createdAt)}`}
             >
               <Card style={styles.reportCard}>
-                <DisplayCodeText value={report.id} label={reporterReportCode(report.id, reports.map(item => item.id))} style={typography.caption} />
-                <View style={styles.reportHeader}>
-                  <Text numberOfLines={2} style={[typography.titleMd, styles.reportDescription]}>
-                    {report.description}
-                  </Text>
-                  <MaterialIcons name="chevron-right" size={18} color={colors.secondary} />
-                </View>
-                <View style={styles.routingChip}>
-                  <Text style={[typography.caption, styles.reportDate]}>{report.routingStatus === 'ASSIGNED' ? 'Đã phân tuyến' : report.routingStatus === 'UNASSIGNED' ? 'Chưa phân tuyến' : 'Chưa có thông tin phân tuyến'}</Text>
-                </View>
-                <View style={styles.reportFooter}>
-                  <Text style={[typography.caption, styles.reportDate]}>{formatDate(report.createdAt)}</Text>
-                  <MaterialIcons name="photo-library" size={12} color={colors.secondary} />
-                  <Text style={[typography.caption, styles.reportDate]}>
-                    {report.evidence.length} ảnh hiện trường
-                  </Text>
+                <View style={styles.reportRowLayout}>
+                  <ReporterReportThumbnail report={report} scope={enabled ? scope : null} imageStyle={styles.thumbImage}
+                    testID={`reporter-home-thumb-${report.id}`}
+                    fallback={<View style={styles.thumbEmpty}><MaterialIcons name="photo-camera" size={22} color={colors.secondary} /></View>} />
+                  <View style={styles.reportMainCol}>
+                    <View style={styles.reportMetaTop}>
+                      <Text style={[typography.caption, styles.reportCode]}>Phản ánh hiện trường</Text>
+                      {itemProgress.needsSupplement ? (
+                        <View style={[styles.routingChip, styles.warningChip]}>
+                          <Text style={[typography.caption, styles.warningText]}>Cần bổ sung</Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    <View style={styles.reportHeader}>
+                      <Text numberOfLines={2} style={[typography.titleMd, styles.reportDescription]}>
+                        {report.description || 'Chưa có mô tả'}
+                      </Text>
+                    </View>
+                    <View testID={`reporter-home-progress-${report.id}`} style={styles.itemProgressRow}>
+                      <MaterialIcons name={itemProgress.icon} size={14} color={progressColor} />
+                      <Text style={[typography.caption, styles.reportDate]}>
+                        {formatDate(report.createdAt)} · {itemProgress.label} · {report.evidence.length} ảnh hiện trường
+                      </Text>
+                    </View>
+                  </View>
                 </View>
               </Card>
             </AnimatedPressable>
-          ))}
+            );
+          })}
         </View>
       )}
       {enabled && query.hasNextPage ? <Button appearance="warm" variant="secondary" title="Tải thêm phản ánh" loading={query.isFetchingNextPage} disabled={query.isFetching} onPress={() => void query.fetchNextPage()} /> : null}
@@ -263,6 +305,32 @@ function formatDate(iso: string) {
   });
 }
 
+function deriveReporterHomeProgress(report: {
+  repairProgress?: { status: string; publishedAt: string } | null;
+  routingStatus: string | null;
+}) {
+  const published = publishedRepairProgress(report.repairProgress);
+  if (published) {
+    return {
+      label: published.label,
+      tone: published.tone,
+      icon: published.tone === 'success' ? 'check-circle' as const : 'construction' as const,
+      needsSupplement: false,
+    };
+  }
+  const routing = report.routingStatus?.toUpperCase();
+  if (routing === 'SUPPLEMENT_REQUIRED' || routing === 'REQUEST_SUPPLEMENT') {
+    return { label: 'Cần bổ sung', tone: 'warning' as const, icon: 'warning-amber' as const, needsSupplement: true };
+  }
+  if (routing === 'ASSIGNED') {
+    return { label: 'Đã phân tuyến', tone: 'info' as const, icon: 'route' as const, needsSupplement: false };
+  }
+  if (routing === 'UNASSIGNED') {
+    return { label: 'Chưa phân tuyến', tone: 'secondary' as const, icon: 'schedule' as const, needsSupplement: false };
+  }
+  return { label: 'Chưa cập nhật', tone: 'secondary' as const, icon: 'schedule' as const, needsSupplement: false };
+}
+
 const styles = StyleSheet.create({
   homeScroll: { backgroundColor: reporterTerrain.header, padding: 0, paddingBottom: 0, flexGrow: 1 },
   hero: { backgroundColor: reporterTerrain.header, minHeight: 224, maxHeight: 276, overflow: 'hidden' },
@@ -283,9 +351,25 @@ const styles = StyleSheet.create({
     backgroundColor: reporterTerrain.headerPressed,
   },
   actions: {
-    gap: spacing.md,
+    flexDirection: 'row',
+    gap: spacing.sm,
+    marginTop: spacing.md,
     marginBottom: spacing.lg,
   },
+  quickAction: {
+    flex: 1,
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.sm,
+    gap: spacing.xs,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  quickActionLabel: { color: colors.onSurface, flexShrink: 1 },
   primaryAction: { backgroundColor: colors.primary, borderColor: colors.primary },
   actionWrapper: {
     borderRadius: radius.xl,
@@ -354,9 +438,15 @@ const styles = StyleSheet.create({
     gap: spacing.md,
   },
   reportCard: {
-    gap: spacing.sm,
+    padding: spacing.sm,
     ...reporterCard,
   },
+  reportRowLayout: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  thumbImage: { width: 72, height: 78, borderRadius: radius.md, backgroundColor: colors.shell },
+  thumbEmpty: { width: 72, height: 78, borderRadius: radius.md, backgroundColor: colors.shell, alignItems: 'center', justifyContent: 'center' },
+  reportMainCol: { flex: 1, minWidth: 0, gap: spacing.xs },
+  reportMetaTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.xs },
+  reportCode: { color: colors.secondary },
   reportHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -365,6 +455,9 @@ const styles = StyleSheet.create({
   },
   reportDescription: { fontFamily: 'Roboto-Bold', flex: 1, color: colors.neutral },
   routingChip: { alignSelf: 'flex-start', backgroundColor: colors.accentSubtle, borderRadius: radius.full, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
+  warningChip: { backgroundColor: colors.shell },
+  warningText: { color: colors.warning },
+  itemProgressRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.xs },
   loadingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.md },
   reportFooter: {
     borderTopWidth: 1,
@@ -378,5 +471,7 @@ const styles = StyleSheet.create({
   },
   reportDate: {
     color: colors.secondary,
+    flex: 1,
+    minWidth: 0,
   },
 });
