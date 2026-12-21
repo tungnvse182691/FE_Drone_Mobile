@@ -35,7 +35,7 @@ export function MapControlsBelow({ layer, onLayerChange, onRecenter, onZoomOut, 
           })}
         </View>
         <View style={styles.actions}>
-          <Pressable accessibilityRole="button" accessibilityLabel="Về vị trí ảnh chính" onPress={onRecenter} style={styles.iconButton}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Về vị trí đã ghim" onPress={onRecenter} style={styles.iconButton}>
             <MaterialIcons name="my-location" size={22} color={colors.accentText} />
           </Pressable>
           <Pressable accessibilityRole="button" accessibilityLabel="Thu nhỏ" onPress={onZoomOut} style={styles.iconButton}>

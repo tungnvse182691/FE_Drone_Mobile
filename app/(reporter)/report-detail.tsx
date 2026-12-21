@@ -1,3 +1,5 @@
+import { RoadGuardMapLibre } from '../../src/components/map/RoadGuardMapLibre';
+import { hasUsableCoordinate } from '../../src/types/position';
 import { reporterReportCode } from '../../src/api/report-display-code';
 import { CrewPhotoInfo } from '../../src/components/crew/CrewPhotoInfo';
 import { ReporterHeader } from '../../src/components/ReporterHeader';
@@ -18,7 +20,7 @@ import { passwordSessionIdentity } from '../../src/api/authApi';
 import { isReporterSession } from '../../src/api/uploads';
 import { useAuthStore } from '../../src/store/auth';
 import { REPORTER_REPORT_SUPPLEMENT, REPORTER_TRACK } from '../../src/constants/routes';
-import { publishedRepairProgress } from '../../src/api/reporterProgress';
+import { publishedRepairProgress, reporterRouting } from '../../src/api/reporterProgress';
 import { resolveReporterEvidence, reporterEvidenceLabel, type ReporterEvidence } from '../../src/store/reporterEvidence';
 
 const LOAD_ERROR = 'Không tải được chi tiết phản ánh. Vui lòng thử lại.';
@@ -41,6 +43,7 @@ export default function ReporterReportDetailScreen() {
       const trace = createCrewEvidencePreviewTrace('Reporter');
       const endReport = trace?.begin('report-detail');
       const result = await getOwnReportReal(reportId, signal).finally(() => endReport?.());
+      if (result.report.id !== reportId) throw new Error('report_scope_mismatch');
       const endBinding = trace?.begin('local-binding');
       const evidence = await resolveReporterEvidence(result.report).finally(() => endBinding?.());
       return { ...result, report: { ...result.report, evidence } };
@@ -53,6 +56,11 @@ export default function ReporterReportDetailScreen() {
   // Keep evidence with a missing supplement record accessible as well.
   const originalEvidence = report?.evidence.filter(item => !item.supplementId || !report.supplements.some(s => s.id === item.supplementId)) ?? [];
   const loading = enabled && query.isFetching;
+  const routing = reporterRouting(report?.routingStatus ?? null);
+  const located = originalEvidence.filter(item => !item.supplementId && (item.locationSource === 'CAPTURE' || item.locationSource === 'EXIF' || item.locationSource === 'MANUAL') &&
+    hasUsableCoordinate(item.location?.latitude, item.location?.longitude));
+  const photo = located.find(item => item.captureRole === 'PRIMARY') ?? located[0];
+  const location = photo?.location;
   const progress = publishedRepairProgress(report?.repairProgress);
   const error = !enabled ? 'Vui lòng đăng nhập và chọn phản ánh của bạn.' : query.isError ? LOAD_ERROR : null;
   const load = () => { if (enabled) void query.refetch(); };
@@ -84,26 +92,42 @@ export default function ReporterReportDetailScreen() {
 
         {report ? (
           <>
-            {progress ? <Card style={styles.card}>
-              <View testID="repair-progress" style={styles.metaRow}>
-                <MaterialIcons name={progress.tone === 'success' ? 'check-circle' : 'construction'} size={22} color={colors[progress.tone]} />
-                <Text accessibilityRole="header" style={[typography.titleMd, { color: colors[progress.tone], flexShrink: 1 }]}>{progress.label}</Text>
-              </View>
-              <Text style={[typography.caption, styles.metaText]}>Công bố lúc {formatDate(progress.publishedAt)}</Text>
-            </Card> : null}
             <Card style={styles.card}>
               <Text accessibilityRole="header" style={[typography.titleMd, styles.sectionTitle]}>Mô tả hiện trạng</Text>
               {!!reporterReportCode(report.id) && <Text style={[typography.caption, styles.metaText]}>Mã {reporterReportCode(report.id)}</Text>}
               <ExpandableDescription key={`${scope}:${report.id}`} value={report.description} />
-              <Text style={[typography.caption, styles.status]}>
-                {report.routingStatus === 'UNASSIGNED' ? 'Chưa phân tuyến' : report.routingStatus === 'ASSIGNED' ? 'Đã phân tuyến' : 'Chưa có thông tin phân tuyến'}
-              </Text>
-              <View style={styles.metaRow}>
-                <MaterialIcons name="schedule" size={16} color={colors.secondary} />
-                <Text style={[typography.caption, styles.metaText]}>
-                  Đã gửi lúc {formatDate(report.createdAt)}
-                </Text>
+            </Card>
+
+            <Card style={styles.card}>
+              <Text accessibilityRole="header" style={styles.sectionTitle}>Tiến trình tiếp nhận</Text>
+              <View style={styles.timeline} testID="reporter-intake">
+                <View style={styles.step}>
+                  <MaterialIcons name="check-circle" size={20} color={colors.completedText} />
+                  <View style={styles.evidenceText}>
+                    <Text style={[typography.labelLg, styles.description]}>Đã gửi phản ánh</Text>
+                    <Text style={[typography.caption, styles.metaText]}>{formatDate(report.createdAt)}</Text>
+                  </View>
+                </View>
+                <View style={styles.step}>
+                  <MaterialIcons name={routing.icon} size={20} color={routing.assigned ? colors.inProgressText : colors.secondary} />
+                  <Text style={[typography.labelLg, styles.description]}>{routing.label}</Text>
+                </View>
+                {progress ? <View testID="repair-progress" style={styles.step}>
+                  <MaterialIcons name="campaign" size={20} color={colors.accentText} />
+                  <View style={styles.evidenceText}>
+                    <Text style={[typography.labelLg, styles.description]}>Sửa chữa · {progress.label}</Text>
+                    <Text style={[typography.caption, styles.metaText]}>Công bố lúc {formatDate(progress.publishedAt)}</Text>
+                  </View>
+                </View> : null}
               </View>
+            </Card>
+
+            <Card style={styles.card}>
+              <Text accessibilityRole="header" style={styles.sectionTitle}>Vị trí hiện trường</Text>
+              {location && typeof location.longitude === 'number' && typeof location.latitude === 'number' ? (
+                <ReportMap key={`${scope}:${report.id}`} longitude={location.longitude} latitude={location.latitude}
+                  primary={photo.captureRole === 'PRIMARY'} />
+              ) : <Text style={[typography.caption, styles.metaText]}>Ảnh hiện trường chưa có tọa độ.</Text>}
             </Card>
 
             <Card style={styles.card}>
@@ -176,6 +200,15 @@ export default function ReporterReportDetailScreen() {
       </ScrollView>
     </SafeAreaView>
   );
+}
+
+function ReportMap({ longitude, latitude, primary }: { longitude: number; latitude: number; primary: boolean }) {
+  return React.useMemo(() => {
+    const center: [number, number] = [longitude, latitude];
+    return <RoadGuardMapLibre center={center} zoom={16} interactive controlsPlacement="below"
+      markers={[{ id: 'report-location', title: primary ? 'Vị trí ảnh chính' : 'Vị trí hiện trường', coordinate: center, type: 'defect' }]}
+      fitPadding={{ top: 24, bottom: 24, left: 24, right: 24 }} style={styles.map} />;
+  }, [longitude, latitude, primary]);
 }
 
 function ExpandableDescription({ value }: { value: string | null | undefined }) {
@@ -343,9 +376,10 @@ const styles = StyleSheet.create({
   errorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
   error: { color: colors.error, flex: 1 },
   card: { backgroundColor: colors.surfaceWarm, gap: 8, padding: 12, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.border },
-  status: { color: colors.onSurface, alignSelf: 'flex-start', backgroundColor: colors.accentSubtle, paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.full },
-  metaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
-  metaText: { color: colors.secondary, flex: 1 },
+  timeline: { gap: spacing.md, paddingVertical: spacing.xs },
+  step: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+  map: { height: 180, minHeight: 180 },
+  metaText: { color: colors.secondary, flexShrink: 1 },
   descriptionBlock: { minWidth: 0, flexShrink: 1 },
   description: { color: colors.onSurface, flexShrink: 1 },
   textButton: { minHeight: 48, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: spacing.xs },

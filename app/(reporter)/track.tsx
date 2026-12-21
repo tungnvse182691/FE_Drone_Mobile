@@ -19,7 +19,7 @@ import { Button } from '../../src/components/reporter/Button';
 import { useAuthStore } from '../../src/store/auth';
 import { REPORTER_REPORT, REPORTER_REPORT_DETAIL } from '../../src/constants/routes';
 import { startNewReporterForm } from '../../src/store/uploads';
-import { publishedRepairProgress } from '../../src/api/reporterProgress';
+import { publishedRepairProgress, reporterRouting } from '../../src/api/reporterProgress';
 
 const LOAD_ERROR = 'Không tải được danh sách phản ánh. Vui lòng thử lại.';
 
@@ -78,6 +78,7 @@ export default function ReporterTrackScreen() {
 
         <View style={styles.list}>
           {reports.map((report) => {
+            const routing = reporterRouting(report.routingStatus);
             const progress = publishedRepairProgress(report.repairProgress);
             return (
             <AnimatedPressable
@@ -88,7 +89,7 @@ export default function ReporterTrackScreen() {
                 router.push({ pathname: REPORTER_REPORT_DETAIL, params: { reportId: report.id } })
               }
               accessibilityRole="button"
-              accessibilityLabel={`Xem chi tiết phản ánh gửi lúc ${formatDate(report.createdAt)}`}
+              accessibilityLabel={`Xem chi tiết phản ánh gửi lúc ${formatDate(report.createdAt)}, ${routing.label}${progress ? `, sửa chữa: ${progress.label}` : ''}`}
             >
               <Card style={styles.reportCard}>
                 <View style={styles.reportRow}>
@@ -108,15 +109,16 @@ export default function ReporterTrackScreen() {
                     <Text style={[typography.titleMd, styles.description]} numberOfLines={2}>
                       {report.description || 'Chưa có mô tả'}
                     </Text>
-                    <View style={styles.routingChip}>
-                      <Text style={[typography.caption, styles.metaText]}>
-                        {report.routingStatus === 'UNASSIGNED' ? 'Chưa phân tuyến' : report.routingStatus === 'ASSIGNED' ? 'Đã phân tuyến' : 'Chưa có thông tin phân tuyến'}
-                      </Text>
+                    <View style={styles.chips}>
+                      <View style={[styles.routingChip, routing.assigned && styles.assigned]}>
+                        <MaterialIcons name={routing.icon} size={16} color={routing.assigned ? colors.inProgressText : colors.secondary} />
+                        <Text style={[typography.caption, styles.metaText, routing.assigned && styles.assignedText]}>{routing.label}</Text>
+                      </View>
+                      {progress ? <View testID="repair-progress" style={styles.progressChip}>
+                        <MaterialIcons name="campaign" size={16} color={colors.accentText} />
+                        <Text style={[typography.caption, styles.metaText]}>Sửa chữa · {progress.label}</Text>
+                      </View> : null}
                     </View>
-                    {progress ? <View testID="repair-progress" style={[styles.progressChip, { borderColor: colors[progress.tone] }]}>
-                      <MaterialIcons name={progress.tone === 'success' ? 'check-circle' : 'construction'} size={16} color={colors[progress.tone]} />
-                      <Text style={[typography.caption, { color: colors[progress.tone], flexShrink: 1 }]}>{progress.label}</Text>
-                    </View> : null}
                     <View style={styles.metaRow}>
                       <Text style={[typography.caption, styles.reportDate]}>{formatDate(report.createdAt)}</Text>
                       <MaterialIcons name="photo-library" size={14} color={colors.secondary} />
@@ -159,8 +161,11 @@ const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: reporterTerrain.header },
   content: { padding: spacing.screenMargin, paddingBottom: spacing.xl, gap: spacing.sm },
   refreshButton: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
-  routingChip: { alignSelf: 'flex-start', backgroundColor: colors.accentSubtle, paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.full },
-  progressChip: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderWidth: 1, borderRadius: radius.full, paddingHorizontal: 10, paddingVertical: 6, maxWidth: '100%' },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
+  assigned: { backgroundColor: colors.inProgressSurface },
+  assignedText: { color: colors.inProgressText },
+  routingChip: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, maxWidth: '100%', alignSelf: 'flex-start', backgroundColor: colors.accentSubtle, paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.full },
+  progressChip: { borderColor: colors.border, alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: spacing.xs, borderWidth: 1, borderRadius: radius.full, paddingHorizontal: 10, paddingVertical: 6, maxWidth: '100%' },
   errorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, marginTop: spacing.sm },
   error: { color: colors.error, flex: 1 },
   list: { gap: spacing.md, marginTop: spacing.sm },
@@ -182,5 +187,5 @@ const styles = StyleSheet.create({
   description: { color: colors.neutral, flex: 1, fontFamily: 'Roboto-Bold' },
   loadingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.md },
   metaRow: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.sm, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.xs },
-  metaText: { color: colors.secondary },
+  metaText: { color: colors.secondary, flexShrink: 1 },
 });

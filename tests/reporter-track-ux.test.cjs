@@ -157,3 +157,24 @@ for(const file of ['track','report-detail']){
   });
  }
 }
+
+test('Reporter intake keeps assignment visible without an unpublished repair row',()=>{
+ const {s,result}=fixture('report-detail');
+ assert.match(text(s),/Tiến trình tiếp nhận.*Đã gửi phản ánh.*Đã phân tuyến/);
+ assert.doesNotMatch(text(s),/Chưa có công bố|Công bố lúc|Sửa chữa ·/);
+ result.data.report.repairProgress={status:'IN_PROGRESS',publishedAt:'2026-11-13T09:30:00Z'};s.render();
+ assert.match(text(s),/Đã phân tuyến.*Sửa chữa · Đang sửa.*Công bố lúc/);
+ result.data.report.repairProgress=null;s.render();
+ assert.doesNotMatch(text(s),/Chưa có công bố|Công bố lúc|Sửa chữa ·/);s.unmount();
+});
+
+test('Reporter detail prefers the original primary location and never maps a supplement or invalid fix',()=>{
+ const photo=(id,latitude,longitude,extra={})=>({id,locationSource:'CAPTURE',location:{latitude,longitude},...extra});
+ const evidence=[photo('extra',11,107),photo('primary',10,106,{captureRole:'PRIMARY'}),photo('supp',12,108,{supplementId:'s'})];
+ const {s,result}=fixture('report-detail',{data:{report:report({evidence})}});
+ const map=()=>s.nodes().find(n=>n.type?.name==='ReportMap')?.props;
+ assert.equal(map().latitude,10);assert.equal(map().longitude,106);assert.equal(map().primary,true);
+ result.data.report.evidence=[evidence[0],evidence[2]];s.render();assert.equal(map().longitude,107);
+ result.data.report.evidence=[evidence[2],photo('zero',0,0),photo('invalid',91,105),photo('unknown',10,106,{locationSource:'UNKNOWN'})];
+ s.render();assert.equal(map(),undefined);assert.match(text(s),/chưa có tọa độ/);s.unmount();
+});

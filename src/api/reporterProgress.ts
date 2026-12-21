@@ -10,3 +10,12 @@ export function publishedRepairProgress(progress: OwnReportDto['repairProgress']
     default: return null;
   }
 }
+
+/** Routing describes project assignment only. It never implies repair or a request for evidence. */
+export function reporterRouting(status: OwnReportDto['routingStatus']) {
+  switch (status) {
+    case 'ASSIGNED': return { label: 'Đã phân tuyến', icon: 'route' as const, assigned: true };
+    case 'UNASSIGNED': return { label: 'Chưa phân tuyến', icon: 'schedule' as const, assigned: false };
+    default: return { label: 'Chưa có thông tin phân tuyến', icon: 'help-outline' as const, assigned: false };
+  }
+}

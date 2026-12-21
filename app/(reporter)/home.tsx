@@ -13,7 +13,7 @@ import { ProviderInsetScreens, SafeAreaScreen } from '../../src/components/SafeA
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { warmColors as colors, reporterTerrain, radius, spacing, warmTypography as typography } from '../../src/design-tokens';
 import { reporterReportsOptions, reportItemsFromPages, canShowReportPages } from '../../src/api/reporterApi';
-import { publishedRepairProgress } from '../../src/api/reporterProgress';
+import { publishedRepairProgress, reporterRouting } from '../../src/api/reporterProgress';
 import { passwordSessionIdentity } from '../../src/api/authApi';
 import { isReporterSession } from '../../src/api/uploads';
 import { Button } from '../../src/components/Button';
@@ -198,14 +198,8 @@ export default function ReporterHomeScreen() {
       ) : (
         <View style={styles.reportList}>
           {reports.slice(0, 3).map((report) => {
-            const itemProgress = deriveReporterHomeProgress(report);
-            const progressColor = itemProgress.tone === 'warning'
-              ? colors.warning
-              : itemProgress.tone === 'success'
-                ? colors.success
-                : itemProgress.tone === 'info'
-                  ? colors.info
-                  : colors.secondary;
+            const routing = reporterRouting(report.routingStatus);
+            const progress = publishedRepairProgress(report.repairProgress);
             return (
             <AnimatedPressable
               key={report.id}
@@ -216,7 +210,7 @@ export default function ReporterHomeScreen() {
                 })
               }
               accessibilityRole="button"
-              accessibilityLabel={`Xem chi tiết phản ánh gửi lúc ${formatDate(report.createdAt)}`}
+              accessibilityLabel={`Xem chi tiết phản ánh gửi lúc ${formatDate(report.createdAt)}, ${routing.label}${progress ? `, sửa chữa: ${progress.label}` : ''}`}
             >
               <Card style={styles.reportCard}>
                 <View style={styles.reportRowLayout}>
@@ -226,11 +220,6 @@ export default function ReporterHomeScreen() {
                   <View style={styles.reportMainCol}>
                     <View style={styles.reportMetaTop}>
                       <Text style={[typography.caption, styles.reportCode]}>Phản ánh hiện trường</Text>
-                      {itemProgress.needsSupplement ? (
-                        <View style={[styles.routingChip, styles.warningChip]}>
-                          <Text style={[typography.caption, styles.warningText]}>Cần bổ sung</Text>
-                        </View>
-                      ) : null}
                     </View>
                     <View style={styles.reportHeader}>
                       <Text numberOfLines={2} style={[typography.titleMd, styles.reportDescription]}>
@@ -238,10 +227,15 @@ export default function ReporterHomeScreen() {
                       </Text>
                     </View>
                     <View testID={`reporter-home-progress-${report.id}`} style={styles.itemProgressRow}>
-                      <MaterialIcons name={itemProgress.icon} size={14} color={progressColor} />
-                      <Text style={[typography.caption, styles.reportDate]}>
-                        {formatDate(report.createdAt)} · {itemProgress.label} · {report.evidence.length} ảnh hiện trường
-                      </Text>
+                      <MaterialIcons name={routing.icon} size={16} color={routing.assigned ? colors.inProgressText : colors.secondary} />
+                      <Text style={[typography.caption, styles.reportDate]}>{routing.label}</Text>
+                    </View>
+                    {progress ? <View style={styles.itemProgressRow}>
+                      <MaterialIcons name="campaign" size={16} color={colors.accentText} />
+                      <Text style={[typography.caption, styles.reportDate]}>Sửa chữa · {progress.label}</Text>
+                    </View> : null}
+                    <View style={styles.itemProgressRow}>
+                      <Text style={[typography.caption, styles.reportDate]}>{formatDate(report.createdAt)} · {report.evidence.length} ảnh hiện trường</Text>
                     </View>
                   </View>
                 </View>
@@ -302,32 +296,6 @@ function formatDate(iso: string) {
     hour: '2-digit',
     minute: '2-digit',
   });
-}
-
-function deriveReporterHomeProgress(report: {
-  repairProgress?: { status: string; publishedAt: string } | null;
-  routingStatus: string | null;
-}) {
-  const published = publishedRepairProgress(report.repairProgress);
-  if (published) {
-    return {
-      label: published.label,
-      tone: published.tone,
-      icon: published.tone === 'success' ? 'check-circle' as const : 'construction' as const,
-      needsSupplement: false,
-    };
-  }
-  const routing = report.routingStatus?.toUpperCase();
-  if (routing === 'SUPPLEMENT_REQUIRED' || routing === 'REQUEST_SUPPLEMENT') {
-    return { label: 'Cần bổ sung', tone: 'warning' as const, icon: 'warning-amber' as const, needsSupplement: true };
-  }
-  if (routing === 'ASSIGNED') {
-    return { label: 'Đã phân tuyến', tone: 'info' as const, icon: 'route' as const, needsSupplement: false };
-  }
-  if (routing === 'UNASSIGNED') {
-    return { label: 'Chưa phân tuyến', tone: 'secondary' as const, icon: 'schedule' as const, needsSupplement: false };
-  }
-  return { label: 'Chưa cập nhật', tone: 'secondary' as const, icon: 'schedule' as const, needsSupplement: false };
 }
 
 const styles = StyleSheet.create({
@@ -453,9 +421,6 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   reportDescription: { fontFamily: 'Roboto-Bold', flex: 1, color: colors.neutral },
-  routingChip: { alignSelf: 'flex-start', backgroundColor: colors.accentSubtle, borderRadius: radius.full, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs },
-  warningChip: { backgroundColor: colors.shell },
-  warningText: { color: colors.warning },
   itemProgressRow: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.xs },
   loadingRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.md },
   reportFooter: {
