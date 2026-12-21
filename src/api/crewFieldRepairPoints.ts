@@ -4,12 +4,30 @@ import type { DiscoveryGrant } from './crewFieldDiscovery';
 import type { QueueIdentity } from '../offline/upload-queue';
 import { readForCrew } from './defectGroups';
 
-export interface FieldPointScope { projectId: string; taskId: string; assignmentId: string }
+export interface FieldPointScope {
+  projectId: string; taskId: string; assignmentId: string;
+  /** Explicit R2 opt-in. Omit this field to preserve the legacy flow-2 contract. */
+  flowVersion?: 3;
+  subjectKind?: 'ASSIGNED_DEFECT' | 'DISCOVERED_SOURCE';
+}
 export interface FieldPointSummary {
   id: string; parentTaskId: string; crewId: string; state: string; sourceState: string; version: string;
 }
 export interface FieldPoint extends FieldPointSummary {
   projectId: string; assignmentId: string; flowVersion: number; sourceVersion: string;
+  subjectKind?: 'ASSIGNED_DEFECT' | 'DISCOVERED_SOURCE' | string | null;
+  defectId?: string | null; sourceId?: string | null;
+  assignmentMode?: 'PROJECT_POLICY' | string | null;
+  policySetId?: string | null; policySetRevisionId?: string | null;
+  latestReviewId?: string | null; parentStartOriginId?: string | null;
+  startOriginId?: string | null; finishOriginId?: string | null;
+  evaluation?: { measurementReadiness?: string | null; fastTrackDisposition?: string | null;
+    reasonCodes?: string[]; executionAdmission?: string | null } | null;
+  /** Policy facts returned by the server after an assessment. Kept optional so legacy flow-2 points remain unchanged. */
+  measurement?: { facts?: Record<string, unknown> | null; photos?: FieldPointPhoto[] | null; contentHash?: string | null } | null;
+  subjectVersion?: { kind: string; id: string; version: string } | null;
+  normalReferral?: { id: string; measuredSubmissionId?: string | null; assessmentId?: string | null;
+    state?: string | null; version?: string | null; contentHash?: string | null; measurementAccepted?: boolean | null } | null;
   latestAssessmentId: string | null; latestSubmissionId: string | null;
   windowExpiresAt: string | null; startedAt: string | null; finishedAt: string | null;
   executionTimeBasis: string;
@@ -47,8 +65,10 @@ function validateSummary(item: FieldPointSummary, owner: QueueIdentity, scope: F
 
 export function validateFieldPoint(point: FieldPoint, owner: QueueIdentity, scope: FieldPointScope, id: string, etag?: unknown) {
   validateSummary(point, owner, scope);
+  const r2 = scope.flowVersion === 3;
   if (point.id !== id || point.projectId !== scope.projectId || point.assignmentId !== scope.assignmentId ||
-      point.flowVersion !== 2 || !isRepairItemVersion(point.sourceVersion) ||
+      point.flowVersion !== (r2 ? 3 : 2) || !isRepairItemVersion(point.sourceVersion) ||
+      (r2 && (!point.subjectKind || (scope.subjectKind && point.subjectKind !== scope.subjectKind))) ||
       (etag !== undefined && etag !== `"${point.version}"`)) throw Error('field_point_lineage_invalid');
   return point;
 }
@@ -58,7 +78,8 @@ export async function listFieldPoints(owner: QueueIdentity, scope: FieldPointSco
   const cursors = new Set<string>();
   let cursor: string | null = null;
   do {
-    const params: { parentTaskId: string; limit: number; cursor?: string } = { parentTaskId: scope.taskId, limit: 50 };
+    const params: { parentTaskId: string; limit: number; cursor?: string; flowVersion?: 3 } = { parentTaskId: scope.taskId, limit: 50 };
+    if (scope.flowVersion === 3) params.flowVersion = 3;
     if (cursor !== null) params.cursor = cursor;
     const response = await readForCrew(owner, signal, () => apiClient.get<{ items: FieldPointSummary[]; nextCursor: string | null }>(pointsPath(scope), { params, signal }));
     if (!Array.isArray(response.data?.items) || response.data.items.length > 50) throw Error('field_point_lineage_invalid');
@@ -109,6 +130,7 @@ export async function readFieldPointHistory(owner: QueueIdentity, scope: FieldPo
 }
 
 export async function listFieldPointGrants(owner: QueueIdentity, scope: FieldPointScope, signal?: AbortSignal) {
+  if (scope.flowVersion === 3) return [] as DiscoveryGrant[];
   const { data } = await readForCrew(owner, signal, () => apiClient.get<{ flowVersion: number; executionMode: string; grant: DiscoveryGrant }[]>(
     `${fieldPointParentPath(scope)}/point-execution-grants`, { signal }));
   if (!Array.isArray(data) || data.some(({ flowVersion, executionMode, grant }) =>

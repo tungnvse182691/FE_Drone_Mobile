@@ -411,6 +411,27 @@ test('MEASURE_ONLY accepts independent observations only, never a grant or a rep
   assert.deepEqual(f.calls.map(c => c[0]), ['POST', 'GET']);
 });
 
+test('R2 flow 3 records an assigned defect with the explicit policy contract', async () => {
+  const f = fixture(), api = f.open();
+  const scope = { ...f.scope, flowVersion: 3, subjectKind: 'ASSIGNED_DEFECT' };
+  let created;
+  f.setServer((method, url, body) => {
+    if (method === 'POST') {
+      assert.match(url, /\/repair-points$/);
+      assert.equal(body.flowVersion, 3);
+      assert.equal(body.subjectKind, 'ASSIGNED_DEFECT');
+      created = { ...f.point(body.clientObservationId), flowVersion: 3, subjectKind: 'ASSIGNED_DEFECT' };
+      return withEtag(created);
+    }
+    return withEtag(created);
+  });
+  const result = await api.recordFieldPoint(f.owner, scope, `"${f.version}"`);
+  assert.equal(result.pointId, created.id);
+  assert.deepEqual(f.calls.filter(call => call[0] === 'POST')[0][2], {
+    clientObservationId: created.id, assignmentId: f.scope.assignmentId, flowVersion: 3, subjectKind: 'ASSIGNED_DEFECT',
+  });
+});
+
 test('reassignment blocks exact replay and preserves pending record', async () => {
   const f = fixture(), api = f.open(), crew = f.dependencies['./crewApi'];
   const parent = (await crew.getFieldInspectionTaskDetailReal()).data;

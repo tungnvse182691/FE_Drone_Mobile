@@ -718,6 +718,9 @@ export interface FieldTaskViewFact {
   crsProfileRevisionId: string | null;
   requiredMeasurementType: number;
   measurementScope: string | null;
+  /** R2 policy metadata. Missing fields mean the task remains on the legacy flow. */
+  measurementExecutionMode?: 'MEASURE_ONLY' | 'POLICY_CONDITIONAL_REPAIR' | string | null;
+  policySetRevisionId?: string | null;
   instructions: string | null;
   dueAt: string | null;
   repairContext?: CrewRepairContext | null;
@@ -836,10 +839,15 @@ export interface FieldSubmissionViewFact {
   currentRepair?: {
     itemId: string;
     itemVersion: string;
+    itemStatus?: string | null;
     bindingId: string | null;
     attemptId: string | null;
     effectiveSubmissionId: string | null;
     isEffectiveSubmission: boolean;
+    missingReasons?: string[] | null;
+    reviewId?: string | null;
+    reviewDecision?: string | null;
+    finalDecisionResult?: string | null;
   } | null;
   captureType: string | null;
   repaired: boolean | null;
@@ -1115,12 +1123,13 @@ export async function getFieldInspectionTaskDetailReal(
   projectId: string,
   taskId: string,
   signal?: AbortSignal,
+  interactive = false,
 ): Promise<{ data: FieldTaskViewFact; etag: string }> {
   if (!isCrewResourceId(projectId) || !isCrewResourceId(taskId)) throw new Error('crew_identity_missing');
   const owner = currentQueueIdentity();
   const revision = owner ? crewAssignmentEndRevision(owner, projectId, taskId) : 0;
   const response = await apiClient.get<FieldTaskViewFact>(
-    `/projects/${projectId}/field-inspection-tasks/${taskId}`, { signal },
+    `/projects/${projectId}/field-inspection-tasks/${taskId}`, { signal, ...(interactive ? { timeout: 8_000, skipTransportRetry: true } : {}) },
   ).catch(async error => {
     if (owner?.role === 'REPAIR_CREW' && !signal?.aborted && sameQueueIdentity(owner) && isCrewAssignmentEnded(error)) {
       // The current process remains locked if durable storage is unavailable.

@@ -31,7 +31,7 @@ export async function readPointParent(owner: QueueIdentity, scope: FieldPointSco
   return result;
 }
 
-type FieldPointAction = 'source-submissions' | 'assessments' | 'starts' | 'finishes' | 'submissions' | 'incidents';
+export type FieldPointAction = 'source-submissions' | 'assessments' | 'starts' | 'finishes' | 'submissions' | 'incidents' | 'normal-referrals' | 'reviews' | 'final-confirmation' | 'stop-orders' | 'dispositions';
 type Command = {
   action: FieldPointAction | 'record'; pointId: string; key: string; ifMatch: string;
   body: Record<string, unknown>;
@@ -49,9 +49,13 @@ const journalKind = 'crew_field_point_online_command';
 const inFlight = new Set<string>();
 const actionKind = {
   assessments: 'ASSESSMENT', starts: 'START', finishes: 'FINISH', submissions: 'SUBMISSION', incidents: 'INCIDENT',
+  'normal-referrals': 'NORMAL_REFERRAL',
+  reviews: 'REVIEWED', 'final-confirmation': 'FINAL_CONFIRMED', 'stop-orders': 'STOP_ORDER', dispositions: 'DISPOSITION',
 };
 const actionState = {
   assessments: 'ASSESSED', starts: 'IN_PROGRESS', finishes: 'FINISHED', submissions: 'PENDING_REVIEW', incidents: 'INCIDENT_REVIEW',
+  'normal-referrals': 'NORMAL_REFERRED',
+  reviews: null, 'final-confirmation': 'CONFIRMED', 'stop-orders': 'INCIDENT_REVIEW', dispositions: 'INCIDENT_REVIEW',
 };
 const published = ['PENDING_PM', 'KEEP_NEW', 'LINK_EXISTING'];
 
@@ -203,7 +207,7 @@ async function reconcile(owner: QueueIdentity, scope: FieldPointScope, command: 
     const source = await readFieldPointSource(owner, scope, command.pointId);
     return sourceHasReceipt(source, owner, command);
   }
-  const kind = actionKind[command.action];
+  const kind = actionKind[command.action as keyof typeof actionKind];
   const history = await readFieldPointHistory(owner, scope, command.pointId);
   return history.entries.some(entry => entry.originId === command.body.originId && entry.actorId === owner.actor &&
     entry.kind === kind && sameIntent(entry.payload, command.body));
@@ -238,6 +242,14 @@ async function authorizeCommand(owner: QueueIdentity, scope: FieldPointScope, co
     if (task.mode === 'MEASURE_ONLY' && command.body.grantId != null) throw Error('field_point_parent_locked');
     return;
   }
+  if (command.action === 'normal-referrals') {
+    const subject = command.body.subjectVersion as { kind?: unknown; id?: unknown; version?: unknown } | undefined;
+    if (task.mode !== 'MEASURE_ONLY' && task.mode !== 'CONDITIONAL_FT') throw Error('field_point_parent_locked');
+    if (!isCrewResourceId(command.body.assessmentId) || !subject || typeof subject.kind !== 'string' ||
+        !isCrewResourceId(subject.id) || typeof subject.version !== 'string' || !subject.version.trim())
+      throw Error('field_point_lineage_invalid');
+    return;
+  }
   if (task.mode === 'MEASURE_ONLY') throw Error('field_point_parent_locked');
   if (command.action === 'incidents') {
     const { reason, startOriginId, photos } = command.body;
@@ -251,6 +263,10 @@ async function authorizeCommand(owner: QueueIdentity, scope: FieldPointScope, co
   if (!assessment || assessment.reasonCodes.length || assessment.id !== command.body.dependencyId ||
       point.state !== 'ASSESSED' || !fieldPointSourcePublished(point) || command.ifMatch !== `"${point.version}"` ||
       point.executionTimeBasis !== 'NOT_STARTED') throw Error('field_point_parent_locked');
+  if (scope.flowVersion === 3 && point.assignmentMode === 'PROJECT_POLICY') {
+    if (point.evaluation?.executionAdmission !== 'ADMITTED') throw Error('field_point_parent_locked');
+    return;
+  }
   const grantId = (assessment.payload.source as { grantId?: string } | undefined)?.grantId;
   const grants = await listFieldPointGrants(owner, scope);
   checkFieldPointSession(owner);
@@ -272,7 +288,7 @@ async function execute(owner: QueueIdentity, scope: FieldPointScope, slot: strin
       checkFieldPointSession(owner);
       const rows = await journal.list();
       checkFieldPointSession(owner);
-      if (rows.some(r => r.projectId === scope.projectId && r.proof.kind === 'signed-point-v3-batch' &&
+      if (rows.some(r => r.projectId === scope.projectId && ['signed-point-v3-batch', 'signed-point-v4-policy-batch'].includes(String(r.proof.kind)) &&
         r.proof.taskId === scope.taskId && r.phase !== 'RECONCILED' &&
         (r.proof.pointId === command.pointId || (command.action === 'record' && r.proof.assignmentId === scope.assignmentId &&
           (r.proof.descriptors as { kind: string }[]).some(d => d.kind === 'POINT_RECORD')))))
@@ -302,8 +318,9 @@ async function execute(owner: QueueIdentity, scope: FieldPointScope, slot: strin
       command = saved.command;
       if (!isCrewResourceId(command.key) || !isCrewResourceId(command.pointId) || !/^"[A-Za-z0-9+/]{11}="$/.test(command.ifMatch) ||
           (slot === 'record' ? command.action !== 'record' || command.body.clientObservationId !== command.pointId ||
-            command.body.assignmentId !== scope.assignmentId : command.pointId !== slot || !isCrewResourceId(command.body.originId) ||
-            !['source-submissions','assessments','starts','finishes','submissions','incidents'].includes(command.action))) throw Error('field_point_lineage_invalid');
+            command.body.assignmentId !== scope.assignmentId || (scope.flowVersion === 3 &&
+              (command.body.flowVersion !== 3 || !['ASSIGNED_DEFECT', 'DISCOVERED_SOURCE'].includes(String(command.body.subjectKind)))) : command.pointId !== slot || !isCrewResourceId(command.body.originId) ||
+            !['source-submissions','assessments','starts','finishes','submissions','incidents','normal-referrals','reviews','final-confirmation','stop-orders','dispositions'].includes(command.action))) throw Error('field_point_lineage_invalid');
       if (await reconcile(owner, scope, command).catch(error => {
         checkFieldPointSession(owner);
         if (command.action === 'record' && pointFailureStatus(error) === 404) return false;
@@ -338,9 +355,9 @@ async function execute(owner: QueueIdentity, scope: FieldPointScope, slot: strin
         if (!sourceHasReceipt(source, owner, command))
           throw Error('field_point_lineage_invalid');
       } else {
-        const receipt = response.data as ActionReceipt;
+    const receipt = response.data as ActionReceipt;
         const point = validateFieldPoint(receipt?.point, owner, scope, command.pointId, etag);
-        if (!isCrewResourceId(receipt.entryId) || point.state !== actionState[command.action] ||
+        if (!isCrewResourceId(receipt.entryId) || (actionState[command.action] && point.state !== actionState[command.action]) ||
             (command.action === 'assessments' && point.latestAssessmentId !== receipt.entryId) ||
             (command.action === 'submissions' && point.latestSubmissionId !== receipt.entryId) ||
             !Array.isArray(receipt.reasonCodes)) throw Error('field_point_lineage_invalid');
@@ -367,7 +384,8 @@ export function recordFieldPoint(owner: QueueIdentity, scope: FieldPointScope, p
   return execute(owner, scope, 'record', () => {
     const pointId = uuidv4();
     return { action: 'record', pointId, key: uuidv4(), ifMatch: parentEtag,
-      body: { clientObservationId: pointId, assignmentId: scope.assignmentId } };
+      body: { clientObservationId: pointId, assignmentId: scope.assignmentId,
+        ...(scope.flowVersion === 3 ? { flowVersion: 3, subjectKind: scope.subjectKind ?? 'ASSIGNED_DEFECT' } : {}) } };
   });
 }
 
@@ -377,13 +395,21 @@ export function sendFieldPointAction(owner: QueueIdentity, scope: FieldPointScop
   validateFieldPoint(point, owner, scope, point.id);
   if (!['NOT_STARTED', 'ONLINE_SERVER_OBSERVED'].includes(point.executionTimeBasis))
     throw Error('field_point_lineage_invalid');
+  const policyFlow = scope.flowVersion === 3 && point.assignmentMode === 'PROJECT_POLICY';
   const allowed = {
     'source-submissions': fieldPointSourceEditable(point),
     assessments: ['RECORDED', 'ASSESSED'].includes(point.state),
-    starts: point.state === 'ASSESSED' && fieldPointSourcePublished(point) && isCrewResourceId(point.latestAssessmentId),
+    starts: point.state === 'ASSESSED' && fieldPointSourcePublished(point) && isCrewResourceId(point.latestAssessmentId) &&
+      (policyFlow ? point.evaluation?.executionAdmission === 'ADMITTED' : true),
     finishes: point.state === 'IN_PROGRESS',
     submissions: ['FINISHED', 'SUPPLEMENT_REQUIRED'].includes(point.state),
     incidents: ['IN_PROGRESS', 'FINISHED', 'PENDING_REVIEW', 'SUPPLEMENT_REQUIRED'].includes(point.state),
+    'normal-referrals': point.state === 'ASSESSED' && isCrewResourceId(point.latestAssessmentId) &&
+      (!point.normalReferral || ['SUPPLEMENT_REQUIRED', 'REJECTED'].includes(point.normalReferral.state ?? '')),
+    reviews: ['PENDING_REVIEW', 'SUPPLEMENT_REQUIRED'].includes(point.state),
+    'final-confirmation': point.state === 'PENDING_REVIEW',
+    'stop-orders': ['IN_PROGRESS', 'FINISHED', 'PENDING_REVIEW', 'SUPPLEMENT_REQUIRED', 'INCIDENT_REVIEW'].includes(point.state),
+    dispositions: point.state === 'INCIDENT_REVIEW',
   };
   if (!allowed[action]) throw Error('field_point_parent_locked');
   const version = action === 'source-submissions' ? point.sourceVersion : point.version;
@@ -391,6 +417,14 @@ export function sendFieldPointAction(owner: QueueIdentity, scope: FieldPointScop
     const originId = uuidv4();
     return { action, pointId: point.id, key: uuidv4(), ifMatch: `"${version}"`, body: { ...body(originId), originId } };
   });
+}
+
+/** R2 measurement-only / out-of-policy transition. The server remains authoritative. */
+export function sendNormalReferral(owner: QueueIdentity, scope: FieldPointScope, point: FieldPoint,
+  assessmentId: string, subjectVersion: { kind: string; id: string; version: string }) {
+  if (scope.flowVersion !== 3 || !isCrewResourceId(assessmentId) || !subjectVersion.id || !subjectVersion.version)
+    throw Error('field_point_lineage_invalid');
+  return sendFieldPointAction(owner, scope, point, 'normal-referrals', () => ({ assessmentId, subjectVersion }));
 }
 
 export function recoverFieldPointCommand(owner: QueueIdentity, scope: FieldPointScope, slot: string, replay = false) {

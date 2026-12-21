@@ -14,6 +14,7 @@ import { dispatchOfflineIntent, offlineProjectPath, readOfflineResource, require
 import { crewReadGuard } from './crewSafetyWorkflow';
 
 const kind = 'signed-point-v3-batch';
+const policyKind = 'signed-point-v4-policy-batch';
 const sending = new Set<string>();
 type Source = { projectId: string; taskId: string; assignmentId: string; snapshotId: string; registrationId: string };
 function assertPoint(value: unknown): asserts value {
@@ -48,7 +49,8 @@ async function localSource(identity: QueueIdentity, expected: Source, sourceBatc
   assertPoint(keys.signingPublicKey === device.signingPublicKey && keys.encryptionPublicKey === device.encryptionPublicKey);
   const build = (intents: PointIntent[]) => buildPointManifest({ identity, projectId, registrationId, deviceId, snapshot, sourceBatchId }, intents,
     async text => { guard(); const hash = await generateChecksum(text); guard(); return hash; });
-  return { build, native, binding, keys, deviceId, journal, source, guard, snapshot };
+  const protocolKind = (snapshot.snapshot as { fieldPolicyPointAuthority?: unknown }).fieldPolicyPointAuthority != null ? policyKind : kind;
+  return { build, native, binding, keys, deviceId, journal, source, guard, snapshot, protocolKind };
 }
 
 export async function prepareSignedPointBatch(owner: QueueIdentity, expected: Source, input: PointIntent[]) {
@@ -59,7 +61,7 @@ export async function prepareSignedPointBatch(owner: QueueIdentity, expected: So
     return value;
   }));
   const sourceBatchId = uuidv4();
-  const { build, native, keys, binding, deviceId, journal, source, guard, snapshot } = await localSource(identity, scope, sourceBatchId);
+  const { build, native, keys, binding, deviceId, journal, source, guard, snapshot, protocolKind } = await localSource(identity, scope, sourceBatchId);
   guard();
   const packet = await build(intents); guard();
   const vaultRefs = await checkPointMedia(identity, scope, intents); guard(); source.assertCurrent();
@@ -68,7 +70,7 @@ export async function prepareSignedPointBatch(owner: QueueIdentity, expected: So
   const pointId = intents[0].pointId;
   const result = await journal.prepare({ id: uuidv4(), identity, projectId: scope.projectId,
     path: offlineProjectPath(scope.projectId) + '/sync', key: uuidv4(), body: packet.attach(signature),
-    proof: { kind, taskId: scope.taskId, assignmentId: scope.assignmentId, snapshotId: scope.snapshotId,
+    proof: { kind: protocolKind, taskId: scope.taskId, assignmentId: scope.assignmentId, snapshotId: scope.snapshotId,
       registrationId: scope.registrationId, deviceId, sourceBatchId, pointId, snapshotHash: snapshot.contentHash,
       vaultRefs, manifest: packet.manifest, descriptors: packet.descriptors } }, async tx => {
     if (await hasCrewAssignmentEnded(identity, scope.projectId, scope.taskId, tx)) throw Error('field_assignment_reassigned');
@@ -91,7 +93,7 @@ export async function prepareSignedPointBatch(owner: QueueIdentity, expected: So
 export async function listSignedPointBatches(identity: QueueIdentity, projectId: string, taskId: string, assignmentId: string) {
   crewReadGuard(identity);
   const rows = await (await openOfflineJournal(identity)).list(); crewReadGuard(identity);
-  return rows.filter(row => row.proof.kind === kind && row.projectId === projectId && row.proof.taskId === taskId &&
+  return rows.filter(row => [kind, policyKind].includes(String(row.proof.kind)) && row.projectId === projectId && row.proof.taskId === taskId &&
     row.proof.assignmentId === assignmentId && sameOfflinePartition(row.identity, identity) && row.phase !== 'RECONCILED');
 }
 
@@ -115,7 +117,7 @@ export async function sendSignedPointBatch(owner: QueueIdentity, intentId: strin
   try {
     const rows = await (await openOfflineJournal(identity)).list(); crewReadGuard(identity);
     const row = rows.find(r => r.id === intentId);
-    assertPoint(row && row.proof.kind === kind && sameOfflinePartition(row.identity, identity));
+    assertPoint(row && [kind, policyKind].includes(String(row.proof.kind)) && sameOfflinePartition(row.identity, identity));
     if (row.phase === 'RECONCILED' || row.terminalItems?.length) return row;
     const { projectId, proof } = row;
     const taskId = String(proof.taskId), assignmentId = String(proof.assignmentId);

@@ -26,6 +26,38 @@ export interface OfflinePointAuthority {
     windowExpiresAt: string | null; reasonCode: string | null }[];
 }
 
+/** R2 policy authority, kept separate from legacy V3 queues. */
+export interface OfflinePolicyPointAuthority extends Omit<OfflinePointAuthority, 'schemaVersion' | 'executionPermission' | 'grants'> {
+  schemaVersion: 4;
+  assignmentMode: string;
+  policySetRevisionId: string;
+  policySet?: unknown;
+  policies?: unknown[];
+  grants: [];
+}
+
+export function validatePolicyPointSnapshot(v: SourceSnapshot, identity: QueueIdentity, projectId: string): OfflinePolicyPointAuthority {
+  const source = v.snapshot as Record<string, unknown>;
+  const auth = source?.fieldPolicyPointAuthority as OfflinePolicyPointAuthority;
+  const instant = (x: unknown) => typeof x === 'string' && Number.isFinite(Date.parse(x));
+  if (identity.role !== 'REPAIR_CREW' || ![projectId, v.taskId, v.deviceRegistrationId, identity.actor].every(isCrewResourceId) ||
+      source?.fastTrackOfflineAuthority != null || source?.id !== v.taskId || source.projectId !== projectId ||
+      source.assignmentId !== v.assignmentId || source.originalActorId !== identity.actor ||
+      !['InProgress', 'SupplementRequired'].includes(String(source.status)) || auth?.schemaVersion !== 4 ||
+      auth.snapshotId !== v.id || auth.projectId !== projectId || auth.taskId !== v.taskId || auth.assignmentId !== v.assignmentId ||
+      auth.actorId !== identity.actor || auth.deviceRegistrationId !== v.deviceRegistrationId || !instant(auth.issuedAt) ||
+      !instant(v.downloadedAt) || auth.assignmentMode !== 'PROJECT_POLICY' || typeof auth.policySetRevisionId !== 'string' ||
+      !auth.policySetRevisionId.trim() || !Array.isArray(auth.points) || auth.points.length > 1000 ||
+      auth.points.some(p => !isCrewResourceId(p?.id) || !isRepairItemVersion(p.version) || typeof p.state !== 'string' ||
+        !p.state.trim() || (p.parentStartOriginId != null && !isCrewResourceId(p.parentStartOriginId)) ||
+        (p.originalWindowExpiresAt != null && !instant(p.originalWindowExpiresAt))) ||
+      new Set(auth.points.map(p => p.id.toLowerCase())).size !== auth.points.length)
+    throw Error('offline_policy_point_authority_invalid');
+  validateSnapshot(v, identity, { id: auth.snapshotId, taskId: auth.taskId, assignmentId: auth.assignmentId,
+    deviceRegistrationId: auth.deviceRegistrationId, taskVersion: v.taskVersion });
+  return auth;
+}
+
 /** A pin identifies an existing source. The server revalidates the grant and window on admission. */
 export function validatePointSnapshot(v: SourceSnapshot, identity: QueueIdentity, projectId: string): OfflinePointAuthority {
   const source = v.snapshot as Record<string, unknown>;
@@ -97,7 +129,10 @@ export function offlineProjectPath(projectId:string):string {
 /** API-114/115/117/120/123/124/128. No public URLs and no privileged discovery fallback. */
 export async function readOfflineResource<T=unknown>(identity:QueueIdentity,projectId:string,kind:OfflineReadKind,id:string,signal?:AbortSignal):Promise<T> {
   crewReadGuard(identity);if(!reads.includes(kind)||!isCrewResourceId(id))throw Error('offline_resource_source_required');
-  const r=await apiClient.get<T>(`${offlineProjectPath(projectId)}/${kind}/${id}`,signal?{signal}:undefined);crewReadGuard(identity);return r.data;
+  const r=await apiClient.get<T>(`${offlineProjectPath(projectId)}/${kind}/${id}`,{
+    ...(signal ? { signal } : {}),
+    ...(kind==='devices' ? { timeout:8_000, skipTransportRetry:true } : {}),
+  });crewReadGuard(identity);return r.data;
 }
 export function validateDevice(v:DeviceRegistration,identity:QueueIdentity,registrationId:string,deviceId?:string):void {
   if(!v||v.id!==registrationId||!isCrewResourceId(v.deviceId)||v.actorId!==identity.actor||v.role!=='RepairCrew'||
@@ -178,7 +213,7 @@ export async function requireOfflineNativeAcceptance(identity:QueueIdentity,capa
 
 /** Exact durable bytes only, no body reconstruction or automatic adoption after login. */
 export async function dispatchOfflineIntent(record:OfflineJournalRecord,authority:QueueIdentity=record.identity,checkBeforeSend?:()=>Promise<void>,
-  expiryReplay?: {originId:string;binding:Parameters<Awaited<ReturnType<typeof openOfflineJournal>>['beginFastTrackExpiryReplay']>[2]}):Promise<OfflineJournalRecord> {
+  expiryReplay?: {originId:string;binding:Parameters<Awaited<ReturnType<typeof openOfflineJournal>>['beginFastTrackExpiryReplay']>[2]}, onDispatch?:()=>void):Promise<OfflineJournalRecord> {
   if(authority!==record.identity&&!sameOfflinePartition(record.identity,authority))throw Error('offline_session_changed');
   await requireOfflineNativeAcceptance(authority);crewReadGuard(authority);
   const base=offlineProjectPath(record.projectId);
@@ -193,6 +228,8 @@ export async function dispatchOfflineIntent(record:OfflineJournalRecord,authorit
     ? await journal.beginFastTrackExpiryReplay(record,expiryReplay.originId,expiryReplay.binding)
     : await journal.transition(record,'IN_FLIGHT');
   try {
+    crewReadGuard(authority);
+    onDispatch?.();
     crewReadGuard(authority);
     const r=await apiClient.post(record.path,record.body,{headers:{'Content-Type':'application/json','Idempotency-Key':record.key},transformRequest:[data=>data]});
     crewReadGuard(authority);

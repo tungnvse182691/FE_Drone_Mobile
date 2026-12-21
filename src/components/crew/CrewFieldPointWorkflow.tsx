@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Modal, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { MaterialIcons } from '@expo/vector-icons';
 import { File, Paths } from 'expo-file-system';
 import { useQuery } from '@tanstack/react-query';
 import { CrewOfflinePointPanel } from './CrewOfflinePointPanel';
@@ -13,14 +14,14 @@ import { fieldMeasurementTitle, formatVietnamDateTime } from '../../utils/crew-f
 import { currentQueueIdentity, sameQueueIdentity, type QueueIdentity } from '../../offline/upload-queue';
 import { isCrewResourceId, type CrewTask, type FieldTaskViewFact } from '../../api/crewApi';
 import {
-  buildDiscoveryBody, discoveryStates, discoveryError, discoveryMeasurementDimension, discoveryParentOpen, discoveryReason,
+  buildDiscoveryBody, hasDiscoveryFieldErrors, validateDiscoveryForm, discoveryStates, discoveryError, discoveryMeasurementDimension, discoveryParentOpen, discoveryReason,
   emptyDiscoveryMeasurement, newDiscoveryForm, type DiscoveryForm, type DiscoveryGrant,
 } from '../../api/crewFieldDiscovery';
 import {
   pointParentAllowed, readPointParent, checkFieldPointSession, currentFieldPointGrant, fieldPointDraftId, fieldPointPending, fieldPointResultLabel,
   fieldPointFinishAllowed, fieldPointSourceEditable, fieldPointSourceEvidence, fieldPointSourcePublished, fieldPointWindowOpen, listFieldPointGrants,
   listFieldPoints, pointEvidenceSet, pointFailureStatus, readFieldPointHistory, readFieldPointSource,
-  readPointDraft, recordFieldPoint, recoverFieldPointCommand, sendFieldPointAction, writePointDraft,
+  readPointDraft, recordFieldPoint, recoverFieldPointCommand, sendFieldPointAction, sendNormalReferral, writePointDraft,
   type FieldPointPhoto, type FieldPointPhotoPurpose, type FieldPointScope,
 } from '../../api/crewFieldRepairPointActions';
 import {
@@ -34,6 +35,8 @@ import { readPointHistoryCache, subscribePointHistoryCache } from '../../api/cre
 import type { PointIntent } from '../../api/crewOfflinePoints';
 import { displayCode } from '../../utils/display-code';
 import { uuidv4 } from '../../utils/uuid';
+import { PointHint, PointOverview, PointRow, PointScreen, type PointAction } from './PointScreen';
+import { pointMileage, pointStep, selectedPointPhotos, selectPointGrant } from './pointPresentation';
 
 function sourceStatus(state: string) {
   return Object.prototype.hasOwnProperty.call(discoveryStates, state)
@@ -50,6 +53,35 @@ const severityLabels = ['Nhẹ', 'Trung bình', 'Nặng', 'Nghiêm trọng'];
 const activeStates = ['IN_PROGRESS', 'FINISHED', 'PENDING_REVIEW', 'SUPPLEMENT_REQUIRED'];
 const stopConditionLabels: Record<string, string> = { DANGER: 'Có nguy hiểm tại vị trí thực hiện' };
 interface PointSelection { excluded: string[]; recheckAssessmentId?: string }
+interface PolicyMeasurementRule { code: string; unit: string; minimum?: number | null; maximum?: number | null }
+
+function policyMeasurementRules(raw: unknown): PolicyMeasurementRule[] {
+  let value: unknown = raw;
+  if (typeof value === 'string') {
+    try { value = JSON.parse(value); } catch { return []; }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
+  const source = value as Record<string, unknown>;
+  const candidates = Array.isArray(source.measurements) ? source.measurements :
+    Array.isArray(source.rules) ? source.rules : [];
+  return candidates.flatMap(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return [];
+    const row = item as Record<string, unknown>;
+    const code = typeof row.code === 'string' ? row.code : typeof row.type === 'string' ? row.type : '';
+    const unit = typeof row.unit === 'string' ? row.unit : '';
+    return code && unit ? [{ code, unit,
+      minimum: typeof row.minimum === 'number' ? row.minimum : null,
+      maximum: typeof row.maximum === 'number' ? row.maximum : null }] : [];
+  });
+}
+
+function objectValue(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+function policyFactsFromPoint(point: { measurement?: { facts?: Record<string, unknown> | null } | null }) {
+  return objectValue(point.measurement?.facts);
+}
 
 function message(error: unknown) {
   const status = pointFailureStatus(error);
@@ -64,6 +96,8 @@ function message(error: unknown) {
   if (code === 'field_point_before_required') return 'Chụp ít nhất một ảnh hiện trạng để gửi ghi nhận.';
   if (code === 'field_point_stop_condition') return 'Cần xác nhận đủ điều kiện an toàn trước khi sửa nhanh.';
   if (code === 'field_point_capture_invalid') return 'Không lưu được ảnh chụp. Kiểm tra định dạng, dung lượng và giờ thiết bị.';
+  if (code === 'field_verification_pending') return 'Máy chủ đang xác minh ảnh. Thử lại sau khi xác minh xong.';
+  if (code === 'field_policy_facts_missing') return 'Hồ sơ chính sách chưa đủ dữ liệu đo hoặc vị trí. Tải lại điểm rồi bổ sung đúng thông tin máy chủ yêu cầu.';
   if (code === 'field_point_photo_locked') return 'Bộ ảnh này đã khóa theo hồ sơ của điểm.';
   if (code === 'field_point_window_closed') return 'Đã hết thời gian sửa nhanh. Dừng thi công và báo sự cố nếu đã bắt đầu.';
   if (code === 'field_point_lineage_invalid') return 'Thông tin máy chủ không khớp với điểm hoặc phân công hiện tại.';
@@ -102,21 +136,26 @@ const Action = ({ title, onPress, busy, primary, style }: {
 }) =>
   <Button title={title} onPress={onPress} disabled={busy} appearance="warm" variant={primary ? 'primary' : 'secondary'} style={style} />;
 
-export function CrewFieldPointWorkflow({ task, offlineOnly = false, initialPointId }: { task: CrewTask; offlineOnly?: boolean; initialPointId?: string }) {
+type PointSection = 'field' | 'info' | 'sync';
+export function CrewFieldPointWorkflow({ task, offlineOnly = false, initialPointId, section }: { section?: PointSection; task: CrewTask; offlineOnly?: boolean; initialPointId?: string }) {
   const assignmentId = task.detail?.assignmentId;
   const session = currentQueueIdentity();
   const identity = useMemo(() => session, [session?.actor, session?.role, session?.partition, session?.scope, session?.environment]);
   const scope = useMemo<FieldPointScope | null>(() =>
-    identity && assignmentId ? { projectId: task.projectId, taskId: task.id, assignmentId } : null,
-  [identity?.actor, identity?.scope, task.projectId, task.id, assignmentId]);
+    identity && assignmentId ? {
+      projectId: task.projectId, taskId: task.id, assignmentId,
+      ...(task.detail?.measurementExecutionMode && task.detail.policySetRevisionId
+        ? { flowVersion: 3 as const, subjectKind: 'ASSIGNED_DEFECT' as const } : {}),
+    } : null,
+  [identity?.actor, identity?.scope, task.projectId, task.id, assignmentId, task.detail?.measurementExecutionMode, task.detail?.policySetRevisionId]);
   if (!scope || !identity || !task.detail || task.isHistory || task.assignmentStatus === 'REJECTED' ||
       task.rawMode !== task.detail.mode || !pointParentAllowed(task.detail, identity, scope)) return null;
   return <PointList key={JSON.stringify([identity.partition, identity.scope, scope, task.detail.version, offlineOnly])}
-    owner={identity} scope={scope} task={task.detail} offlineOnly={offlineOnly} initialPointId={initialPointId} />;
+    owner={identity} scope={scope} task={task.detail} offlineOnly={offlineOnly} initialPointId={initialPointId} section={section} />;
 }
 
 interface ParentProps { owner: QueueIdentity; scope: FieldPointScope; task: FieldTaskViewFact }
-function PointList({ owner, scope, task, offlineOnly, initialPointId }: ParentProps & { offlineOnly: boolean; initialPointId?: string }) {
+function PointList({ owner, scope, task, offlineOnly, initialPointId, section }: ParentProps & { section?: PointSection; offlineOnly: boolean; initialPointId?: string }) {
   const { run, busy, notice } = useFieldAction(owner);
   const [selected, setSelected] = useState<string | undefined>(initialPointId);
   const [useCache, setUseCache] = useState(offlineOnly);
@@ -152,12 +191,22 @@ function PointList({ owner, scope, task, offlineOnly, initialPointId }: ParentPr
     checkFieldPointSession(owner);
     setSelected(result.pointId);
   }, () => Promise.all([points.refetch(), recordPending.refetch()]));
-  return <View style={styles.stack}>
-    {!!notice && <Text style={styles.body} accessibilityLiveRegion="polite">{notice}</Text>}
-    <Card style={styles.stack}>
-      <Text style={styles.title}>Điểm hiện trường</Text>
-      {task.mode === 'MEASURE_ONLY' && <Text style={styles.body}>Chỉ ghi nhận hiện trạng. Nhiệm vụ này không cho phép sửa chữa.</Text>}
-      {!!task.instructions && <Text style={styles.body}>{task.instructions}</Text>}
+  const fieldHidden = section && section !== 'field' ? styles.hidden : undefined;
+  const source = useCache ? cache : points;
+  const count = useCache ? cache.data?.points.length : points.data?.length;
+  return <View style={section === 'info' ? styles.hidden : styles.stack}>
+    <View style={[styles.stack, fieldHidden]}>
+      {!!notice && <Text style={styles.body} accessibilityLiveRegion="polite">{notice}</Text>}
+      <View style={styles.pointHeading}>
+        <Text style={styles.title}>Điểm hiện trường</Text>
+        <Text style={[styles.helperText, { flex: 1 }]}>{count != null ? `· ${count} điểm` : ''}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Tải lại các điểm" style={styles.reloadPoints} disabled={busy || source.isFetching}
+          onPress={() => useCache ? void refreshCache() : void points.refetch()}>
+          {source.isFetching ? <ActivityIndicator color={colors.primaryDark} /> : <MaterialIcons name="refresh" size={22} color={colors.neutral} />}
+        </Pressable>
+      </View>
+      {!section && task.mode === 'MEASURE_ONLY' && <Text style={styles.body}>Chỉ ghi nhận hiện trạng. Nhiệm vụ này không cho phép sửa chữa.</Text>}
+      {!section && !!task.instructions && <Text style={styles.body}>{task.instructions}</Text>}
       {!offlineOnly && (useCache || (cache.isSuccess && cache.data.points.length > 0)) &&
         <Action title={useCache ? 'Xem danh sách trực tuyến' : 'Mở hồ sơ đã tải'} busy={busy} onPress={() => {
           setSelected(undefined); setUseCache(!useCache);
@@ -173,12 +222,23 @@ function PointList({ owner, scope, task, offlineOnly, initialPointId }: ParentPr
       </> : <>
       {points.isPending && <Text style={styles.body} accessibilityLiveRegion="polite">Đang tải các điểm…</Text>}
       {points.isError && <Text style={styles.body} accessibilityLiveRegion="polite">{message(points.error)}</Text>}
-      <Action title="Tải lại các điểm" busy={busy || points.isFetching} onPress={() => void points.refetch()} />
-      {(points.data ?? []).map((item, index) => <View key={item.id} style={styles.statusPanel}>
-        <Text style={styles.helperText}>Ghi nhận · {sourceStatus(item.sourceState)}</Text>
-        <Action busy={busy}
-        title={`Điểm ${index + 1} · ${fieldPointResultLabel({ ...item, latestSubmissionId: null }, [])}`}
-        onPress={() => setSelected(item.id)} /></View>)}
+      {!!points.data?.length && <View style={styles.pointRows}>
+        {points.data.map((item, index) => {
+          const result = fieldPointResultLabel({ ...item, latestSubmissionId: null }, []);
+          return <Pressable key={item.id} accessibilityRole="button" disabled={busy} onPress={() => setSelected(item.id)}
+            style={({ pressed }) => [styles.pointRow, index > 0 && styles.rowDivider, pressed && { backgroundColor: colors.accentSubtle }]}>
+            <View style={styles.ordinal}><Text style={styles.ordinalText}>{String(index + 1).padStart(2, '0')}</Text></View>
+            <View style={{ flex: 1, minWidth: 78 }}>
+              <Text style={styles.pointName}>Điểm {index + 1}</Text>
+              <Text style={styles.sourceText}>{result}</Text>
+            </View>
+            <View style={[styles.resultBadge, item.sourceState === 'PENDING_PM' && { backgroundColor: colors.accentSoft }]}>
+              <Text style={styles.resultText}>{item.sourceState === 'PENDING_PM' ? 'Chờ xem xét' : item.sourceState === 'DRAFT' ? 'Bản nháp' : sourceStatus(item.sourceState)}</Text>
+            </View>
+            <MaterialIcons name="chevron-right" size={18} color={colors.secondary} />
+          </Pressable>;
+        })}
+      </View>}
       {points.isSuccess && points.data.length === 0 && <Text style={styles.body}>Chưa ghi nhận điểm nào.</Text>}
       {signedRecord.data && <Text style={styles.body}>Có ghi nhận ngoại tuyến đang chờ đồng bộ.</Text>}
       {signedRecord.isError && <Action title="Đọc lại hàng đợi" busy={busy} onPress={() => void refreshSigned()} />}
@@ -190,26 +250,31 @@ function PointList({ owner, scope, task, offlineOnly, initialPointId }: ParentPr
         <Action title="Kiểm tra và thử ghi lại" busy={busy || !signedRecord.isSuccess || signedRecord.data} onPress={() => addPoint(true, true)} />
       </> : null}
       </>}
-    </Card>
-    <CrewOfflinePointPanel {...{ owner, scope, task }} onUpdated={points.refetch} />
+    </View>
+    <View style={section && section !== 'sync' ? styles.hidden : undefined}>
+      <CrewOfflinePointPanel {...{ owner, scope, task }} onUpdated={points.refetch} />
+    </View>
+    <View style={fieldHidden}>
     {selected && !useCache && points.isSuccess && !points.data.some(p => p.id === selected) &&
       <Text accessibilityRole="alert" style={styles.body}>Điểm không còn trong phân công hiện tại.</Text>}
     {selected && (useCache ? cache.isSuccess && cache.data.points.some(p => p.id === selected)
       : points.isSuccess && points.data.some(p => p.id === selected)) ?
       <PointWorkspace key={`${selected}:${useCache}`} {...{ owner, scope, task }} pointId={selected}
       cachedOnly={useCache} parentReady={!useCache && points.isSuccess}
-      onUpdated={points.refetch} /> : null}
+      onUpdated={points.refetch} onClose={() => setSelected(undefined)} /> : null}
+    </View>
   </View>;
 }
 
-function CrewFieldPointPhotoPreview({ owner, capture }: { owner: QueueIdentity; capture: PointCapture }) {
+function CrewFieldPointPhotoPreview({ owner, capture, compact }: { compact?: boolean; owner: QueueIdentity; capture: PointCapture }) {
   const [uri, setUri] = useState(capture.uri || '');
   const [loading, setLoading] = useState(!capture.uri);
   const [expanded, setExpanded] = useState(false);
+  const [localUriFailed, setLocalUriFailed] = useState(false);
   useEffect(() => {
     let active = true;
     let cacheFile: File | undefined;
-    if (capture.uri) {
+    if (capture.uri && !localUriFailed) {
       setUri(capture.uri);
       setLoading(false);
       return () => { active = false; };
@@ -235,27 +300,39 @@ function CrewFieldPointPhotoPreview({ owner, capture }: { owner: QueueIdentity; 
       active = false;
       try { if (cacheFile?.exists) cacheFile.delete(); } catch { /* cache cleanup is best effort */ }
     };
-  }, [capture, owner]);
+  }, [capture, owner, localUriFailed]);
+  const handleImageError = () => {
+    if (capture.uri && !localUriFailed) {
+      setLocalUriFailed(true);
+      setUri('');
+      setLoading(true);
+    }
+  };
   if (uri) return <>
     <Pressable accessibilityRole="button" accessibilityLabel="Mở ảnh hiện trường" onPress={() => setExpanded(true)}>
-      <Image source={{ uri }} accessibilityLabel="Ảnh hiện trường" resizeMode="cover" style={styles.photoPreview} />
+      <Image source={{ uri }} accessibilityLabel="Ảnh hiện trường" resizeMode="cover" style={compact ? styles.square : styles.photoPreview}
+        onError={handleImageError} />
     </Pressable>
     <Modal visible={expanded} transparent animationType="fade" onRequestClose={() => setExpanded(false)}>
       <View style={styles.photoViewer}>
-        <Image source={{ uri }} accessibilityLabel="Ảnh hiện trường phóng to" resizeMode="contain" style={styles.photoViewerImage} />
+        <Image source={{ uri }} accessibilityLabel="Ảnh hiện trường phóng to" resizeMode="contain"
+          style={styles.photoViewerImage} onError={handleImageError} />
         <Action title="Đóng ảnh" onPress={() => setExpanded(false)} />
       </View>
     </Modal>
   </>;
+  if (compact) return <View style={[styles.square, styles.emptySlot]}>{loading ? <ActivityIndicator color={colors.primary} /> :
+    <MaterialIcons name="broken-image" accessibilityLabel="Chưa mở được ảnh" size={20} color={colors.secondary} />}</View>;
   if (loading) return <View style={styles.photoPlaceholder}><ActivityIndicator color={colors.primary} /><Text style={styles.caption}>Đang mở ảnh…</Text></View>;
   return <View style={styles.photoPlaceholder}><Text style={styles.caption}>Chưa mở được ảnh trên máy</Text></View>;
 }
 
-function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, cachedOnly }: ParentProps & {
-  pointId: string; parentReady: boolean; onUpdated: () => Promise<unknown>; cachedOnly: boolean;
+function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, cachedOnly, onClose }: ParentProps & {
+  pointId: string; parentReady: boolean; onUpdated: () => Promise<unknown>; cachedOnly: boolean; onClose: () => void;
 }) {
   const { run, busy, notice, setNotice } = useFieldAction(owner);
   const [camera, setCamera] = useState<FieldPointPhotoPurpose>();
+  const [page, setPage] = useState<'overview' | 'profile' | 'form' | 'BEFORE' | 'MEASUREMENT'>('overview');
   const [showVersions, setShowVersions] = useState(false);
   const [signedMode, setSigning] = useState(false);
   const signing = cachedOnly || signedMode;
@@ -331,7 +408,6 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
   const refresh = async () => { await Promise.all([detail.refetch(), commandPending.refetch(), refreshLocal(), !cachedOnly && onUpdated()]); };
   const execute = (action: () => Promise<void>) => void run(action, signing ? refreshLocal : refresh);
   const recovery = <>
-    {!!notice && <Text style={styles.body} accessibilityLiveRegion="polite">{notice}</Text>}
     {commandPending.isError && <Action title="Thử đọc lại lần gửi" busy={busy} onPress={() => void commandPending.refetch()} />}
     {commandPending.data && cachedOnly && <Text style={styles.body}>Cần đối chiếu lần gửi trực tuyến trước khi ký.</Text>}
     {commandPending.data && !cachedOnly ? <>
@@ -344,6 +420,7 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
     {local.isError && <Action title="Đọc lại hàng đợi" onPress={() => void refreshLocal()} />}
   </Card>;
   if (!detail.data || (detail.isError && (cachedOnly || pointFailureStatus(detail.error) != null))) return <Card style={styles.stack}>
+    {!!notice && <PointHint text={notice} />}
     {recovery}
     <Text style={styles.body} accessibilityLiveRegion="polite">{detail.isError ? cachedOnly
       ? 'Chưa thể mở bản đã tải. Đối chiếu hàng đợi và tải lại gói điểm khi có mạng.' : message(detail.error) : 'Đang tải hồ sơ điểm…'}</Text>
@@ -372,11 +449,28 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
   const preStart = ['RECORDED', 'ASSESSED'].includes(point.state);
   const canEditAssessment = preStart && (!assessment || needsRecheck || assessment.reasonCodes.length > 0 ||
     fieldPointSourceEditable(point));
-  const sourceOnly = task.mode === 'MEASURE_ONLY';
+  const policyFlow = scope.flowVersion === 3;
+  // Policy MEASURE_ONLY still has an assessment/referral path. Only legacy measure-only
+  // tasks use the source-only presentation and may skip assessment entirely.
+  const sourceOnly = task.mode === 'MEASURE_ONLY' && !policyFlow;
+  const measureOnlyPolicy = policyFlow && task.mode === 'MEASURE_ONLY';
+  const policyConfig = useMemo(() => {
+    let value: unknown = task.measurementScope;
+    if (typeof value === 'string') { try { value = JSON.parse(value); } catch { value = null; } }
+    return objectValue(value);
+  }, [task.measurementScope]);
+  const policyFacts = policyFactsFromPoint(point);
+  const policyRules = useMemo(() => policyMeasurementRules(policyFacts?.measurements ?? policyConfig), [policyFacts, policyConfig]);
+  const policyStopCodes = useMemo(() => {
+    const fromFacts = policyFacts?.stopConditions;
+    if (fromFacts && typeof fromFacts === 'object' && !Array.isArray(fromFacts)) return Object.keys(fromFacts);
+    const configured = policyConfig?.stopConditions;
+    return Array.isArray(configured) ? configured.filter((item): item is string => typeof item === 'string' && !!item.trim()) : [];
+  }, [policyFacts, policyConfig]);
   const pinnedGrants = authority?.grants.filter(g => g.parentStartOriginId === task.firstStartOriginId && !g.reasonCode &&
     !!g.windowExpiresAt && !!g.originalWindowStartedAt && Date.parse(g.originalWindowStartedAt) <= now &&
     now >= Date.parse(authority.issuedAt) && now < Date.parse(g.windowExpiresAt)).map(g => g.grant);
-  const activeGrants = sourceOnly ? [] : (signing ? pinnedGrants : grantQuery.data)?.filter(value => currentFieldPointGrant(value, task, now)) ?? [];
+  const activeGrants = sourceOnly || policyFlow ? [] : (signing ? pinnedGrants : grantQuery.data)?.filter(value => currentFieldPointGrant(value, task, now)) ?? [];
   const usableGrant = activeGrants.find(value => value.id === form.grantId && value.version === form.grantVersion);
   const assessmentGrantId = (assessment?.payload.source as { grantId?: string } | undefined)?.grantId;
   const startGrant = activeGrants.find(value => value.id === assessmentGrantId);
@@ -394,6 +488,49 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
   };
   const validatedSource = () => buildDiscoveryBody(form, usableGrant);
   const preparedAssessment = () => {
+    if (policyFlow) {
+      const baseline = policyFacts;
+      const baselineScope = objectValue(baseline?.scope);
+      const baselineLocation = objectValue(baseline?.locationProof);
+      const baselineMeasurements = Array.isArray(baseline?.measurements) ? baseline.measurements : [];
+      const configuredChecklist = typeof baseline?.checklistVersion === 'string' ? baseline.checklistVersion :
+        typeof policyConfig?.checklistVersion === 'string' ? policyConfig.checklistVersion : '';
+      const numeric = (value: string) => {
+        const parsed = Number(value.trim());
+        return Number.isFinite(parsed) ? parsed : null;
+      };
+      const scopeValues = { fromMeters: numeric(form.scope.fromMeters), toMeters: numeric(form.scope.toMeters),
+        offsetFromMeters: numeric(form.scope.offsetFromMeters), offsetToMeters: numeric(form.scope.offsetToMeters) };
+      if (!baseline || !baselineScope || !baselineLocation || !configuredChecklist || !form.segmentConfirmed ||
+          !Number.isFinite(scopeValues.fromMeters) || !Number.isFinite(scopeValues.toMeters) || !Number.isFinite(Number(form.chainage)))
+        throw Error('field_policy_facts_missing');
+      const measurements = (baselineMeasurements.length ? baselineMeasurements : policyRules).map((rule: any) => {
+        const code = typeof rule.type === 'string' ? rule.type : typeof rule.code === 'string' ? rule.code : '';
+        const current = form.measurements[code];
+        if (!code || !current || (current.state !== 'KNOWN' && current.state !== 'UNKNOWN') || !current.instrument.trim() || !current.method.trim())
+          throw Error('discovery_measurement_invalid');
+        const parsed = current.state === 'KNOWN' ? Number(current.value.trim()) : null;
+        if (current.state === 'KNOWN' && !Number.isFinite(parsed)) throw Error('discovery_measurement_invalid');
+        return { ...rule, sampleId: typeof rule.sampleId === 'string' ? rule.sampleId : uuidv4(),
+          type: code, unit: typeof rule.unit === 'string' ? rule.unit : '', value: parsed,
+          state: current.state, dimension: current.dimension, instrument: current.instrument.trim(),
+          method: current.method.trim(), unknownReason: parsed === null ? current.unknownReason.trim() : null,
+          locationReason: typeof rule.locationReason === 'string' ? rule.locationReason : 'Đối chiếu mốc đoạn tuyến' };
+      });
+      if (!measurements.length) throw Error('field_policy_facts_missing');
+      const stopCodes = Object.keys(objectValue(baseline.stopConditions) ?? {}).length ?
+        Object.keys(objectValue(baseline.stopConditions)!) : policyStopCodes;
+      const stopConditions = Object.fromEntries(stopCodes.map(code => [code, form.stopConditions[code] ?? null]));
+      if (stopCodes.some(code => typeof stopConditions[code] !== 'boolean')) throw Error('field_point_stop_condition');
+      return { policyFacts: {
+        ...baseline,
+        defectTypeCode: form.defectTypeCode, severity: form.severity,
+        observedAt: new Date(form.observedAt).toISOString(), checklistVersion: configuredChecklist,
+        scope: { ...baselineScope, ...scopeValues },
+        locationProof: { ...baselineLocation, observedChainageMeters: Number(form.chainage) },
+        measurements, stopConditions,
+      } };
+    }
     if (!usableGrant || !usableGrant.measurements.every(rule => form.measurements[rule.code]?.state === 'KNOWN'))
       throw Error('discovery_measurement_invalid');
     if (!usableGrant.stopConditions.every(code => form.stopConditions[code] === false)) throw Error('field_point_stop_condition');
@@ -418,11 +555,20 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
     const current = await fresh();
     const evidence = await uploadFieldPointPhotos(owner, scope, pointId, ['BEFORE', 'MEASUREMENT'], new Set(excluded));
     pointEvidenceSet(evidence, ['BEFORE', 'MEASUREMENT']);
-    await sendFieldPointAction(owner, scope, current, 'assessments', originId => ({
-      source: { ...base, originId }, photos: evidence,
-    }));
+    await sendFieldPointAction(owner, scope, current, 'assessments', originId => policyFlow
+      ? { ...base, originId, photos: evidence }
+      : { source: { ...base, originId }, photos: evidence });
+  });
+  const referNormal = () => execute(async () => {
+    const current = await fresh();
+    const currentAssessment = current.latestAssessmentId;
+    const subject = current.subjectVersion;
+    if (!currentAssessment || !subject || !['NORMAL_CANDIDATE', 'READY_NORMAL', 'NORMAL_REQUIRED'].includes(current.evaluation?.fastTrackDisposition ?? '') && current.state !== 'NORMAL_REQUIRED')
+      throw Error('field_point_parent_locked');
+    await sendNormalReferral(owner, scope, current, currentAssessment, subject);
   });
   const startRepair = () => execute(async () => {
+    if (measureOnlyPolicy) throw Error('field_point_parent_locked');
     const current = await fresh();
     const latestGrant = (await listFieldPointGrants(owner, scope)).find(value => value.id === startGrant?.id);
     const latestSelection = await readPointDraft<PointSelection>(owner, selectionId);
@@ -457,11 +603,11 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
   const claimedStart = Date.parse((point as { claimedStartedAt?: string }).claimedStartedAt ?? '');
   const canSignFinish = !!start && point.executionTimeBasis === 'OFFLINE_UNCERTAIN' &&
     local.data.signedStarts?.includes(start.originId) && now >= claimedStart && now < Date.parse(pin?.originalWindowExpiresAt ?? '');
-  const sign = (action: 'source' | 'start' | 'finish' | 'submit' | 'incident') => void run(async () => {
-    if (!signing || !open || !expected || !pin || (sourceOnly && action !== 'source')) throw Error('field_point_parent_locked');
+  const sign = (action: 'source' | 'assess' | 'start' | 'finish' | 'submit' | 'incident') => void run(async () => {
+    if (!signing || !open || !expected || !pin || (sourceOnly && action !== 'source') || (measureOnlyPolicy && action !== 'assess')) throw Error('field_point_parent_locked');
     const originId = uuidv4(), intents: PointIntent[] = [];
     const selected = new Set(excluded);
-    if (action === 'source' || action === 'start') {
+    if (action === 'source' || action === 'assess' || action === 'start') {
       await saveForm();
       checkFieldPointSession(owner);
       if (action === 'source') {
@@ -469,13 +615,15 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
         intents.push({ pointId, action, body: { ...validatedSource(), originId, evidence: [] },
           captures: signedPointCaptures(photos, selected, ['BEFORE'], 1) });
       } else {
-        if (!canEditAssessment || !fieldPointSourcePublished(point) || !usableGrant || point.executionTimeBasis !== 'NOT_STARTED')
+        if (!canEditAssessment || !fieldPointSourcePublished(point) || (!policyFlow && !usableGrant) || point.executionTimeBasis !== 'NOT_STARTED')
           throw Error('field_point_parent_locked');
         const assessmentOrigin = uuidv4();
-        intents.push({ pointId, action: 'assess', body: { originId: assessmentOrigin,
-          source: { ...preparedAssessment(), originId: assessmentOrigin, evidence: [] }, photos: [] },
+        const prepared = preparedAssessment();
+        intents.push({ pointId, action: 'assess', body: policyFlow
+          ? { originId: assessmentOrigin, ...prepared, photos: [] }
+          : { originId: assessmentOrigin, source: { ...prepared, originId: assessmentOrigin, evidence: [] }, photos: [] },
           captures: signedPointCaptures(photos, selected, ['BEFORE', 'MEASUREMENT'], 3) },
-        { pointId, action, body: { originId, dependencyId: assessmentOrigin }, captures: [], occurredAt: new Date().toISOString() });
+        ...(action === 'start' ? [{ pointId, action: 'start' as const, body: { originId: assessmentOrigin, dependencyId: assessmentOrigin }, captures: [], occurredAt: new Date().toISOString() }] : []));
       }
     } else {
       if (!start || !point.startedAt) throw Error('field_point_lineage_invalid');
@@ -509,22 +657,103 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
       void run(async () => { preparedAssessment(); await saveForm(); setCamera(purpose); });
     } else setCamera(purpose);
   };
-  const chooseGrant = (value?: DiscoveryGrant) => setForm(current => ({ ...current, grantId: value?.id ?? null,
-    grantVersion: value?.version ?? null, segmentConfirmed: false, defectTypeCode: value?.defectTypeCode ?? current.defectTypeCode,
-    scope: { fromMeters: '', toMeters: '', offsetFromMeters: '', offsetToMeters: '' },
-    chainage: '', measurements: {}, stopConditions: {} }));
+  const chooseGrant = (value?: DiscoveryGrant) => setForm(current => selectPointGrant(current, value));
   const decisionLabels: Record<string, string> = {
     REVIEWED: 'Quản lý đã xem xét', STOP_ORDER: 'Yêu cầu dừng thi công', RESULT_REJECTED: 'Kết quả bị từ chối',
     DISPOSITION: 'Đã có quyết định xử lý', CONFIRMED: 'Đã nghiệm thu', INCIDENT: 'Đã báo sự cố',
   };
   const sourceReasons = source.history.at(-1)?.reasonCodes ?? source.reasonCodes;
-  return <Card style={[styles.stack, styles.pointCard]}>
+  const guidedStep = pointStep(point.state, fieldPointSourceEditable(point), fieldPointSourcePublished(point),
+    sourceOnly, canEditAssessment);
+  const { before, measurements, ready: assessmentReady } = selectedPointPhotos(photos, excluded);
+  const beforeCount = before.length, measurementCount = measurements.length;
+  const guidedStatus = guidedStep === 1 ? 'Đã mở hồ sơ điểm' : guidedStep === 2 ? 'Đã gửi ghi nhận' :
+    guidedStep === 3 ? 'Đã đánh giá' : guidedStep === 4 ? 'Đang sửa' : 'Chờ gửi kết quả';
+  const locationReference = task.locationReferences?.items?.[0];
+  const locationLabel = pointMileage(form.chainage) ?? (locationReference
+    ? `${locationReference.latitude.toFixed(5)}, ${locationReference.longitude.toFixed(5)}`
+    : 'Vị trí theo hồ sơ máy chủ');
+  const guided = guidedStep === 2 && !pending && !commandPending.data && commandPending.isSuccess &&
+    pointCaptureAllowed(point, 'MEASUREMENT') && (open || busy || local.isFetching || detail.isFetching);
+  const currentPage = guided ? page : 'profile';
+  const overview = currentPage === 'overview';
+  const profile = currentPage === 'profile';
+  const goBack = () => { if (guided && !overview) setPage('overview'); else onClose(); };
+  const activeMeasurementRules = policyFlow ? policyRules : (usableGrant?.measurements ?? []);
+  const activeStopCodes = policyFlow ? policyStopCodes : (usableGrant?.stopConditions ?? []);
+  const formReady = guided && (policyFlow ? policyRules.length > 0 : !!usableGrant) &&
+    activeMeasurementRules.every(rule => form.measurements[rule.code]?.state === 'KNOWN') &&
+    activeStopCodes.every(code => form.stopConditions[code] === false) &&
+    (policyFlow ? !!form.segmentConfirmed : !hasDiscoveryFieldErrors(validateDiscoveryForm(form, usableGrant, now)));
+  const firstRule = activeMeasurementRules[0];
+  const measured = firstRule && form.measurements[firstRule.code]?.value;
+  const edit = () => setPage('form');
+  const captureMeasurement = () => { if (open && !busy && measurementCount < 5) openCamera('MEASUREMENT'); };
+  const action: PointAction | undefined = !open || !guided ? undefined : !overview ? {
+    title: currentPage === 'form' ? 'Lưu và quay lại' : 'Quay lại đo kiểm', icon: 'check',
+    onPress: currentPage === 'form' ? () => void run(async () => { await saveForm(); checkFieldPointSession(owner); setPage('overview'); }) : goBack,
+  } : beforeCount < 3 || beforeCount > 5 ? { title: 'Bổ sung ảnh trước sửa', icon: 'photo-library', onPress: () => setPage('BEFORE') }
+    : !formReady ? { title: 'Nhập kích thước và an toàn', icon: 'straighten', onPress: edit }
+    : !assessmentReady ? { title: 'Chụp thêm ảnh đo kiểm', icon: 'photo-camera', onPress: captureMeasurement }
+    : { title: measureOnlyPolicy ? (signing ? 'Ký hồ sơ đo' : 'Gửi hồ sơ đo') : signing ? 'Ký đánh giá và bắt đầu sửa' : 'Kiểm tra điều kiện sửa nhanh', icon: 'fact-check', onPress: signing ? () => sign(measureOnlyPolicy ? 'assess' : 'start') : assess };
+  const title = overview ? 'Đo kiểm' : profile ? 'Hồ sơ điểm' : currentPage === 'form' ? 'Kích thước và an toàn' :
+    currentPage === 'BEFORE' ? 'Ảnh trước sửa' : 'Ảnh đo kiểm';
+  const reviewPhotos = (items: typeof before) => items.length ? <View style={styles.slots}>
+    {items.map(photo=><View key={photo.id} style={styles.slot}><CrewFieldPointPhotoPreview compact owner={owner} capture={photo}/></View>)}
+  </View> : null;
+  const recording = {title:'Ghi nhận hiện trường', detail:`${locationLabel} · ${beforeCount} ảnh trước sửa trên máy`, content:reviewPhotos(before)};
+  return <PointScreen title={title} back={goBack} sync={() => { void refresh(); }} busy={busy} action={action} notice={notice}
+    page={`${point.state}:${currentPage}`} sourceOnly={sourceOnly} mode={sourceOnly ? 'Đo kiểm' : task.mode === 'NORMAL' ? 'Theo kế hoạch' : 'Fast Track'}>
+    {(overview || profile) && <PointOverview step={sourceOnly ? (fieldPointSourcePublished(point) ? 2 : 1) : guidedStep}
+      key={pointId} reviews={sourceOnly ? [recording, {title:'Gửi ghi nhận', detail:'Đã gửi ghi nhận hiện trường.'}] : [
+        recording,
+        {title:'Đo kiểm', detail:activeMeasurementRules.map(rule=>{
+          const sample = form.measurements?.[rule.code];
+          return `${fieldMeasurementTitle(rule.code)} · ${sample?.value ? `${sample.value} ${rule.unit}` : 'Chưa có số đo trên máy'}`;
+        }).join('\n') || `${measurementCount} ảnh đo kiểm trên máy`, content:reviewPhotos(measurements)},
+        {title:'Đánh giá trước sửa', detail:assessment?.reasonCodes.map(discoveryReason).join('\n') || (assessment ? 'Đã ghi nhận đánh giá trước sửa.' : 'Chưa tải được chi tiết đánh giá.')},
+        {title:'Thi công', detail:[locationLabel, point.startedAt && `Bắt đầu · ${formatVietnamDateTime(point.startedAt)}`, point.finishedAt && `Kết thúc · ${formatVietnamDateTime(point.finishedAt)}`].filter(Boolean).join('\n')},
+        {title:'Gửi kết quả', detail:guidedStatus},
+      ]} finished={sourceOnly && fieldPointSourcePublished(point)}
+      status={sourceOnly ? (fieldPointSourcePublished(point) ? 'Đã gửi ghi nhận' : 'Ghi nhận hiện trạng') : guidedStatus}
+      location={locationLabel} title={`${form.defectTypeCode ? defectTypeLabel(form.defectTypeCode) : 'Hiện trường'} · Điểm ${displayCode(pointId)}`}
+      subtitle={`Nhiệm vụ ${displayCode(task.taskCode || task.id)}`}
+      onPress={overview ? () => setPage('profile') : undefined} complete={sourceOnly ? fieldPointSourcePublished(point) : guidedStep > 1} />}
+    {overview ? <>
+      <View style={styles.summaryCard}>
+        <PointRow icon="photo-library" title="Ảnh trước sửa" ready={beforeCount >= 3 && beforeCount <= 5}
+          detail={`${beforeCount}/5 ảnh · ${beforeCount && before.every(photo => photo.coordinates) ? 'Đã có GPS' : 'Cần 3–5 ảnh có GPS'}`} onPress={() => setPage('BEFORE')} />
+        <View style={styles.divider} />
+        <PointRow icon="straighten" title="Kích thước và an toàn" ready={formReady} onPress={edit}
+         detail={formReady ? `${measured ? `${measured} ${firstRule?.unit} · ` : ''}Đã kiểm tra` : policyFlow ? 'Cần nhập số đo và xác nhận vị trí' : usableGrant ? 'Cần hoàn tất thông tin' : 'Kiểm tra quyền sửa nhanh'} />
+      </View>
+      <View style={[styles.summaryCard, styles.measurementCard]}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Quản lý ảnh đo kiểm" onPress={() => setPage('MEASUREMENT')} style={styles.photoHeader}>
+          <View style={styles.headerTextCol}><Text style={styles.sectionTitle}>Ảnh đo kiểm</Text><Text style={styles.helperText}>Cần 3–5 ảnh có GPS</Text></View>
+          <Text style={styles.badge}>{measurementCount} / 5</Text><MaterialIcons name="chevron-right" size={20} color={colors.secondary} />
+        </Pressable>
+        <View style={styles.slots}>{Array.from({length: 5}, (_, index) => {
+          const photo = measurements[index];
+          return <View style={styles.slot} key={photo?.id ?? `empty-${index}`}>
+            {photo ? <CrewFieldPointPhotoPreview compact owner={owner} capture={photo} /> : index === measurementCount ?
+              <Pressable accessibilityRole="button" accessibilityLabel={formReady ? 'Chụp ảnh đo kiểm' : 'Hoàn tất thông tin đo kiểm'}
+                disabled={busy || !open} onPress={formReady ? captureMeasurement : edit} style={[styles.square, styles.emptySlot]}>
+                <MaterialIcons name="add-a-photo" size={21} color={colors.secondary} />
+              </Pressable> : <View style={[styles.square, styles.emptySlot]}><Text style={styles.counter}>{index + 1}</Text></View>}
+          </View>;
+        })}</View>
+        {measurementCount < 3 && <PointHint text={`Còn thiếu ${3 - measurementCount} ảnh đo kiểm để tiếp tục.`} />}
+      </View>
+      {assessment?.reasonCodes.map(code => <PointHint key={code} text={discoveryReason(code)} />)}
+      {signing && <PointHint text="Đang dùng gói ngoại tuyến. Mở hồ sơ điểm để đổi chế độ." />}
+    </> : <Card style={[styles.stack, styles.pointCard]}>
+    {profile && <>
     <View style={styles.pointHeader}>
       <View style={styles.headerTextCol}>
         <Text style={styles.title}>Hồ sơ điểm</Text>
         <Text style={styles.body}>{fieldPointResultLabel(point, entries)}</Text>
       </View>
-      <Text style={styles.stateLabel}>#{point.id.slice(0, 8)}</Text>
+       <Text style={styles.stateLabel}>Điểm hiện trường</Text>
     </View>
     <View style={styles.statusPanel}>
       <Text style={styles.statusTitle}>Ghi nhận từ {displayCode(task.taskCode || task.id)}</Text>
@@ -549,6 +778,13 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
     {point.state === 'SUPPLEMENT_REQUIRED' && typeof entries.findLast(entry => entry.kind === 'SUPPLEMENT_REQUIRED')?.payload.reason === 'string' &&
       <Text style={styles.body}>{entries.findLast(entry => entry.kind === 'SUPPLEMENT_REQUIRED')?.payload.reason as string}</Text>}
     {point.windowExpiresAt && <Text style={styles.body}>Hạn sửa nhanh {formatVietnamDateTime(point.windowExpiresAt)}</Text>}
+    {policyFlow && point.evaluation && <View style={styles.statusPanel}>
+      <Text style={styles.statusTitle}>Kết quả đánh giá từ máy chủ</Text>
+      {!!point.evaluation.measurementReadiness && <Text style={styles.body}>Đo lường · {point.evaluation.measurementReadiness}</Text>}
+      {!!point.evaluation.fastTrackDisposition && <Text style={styles.body}>Hướng xử lý · {point.evaluation.fastTrackDisposition}</Text>}
+      {!!point.evaluation.executionAdmission && <Text style={styles.body}>Quyền bắt đầu · {point.evaluation.executionAdmission}</Text>}
+      {point.evaluation.reasonCodes?.map(code => <Text key={code} style={styles.body}>{discoveryReason(code)}</Text>)}
+    </View>}
     <Action title="Tải lại hồ sơ" busy={busy || detail.isFetching} onPress={() => void refresh()} />
     {recovery}
     {pending && <Text style={styles.body}>Điểm đang có lệnh đã ký. Đối chiếu trong hàng đợi trước khi tiếp tục.</Text>}
@@ -565,7 +801,8 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
       {!cachedOnly && <Action title={signing ? 'Quay lại trực tuyến' : 'Dùng gói ngoại tuyến'} busy={busy}
         onPress={() => { setSigning(!signing); setNotice(''); }} />}
     </View>}
-    {open && (fieldPointSourceEditable(point) || (canEditAssessment && fieldPointSourcePublished(point))) && <View style={styles.formSection}>
+    </>}
+    {(!guided || currentPage === 'form') && open && (fieldPointSourceEditable(point) || (canEditAssessment && fieldPointSourcePublished(point))) && <View style={styles.formSection}>
       <Text style={styles.sectionTitle}>Thông tin ghi nhận</Text>
       <InputField appearance="warm" label="Mô tả hiện trạng" multiline value={form.description}
         onChangeText={description => setForm(value => ({ ...value, description }))} />
@@ -582,7 +819,7 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
         onPress={() => setForm(value => ({ ...value, severity: index + 1 }))} />)}
       </View>
       <Text style={styles.body}>Quan sát lúc {formatVietnamDateTime(form.observedAt)}</Text>
-      {!sourceOnly && (preStart || !!form.grantId && !usableGrant) && <>
+      {!sourceOnly && !policyFlow && (preStart || !!form.grantId && !usableGrant) && <>
         <View style={styles.subSection}>
         <Text style={styles.sectionTitle}>Quyền sửa nhanh</Text>
         <Text style={styles.helperText}>Chỉ hiện lý trình và số đo khi máy chủ cấp quyền còn hiệu lực cho điểm này.</Text>
@@ -633,18 +870,51 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
         </>}
         </View>
       </>}
-      <Action title="Lưu nháp ghi nhận" busy={busy} onPress={() => void run(saveForm)} />
+      {!sourceOnly && policyFlow && (preStart || point.state === 'ASSESSED') && <View style={styles.subSection}>
+        <Text style={styles.sectionTitle}>Đo theo chính sách máy chủ</Text>
+        <Text style={styles.helperText}>Các loại số đo và điều kiện dừng chỉ lấy từ policy đã được máy chủ trả về. Chưa đủ policy thì không thể gửi đánh giá.</Text>
+        {policyRules.length === 0 ? <Text style={styles.body}>Chưa có quy tắc đo trong hồ sơ điểm. Tải lại để nhận policy mới nhất.</Text> : policyRules.map(rule => {
+          const measurement = form.measurements[rule.code] ?? emptyDiscoveryMeasurement;
+          const update = (key: 'value' | 'instrument' | 'method', value: string) => setForm(current => ({
+            ...current, measurements: { ...current.measurements, [rule.code]: {
+              ...(current.measurements[rule.code] ?? emptyDiscoveryMeasurement), [key]: value,
+              state: key === 'value' ? 'KNOWN' : (current.measurements[rule.code]?.state ?? 'KNOWN'),
+              dimension: discoveryMeasurementDimension(rule.code) ?? current.measurements[rule.code]?.dimension ?? '', unknownReason: '',
+            } },
+          }));
+          return <View key={rule.code} style={styles.stack}>
+            <InputField appearance="warm" label={fieldMeasurementTitle(rule.code)} unit={rule.unit} keyboardType="decimal-pad"
+              value={measurement.value} onChangeText={value => update('value', value)} />
+            <InputField appearance="warm" label="Dụng cụ đo" value={measurement.instrument} onChangeText={value => update('instrument', value)} />
+            <InputField appearance="warm" label="Phương pháp đo" value={measurement.method} onChangeText={value => update('method', value)} />
+          </View>;
+        })}
+        {activeStopCodes.map(code => <View key={code} style={styles.stack}>
+          <Text style={styles.body}>{stopConditionLabels[code] ?? code}</Text>
+          <View style={styles.choiceGrid}>
+            <Action title="Không" primary={form.stopConditions[code] === false} busy={busy} onPress={() => setForm(value => ({ ...value, stopConditions: { ...value.stopConditions, [code]: false } }))} />
+            <Action title="Có" primary={form.stopConditions[code] === true} busy={busy} onPress={() => setForm(value => ({ ...value, stopConditions: { ...value.stopConditions, [code]: true } }))} />
+          </View>
+        </View>)}
+        <Action title={form.segmentConfirmed ? 'Đã xác nhận vị trí theo hồ sơ tuyến' : 'Xác nhận vị trí và mốc đoạn tuyến'}
+          primary={form.segmentConfirmed} busy={busy} onPress={() => setForm(value => ({ ...value, segmentConfirmed: !value.segmentConfirmed }))} />
+      </View>}
+      {!guided && <Action title="Lưu nháp ghi nhận" busy={busy} onPress={() => void run(saveForm)} />}
     </View>}
     {(['BEFORE', 'MEASUREMENT', 'AFTER'] as const).map(purpose => {
+      if (guided && currentPage !== purpose) return null;
       const signedAfter = signing && purpose === 'AFTER' && point.executionTimeBasis === 'OFFLINE_UNCERTAIN' &&
         ['FINISHED', 'SUPPLEMENT_REQUIRED'].includes(point.state);
-      if (!open || (sourceOnly && purpose !== 'BEFORE') || (!signedAfter && !pointCaptureAllowed(point, purpose)) || purpose !== 'AFTER' && !canEditAssessment ||
-          purpose === 'MEASUREMENT' && !usableGrant ||
+      if (!open || (sourceOnly && purpose !== 'BEFORE') || (purpose === 'MEASUREMENT' && !fieldPointSourcePublished(point)) ||
+          (!signedAfter && !pointCaptureAllowed(point, purpose)) || purpose !== 'AFTER' && !canEditAssessment ||
+          purpose === 'MEASUREMENT' && !usableGrant && !guided ||
           purpose === 'AFTER' && (!finish || !point.finishedAt)) return null;
       const local = photos.filter(photo => photo.purpose === purpose && (purpose !== 'AFTER' || !priorAfterIds.has(photo.id)));
       const count = local.filter(photo => !excluded.includes(photo.id)).length + (!signing && purpose === 'AFTER' ? retainedAfter.length : 0);
       return <View key={purpose} style={styles.photoSection}>
-        <View style={styles.photoHeader}><Text style={styles.sectionTitle}>{photoTitle[purpose]}</Text><Text style={styles.counter}>{count}/5</Text></View>
+        <View style={styles.photoHeader}><View style={styles.headerTextCol}><Text style={styles.sectionTitle}>{photoTitle[purpose]}</Text>
+          <Text style={styles.helperText}>{purpose === 'AFTER' ? 'Cần 3–5 ảnh có GPS' : purpose === 'BEFORE' ? (sourceOnly ? 'Gửi ghi nhận cần ít nhất 1 ảnh' : 'Gửi ghi nhận cần ít nhất 1 ảnh · Fast Track cần 3–5') : 'Fast Track cần 3–5 ảnh đo kiểm'}</Text>
+        </View><Text style={styles.counter}>{count}/5</Text></View>
         {!signing && purpose === 'AFTER' && previousAfter.map((photo, index) => <Action key={photo.captureOriginId}
           title={excluded.includes(photo.captureOriginId) ? `Dùng lại ảnh đã nộp ${index + 1}` : `Bỏ chọn ảnh đã nộp ${index + 1}`}
           busy={busy || (excluded.includes(photo.captureOriginId) && count >= 5)} onPress={() => togglePhoto(photo.captureOriginId)} />)}
@@ -655,27 +925,32 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
           <Action title={excluded.includes(photo.id) ? `Dùng lại ảnh ${index + 1}` : `Bỏ chọn ảnh ${index + 1}`}
             busy={busy || (excluded.includes(photo.id) && count >= 5)} onPress={() => togglePhoto(photo.id)} />
         </View>)}
-        <Action style={styles.photoAction} title={`Chụp ${photoTitle[purpose].toLowerCase()}`} busy={busy || count >= 5} onPress={() => openCamera(purpose)} />
+        <Action style={styles.photoAction} title={`Chụp ${photoTitle[purpose].toLowerCase()}`} busy={busy || count >= 5 || (purpose === 'MEASUREMENT' && !usableGrant)} onPress={() => openCamera(purpose)} />
       </View>;
     })}
+    {profile && <>
     {open && fieldPointSourceEditable(point) && <Action title={signing ? 'Ký ghi nhận' : 'Gửi ghi nhận'} busy={busy} primary onPress={signing ? () => sign('source') : publish} />}
-    {open && canEditAssessment && fieldPointSourcePublished(point) && usableGrant &&
-      <Action title={signing ? 'Ký đánh giá và bắt đầu sửa' : 'Kiểm tra điều kiện sửa nhanh'} busy={busy} primary onPress={signing ? () => sign('start') : assess} />}
     {preStart && assessment?.reasonCodes.map(code => <Text key={code} style={styles.body}>{discoveryReason(code)}</Text>)}
     {point.sourceState === 'SUPPLEMENT_REQUIRED' && sourceReasons.map(code => <Text key={code} style={styles.body}>{discoveryReason(code)}</Text>)}
-    {open && !sourceOnly && point.state === 'ASSESSED' && fieldPointSourcePublished(point) && assessment && !canEditAssessment && <>
+    {open && !sourceOnly && !measureOnlyPolicy && point.state === 'ASSESSED' && fieldPointSourcePublished(point) && assessment && !canEditAssessment && <>
       {!signing && startGrant && <Action title="Bắt đầu sửa nhanh" primary busy={busy} onPress={startRepair} />}
       <Action title="Kiểm tra lại điều kiện" busy={busy} onPress={() => execute(() =>
         writePointDraft(owner, selectionId, selectionKind, { ...selection, recheckAssessmentId: assessment.id }))} />
     </>}
-    {open && !sourceOnly && fieldPointFinishAllowed(point, start) && (!signing || canSignFinish) &&
+    {open && policyFlow && assessment && point.subjectVersion &&
+      (point.evaluation?.fastTrackDisposition === 'NORMAL_CANDIDATE' || point.evaluation?.fastTrackDisposition === 'READY_NORMAL' || point.evaluation?.fastTrackDisposition === 'NORMAL_REQUIRED' || point.state === 'NORMAL_REQUIRED') &&
+      <Action title={point.normalReferral ? 'Đã gửi đề nghị chuyển NORMAL' : 'Gửi hồ sơ đo sang NORMAL'} primary={!point.normalReferral} busy={busy || !!point.normalReferral}
+        onPress={referNormal} />}
+    {open && !sourceOnly && !measureOnlyPolicy && fieldPointFinishAllowed(point, start) && (!signing || canSignFinish) &&
       <Action title={signing ? 'Ký kết thúc sửa' : 'Kết thúc sửa nhanh'} primary busy={busy} onPress={signing ? () => sign('finish') : finishRepair} />}
-    {open && !sourceOnly && finish && ['FINISHED', 'SUPPLEMENT_REQUIRED'].includes(point.state) &&
+    {open && !sourceOnly && !measureOnlyPolicy && finish && ['FINISHED', 'SUPPLEMENT_REQUIRED'].includes(point.state) &&
       <Action title={signing ? 'Ký kết quả sửa' : point.state === 'FINISHED' ? 'Nộp kết quả' : 'Nộp kết quả bổ sung'} primary busy={busy} onPress={signing ? () => sign('submit') : submit} />}
-    {open && !sourceOnly && start && activeStates.includes(point.state) && <>
+    {open && !sourceOnly && !measureOnlyPolicy && start && activeStates.includes(point.state) && <>
       <InputField appearance="warm" label="Lý do báo sự cố" value={reason} onChangeText={setReason} multiline />
       <Action title={signing ? 'Ký báo sự cố' : 'Báo sự cố'} busy={busy || !reason.trim() || reason.trim().length > 1000} onPress={signing ? () => sign('incident') : incident} />
     </>}
+    </>}
+    </Card>}
     {camera && <Modal visible onRequestClose={() => setCamera(undefined)} animationType="none">
       <View style={styles.camera}>
         <Action title="Đóng máy ảnh" onPress={() => setCamera(undefined)} />
@@ -691,11 +966,30 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
           }} />
       </View>
     </Modal>}
-  </Card>;
+  </PointScreen>;
 }
 
 const styles = StyleSheet.create({
+  hidden: { display: 'none' },
+  pointHeading: { flexDirection: 'row', alignItems: 'center', gap: 5, flexWrap: 'wrap' },
+  reloadPoints: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  pointRows: { borderWidth: 1, borderColor: colors.border, borderRadius: 16, overflow: 'hidden', backgroundColor: colors.surface },
+  pointRow: { minHeight: 62, paddingHorizontal: 12, paddingVertical: 10, flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
+  rowDivider: { borderTopWidth: 1, borderTopColor: colors.border },
+  ordinal: { width: 36, minHeight: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: colors.accentSubtle },
+  ordinalText: { ...typography.labelLg, color: colors.primaryDark },
+  pointName: { ...typography.labelLg, color: colors.neutral },
+  sourceText: { ...typography.caption, color: colors.secondary },
+  resultBadge: { maxWidth: '43%', backgroundColor: colors.surfaceAlt, borderRadius: 14, paddingHorizontal: 9, paddingVertical: 5 },
+  resultText: { ...typography.caption, color: colors.neutral },
   stack: { gap: spacing.sm },
+  summaryCard: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 18 },
+  divider: { height: 1, marginHorizontal: spacing.md, backgroundColor: colors.border },
+  measurementCard: { padding: spacing.md, gap: 12 },
+  badge: { ...typography.labelSm, color: colors.accentText, backgroundColor: colors.accentSubtle, borderRadius: 16, paddingVertical: 5, paddingHorizontal: 10 },
+  slots: { flexDirection: 'row', gap: 6 }, slot: { flex: 1, minWidth: 0 },
+  square: { width: '100%', aspectRatio: 1, borderRadius: 10, backgroundColor: colors.surfaceAlt },
+  emptySlot: { alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderStyle: 'dashed', borderColor: colors.border },
   pointCard: { gap: spacing.md, paddingBottom: spacing.lg },
   pointHeader: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: spacing.sm },
   headerTextCol: { flex: 1, gap: spacing.xs },

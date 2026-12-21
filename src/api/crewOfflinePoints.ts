@@ -1,5 +1,5 @@
 import { offlineGuid, offlineWebDate, offlineWebString, type OfflineRecord, type Sha256 } from './crewOfflineProtocol';
-import { readOfflineResource, validateBatch, validatePointSnapshot, type OfflineBatchReceipt, type OfflineItemReceipt, type SourceSnapshot } from './crewOfflineWorkflow';
+import { readOfflineResource, validateBatch, validatePointSnapshot, validatePolicyPointSnapshot, type OfflineBatchReceipt, type OfflineItemReceipt, type SourceSnapshot } from './crewOfflineWorkflow';
 import { isRepairItemVersion } from './crewApi';
 import { crewReadGuard } from './crewSafetyWorkflow';
 import type { QueueIdentity } from '../offline/upload-queue';
@@ -7,7 +7,7 @@ import type { QueueIdentity } from '../offline/upload-queue';
 // OfflineFieldPointProtocol at 9213841e. Transport bytes only. No execution, signing or queue transition here.
 const kinds = {
   record: 'POINT_RECORD', source: 'POINT_SOURCE', assess: 'POINT_ASSESSMENT', start: 'POINT_START',
-  finish: 'POINT_FINISH', submit: 'POINT_SUBMISSION', incident: 'POINT_INCIDENT',
+  finish: 'POINT_FINISH', submit: 'POINT_SUBMISSION', incident: 'POINT_INCIDENT', 'normal-referral': 'POINT_NORMAL_REFERRAL',
 } as const;
 export interface PointCapture {
   captureOriginId: string; purpose: 'BEFORE' | 'MEASUREMENT' | 'AFTER'; checksumSha256: string;
@@ -54,8 +54,9 @@ function encodePoint(intent: PointIntent) {
   const fields = {
     record: 'clientObservationId assignmentId',
     source: 'originId grantId description defectTypeCode severity observedAt locationProof scope measurements stopConditions evidence checklistVersion',
-    assess: 'originId source photos', start: 'originId dependencyId', finish: 'originId dependencyId',
+    assess: 'originId source policyFacts photos', start: 'originId dependencyId', finish: 'originId dependencyId',
     submit: 'originId assessmentId startOriginId finishOriginId photos', incident: 'originId startOriginId reason photos',
+    'normal-referral': 'originId assessmentId subjectVersion',
   };
   const allowed = fields[action].split(' ');
   requirePoint(Object.keys(object(body)).every(key => allowed.includes(key)));
@@ -68,14 +69,21 @@ function encodePoint(intent: PointIntent) {
   } else requirePoint(occurredAt == null);
   if (action === 'record') requirePoint(pointId === origin);
   if (action === 'source' || action === 'assess') {
+    if (action === 'assess' && body.policyFacts != null) {
+      requirePoint(body.originId === origin && empty(body.photos) && object(body.policyFacts));
+    } else {
     const source = action === 'source' ? body : object(body.source);
     requirePoint(source.originId === origin && empty(source.evidence) && (action === 'source' || empty(body.photos)) &&
       Object.keys(source).every(key => fields.source.split(' ').includes(key)));
+    }
   }
-  if (action === 'submit' || action === 'incident') {
+  if (action === 'submit' || action === 'incident' || action === 'normal-referral') {
+    if (action === 'normal-referral') { guid(body.assessmentId); const subject = object(body.subjectVersion); guid(subject.id); requirePoint(typeof subject.kind === 'string' && typeof subject.version === 'string' && !!subject.version); }
+    else {
     guid(body.startOriginId); requirePoint(empty(body.photos));
     if (action === 'submit') { guid(body.finishOriginId); guid(body.assessmentId); }
     else requirePoint(typeof body.reason === 'string' && body.reason.trim().length > 0);
+    }
   }
   requirePoint(captures.length <= (timed || action === 'record' ? 0 : action === 'assess' ? 10 : 5));
   const ids = new Set<string>(), hashes = new Set<string>();
@@ -105,7 +113,9 @@ export async function buildPointManifest(source: PointBatchSource, intents: Poin
   const { snapshot } = source, identity = { ...source.identity };
   const projectId = guid(source.projectId), sourceBatchId = guid(source.sourceBatchId);
   const sourceDeviceRegistrationId = guid(source.registrationId), sourceDeviceId = guid(source.deviceId);
-  const authority = validatePointSnapshot(snapshot, identity, projectId);
+  const snapshotBody = snapshot.snapshot as Record<string, unknown>;
+  const policy = snapshotBody?.fieldPolicyPointAuthority != null;
+  const authority = policy ? validatePolicyPointSnapshot(snapshot, identity, projectId) : validatePointSnapshot(snapshot, identity, projectId);
   const snapshotId = guid(snapshot.id), taskId = guid(snapshot.taskId), assignmentId = guid(snapshot.assignmentId);
   const originalActorId = guid(identity.actor), taskVersion = snapshot.taskVersion;
   requirePoint(authority.deviceRegistrationId === sourceDeviceRegistrationId && intents.length > 0 && intents.length <= 1000);
@@ -123,14 +133,17 @@ export async function buildPointManifest(source: PointBatchSource, intents: Poin
     origins.add(origin);
     if (action === 'record') requirePoint(!i && body.assignmentId === assignmentId);
     if (action === 'assess' || action === 'source') {
-      const facts = action === 'source' ? body : object(body.source);
+      const facts = action === 'source' ? body : body.policyFacts != null ? object(body.policyFacts) : object(body.source);
       const grantId = facts.grantId;
-      const grant = authority.grants.find(p => p.grant.id === grantId);
-      requirePoint(grantId == null || !!grant);
+      const grant = policy ? undefined : authority.grants.find(p => p.grant.id === grantId);
+      requirePoint(policy ? grantId == null : grantId == null || !!grant);
       if (action === 'assess') {
         assessment = origin;
         earliest = latest = NaN;
-        if (grant?.windowExpiresAt && grant.originalWindowStartedAt && grant.parentStartOriginId && !grant.reasonCode &&
+        if (policy) {
+          earliest = Date.parse(authority.issuedAt);
+          latest = pin?.originalWindowExpiresAt ? Date.parse(pin.originalWindowExpiresAt) : NaN;
+        } else if (grant?.windowExpiresAt && grant.originalWindowStartedAt && grant.parentStartOriginId && !grant.reasonCode &&
             facts.checklistVersion === grant.grant.checklistVersion && facts.defectTypeCode === grant.grant.defectTypeCode) {
           earliest = Math.max(Date.parse(grant.originalWindowStartedAt), Date.parse(grant.grant.startsAt), Date.parse(authority.issuedAt));
           latest = Math.min(Date.parse(grant.windowExpiresAt), Date.parse(grant.grant.endsAt));
@@ -162,9 +175,9 @@ export async function buildPointManifest(source: PointBatchSource, intents: Poin
   });
   const descriptors = [], operations: string[] = [];
   for (const { point, origin: originId, kind, dependencies } of chain) {
-    const corePayloadHash = await sha(json({ taskId, assignmentId, originalActorId }).slice(0, -1) + ',"point":' + point + '}');
+    const corePayloadHash = await sha(json({ schemaVersion: policy ? 4 : 3, taskId, assignmentId, originalActorId }).slice(0, -1) + ',"point":' + point + '}');
     requirePoint(digest(corePayloadHash));
-    const envelope = json({ schemaVersion: 3, originId, effectId: originId, kind, originalActorId, sourceDeviceId, snapshotId,
+    const envelope = json({ schemaVersion: policy ? 4 : 3, originId, effectId: originId, kind, originalActorId, sourceDeviceId, snapshotId,
       taskId, assignmentId, taskVersion, corePayloadHash, dependencies, claimedFinishedAt: null, fieldStart: null,
       fieldSubmission: null, repair: null, fieldAction: null }).slice(0, -1) + ',"point":' + point + '}';
     const envelopeHash = await sha(envelope);
@@ -209,7 +222,7 @@ export async function buildPointManifest(source: PointBatchSource, intents: Poin
           a.assignmentId === assignmentId && a.snapshotId === snapshotId && a.originalActorId === originalActorId &&
           a.currentImporterId === originalActorId && a.grantId === null && Array.isArray(a.captures) && a.captures.length === expected.length);
         const result = object(object(item.outcome).point);
-        requirePoint(result.id === target && result.flowVersion === 2 && result.parentTaskId === taskId &&
+        requirePoint(result.id === target && result.flowVersion === (policy ? 3 : 2) && result.parentTaskId === taskId &&
           result.projectId === projectId && result.assignmentId === assignmentId && result.crewId === originalActorId &&
           isRepairItemVersion(result.version) && isRepairItemVersion(result.sourceVersion));
         const captures = expected.map(declared => {
