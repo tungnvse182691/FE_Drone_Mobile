@@ -144,6 +144,7 @@ function screen(file, options = {}) {
         n.endsWith('/design-tokens') ? h.load('src/design-tokens.ts') : modules[n] });
       return factoryModules[name] = loaded.exports;
     }
+    if(name.endsWith('/map/RoadGuardMapLibre'))return{RoadGuardMapLibre:'RoadGuardMapLibre'};
     if(name.endsWith('/reporter/ReporterPhotoViewer'))return{ReporterPhotoViewer:'ReporterPhotoViewer'};
     if(name.endsWith('/reporter/PhotoUploadStatus'))return{PhotoUploadStatus:'PhotoUploadStatus'};
     if(name.endsWith('/reporter/PhotoDetails'))return{PhotoDetails:'PhotoDetails'};

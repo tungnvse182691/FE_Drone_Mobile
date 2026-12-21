@@ -72,12 +72,19 @@ test('Reporter location displays only the native fix and supplied accuracy',asyn
  await s.tap('add-photo');await s.flush();
  await capturePhoto(s);await s.flush();
  const coordinate=s.nodes().find(n=>n.props.testID==='reporter-coordinate');assert.ok(coordinate);
+ const map=s.nodes().find(n=>n.type==='RoadGuardMapLibre');assert.ok(map);
+ assert.deepEqual(Array.from(map.props.center),[-122.084,37.421998]);
+ assert.equal(map.props.markers.length,1);assert.deepEqual(map.props.markers[0].coordinate,map.props.center);
+ assert.equal(map.props.style.height,200);
+ assert.equal(map.props.controlsPlacement,'below');
+ assert.equal(map.props.fitPadding.left,map.props.fitPadding.right);
  assert.match(JSON.stringify(coordinate),/37.421998/);assert.match(JSON.stringify(coordinate),/-122.084000/);assert.match(JSON.stringify(coordinate),/5/);
  assert.equal(s.h.calls.length,0);s.unmount();
 });
 
 test('Reporter denied GPS does not invent a coordinate',async()=>{
  const s=screen('app/(reporter)/report.tsx');s.h.login();s.render();await s.flush();
+ assert.equal(s.nodes().some(n=>n.type==='RoadGuardMapLibre'),false);
  assert.equal(s.nodes().some(n=>n.props.testID==='reporter-coordinate'),false);assert.equal(s.h.calls.length,0);s.unmount();
 });
 

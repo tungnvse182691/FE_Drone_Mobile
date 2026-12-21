@@ -1,7 +1,7 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {screen}=require('./helpers/roadfe-screen.cjs');
 const malicious='</script><img src=x onerror=alert(1)>\u2028\u2029';
-function map(props={}){const hits=[];const s=screen('src/components/map/RoadGuardMapLibre.tsx',{exportName:'RoadGuardMapLibre',props:{markers:[{id:"x'\"",title:malicious,label:malicious,coordinate:[106,10]}],onMarkerPress:id=>hits.push(id),...props},modules:{'react-native-webview':{WebView:'WebView'}}});s.render();return {s,hits,web:s.nodes().find(n=>n.type==='WebView').props};}
+function map(props={}){const hits=[];const s=screen('src/components/map/RoadGuardMapLibre.tsx',{exportName:'RoadGuardMapLibre',props:{markers:[{id:"x'\"",title:malicious,label:malicious,coordinate:[106,10]}],onMarkerPress:id=>hits.push(id),...props},modules:{'./MapControlsBelow':{MapControlsBelow:'MapControlsBelow'},'react-native-webview':{WebView:'WebView'}}});s.render();return {s,hits,web:s.nodes().find(n=>n.type==='WebView').props};}
 test('HARDEN map hostile text cannot terminate script or create markup',()=>{const {web}=map();assert.ok(!web.source.html.includes(malicious));assert.ok(!web.source.html.includes('setHTML('));assert.ok(!web.source.html.includes('innerHTML'));assert.ok(web.source.html.includes('textContent'));});
 test('HARDEN map bridge accepts only current marker and trusted local document',()=>{const {web,hits}=map();const send=(data,url='about:blank')=>web.onMessage({nativeEvent:{data:JSON.stringify(data),url}});send({type:'MARKER_CLICK',id:'foreign'});send({type:'MARKER_CLICK',id:"x'\""},'https://evil.example');send({type:'MARKER_CLICK',id:"x'\""});assert.deepEqual(hits,["x'\""]);web.onMessage({nativeEvent:{data:'{broken',url:'about:blank'}});});
 test('HARDEN map top level navigation never opens arbitrary external URLs',()=>{const {web}=map();assert.equal(typeof web.onShouldStartLoadWithRequest,'function');for(const url of ['https://evil.example','javascript:alert(1)','file:///secret','https://unpkg.com/'])assert.equal(web.onShouldStartLoadWithRequest({url,isTopFrame:true}),false);assert.equal(web.onShouldStartLoadWithRequest({url:'about:blank',isTopFrame:true}),true);});
@@ -98,4 +98,22 @@ test('MapLibre bridge distinguishes raster tile failures from unrelated source e
  handlers.get('sourcedata')({sourceId:'google-streets',tile});
  handlers.get('idle')();
  assert.deepEqual(messages, ['BASEMAP_FAILED', 'BASEMAP_RECOVERED']);
+});
+
+test('Reporter footer replaces the overlay, controls the map and recovers from WebView errors',()=>{
+ const {s,web}=map({controlsPlacement:'below'});
+ const footer=()=>s.nodes().find(n=>n.type==='MapControlsBelow')?.props;
+ const commands=[];
+ web.ref.current={injectJavaScript:js=>commands.push(js)};
+ assert.equal(s.nodes().some(n=>n.props.accessibilityLabel==='Phóng to'),false);
+ footer().onLayerChange('streets');assert.equal(commands.length,0);
+ footer().onLayerChange('satellite');footer().onRecenter();footer().onZoomOut();footer().onZoomIn();
+ assert.deepEqual(commands.map(js=>js.split(' ')[0]),['window.setLayerType','window.recenter','window.zoomOut','window.zoomIn']);
+ s.render();assert.equal(footer().layer,'satellite');
+ web.onMessage({nativeEvent:{data:JSON.stringify({type:'BASEMAP_FAILED'}),url:'about:blank'}});s.render();
+ footer().basemapError.onRetry();s.render();assert.equal(footer().basemapError,undefined);
+ web.onError();s.render();assert.equal(footer(),undefined);
+ s.nodes().find(n=>n.props.accessibilityLabel==='Thử tải lại bản đồ').props.onPress();s.render();assert.ok(footer());
+ const original=map().s.nodes();assert.ok(original.some(n=>n.props.accessibilityLabel==='Phóng to'));
+ assert.equal(original.some(n=>n.type==='MapControlsBelow'),false);
 });

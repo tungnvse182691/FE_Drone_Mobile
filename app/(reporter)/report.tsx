@@ -1,4 +1,5 @@
 import { ReporterHeader } from '../../src/components/ReporterHeader';
+import { RoadGuardMapLibre } from '../../src/components/map/RoadGuardMapLibre';
 import { reportDescriptionError, reporterCaptureError, REPORTER_CAPTURE_POLICY, REPORTER_MAX_PHOTOS } from '../../src/api/reporterValidation';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -95,7 +96,24 @@ export default function ReporterReportScreen() {
   const pendingDraft = useReporterStore(state => state.pendingDraft);
   const draftLocked = Boolean(pendingDraft?.submitRequested || pendingDraft?.request || pendingDraft?.photos.some(photo => photo.itemId));
   const scope = useReporterDraftScope();
-  const primarySelected = photos.some(uri => photoMeta.current.get(uri)?.captureRole === 'PRIMARY');
+  const primaryPhoto = photos.map(uri => photoMeta.current.get(uri)).find(photo => photo?.captureRole === 'PRIMARY');
+  const primarySelected = !!primaryPhoto;
+  const location = primaryPhoto?.locationSource === 'CAPTURE' ? primaryPhoto.photoLocation : null;
+  const locationMap = React.useMemo(() => {
+    if (!location || !hasUsableCoordinate(location.latitude, location.longitude)) return null;
+    const center: [number, number] = [location.longitude, location.latitude];
+    return (
+      <View testID="reporter-location-map">
+        <RoadGuardMapLibre
+          center={center} zoom={16} interactive controlsPlacement="below"
+          markers={[{ id: 'reporter-primary-point', title: 'Vị trí ảnh chính', coordinate: center, type: 'defect' }]}
+          fitPadding={{ top: 24, bottom: 24, left: 24, right: 24 }}
+          style={styles.locationMap}
+          offlineBannerText="Chưa tải được bản đồ. Tọa độ ảnh chính vẫn được giữ."
+        />
+      </View>
+    );
+  }, [location]);
   const shutterLocation = useReporterPhotoLocation(cameraOpen && !!permission?.granted && !primarySelected,
     `${scope.key}:${cameraGeneration.current}`, scope.capture);
   const [dataScope, setDataScope] = useState('');
@@ -355,10 +373,10 @@ export default function ReporterReportScreen() {
         >
           <View testID="reporter-location-section" style={[styles.formSection, styles.gpsCard]}>
             <Text style={[typography.labelLg, styles.label]}>Vị trí (không bắt buộc) · ảnh chính</Text>
-            <View style={styles.gpsRow}>
+            {locationMap ?? <View style={styles.gpsRow}>
               <MaterialIcons name={coords ? 'my-location' : 'location-off'} size={20} color={colors.secondary} />
               <Text style={[typography.caption, styles.gpsText]}>{gpsLoading ? 'Đang lấy vị trí…' : coords ? 'Vị trí ảnh chính' : gpsStatus}</Text>
-            </View>
+            </View>}
             {coords ? <Text testID="reporter-coordinate" style={[typography.caption, styles.fieldHint]}>{coords.latitude.toFixed(6)}, {coords.longitude.toFixed(6)}{coords.accuracyMeters !== null ? ` · Sai số khoảng ${Math.round(coords.accuracyMeters)} m` : ' · Chưa có sai số'}</Text> : null}
             {errors.coords ? <Text style={[typography.caption, styles.error]}>{errors.coords}</Text> : null}
           </View>
@@ -572,6 +590,7 @@ const styles = StyleSheet.create({
   gpsCard: {
     gap: spacing.xs,
   },
+  locationMap: { height: 200, minHeight: 200 },
   gpsRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   gpsText: { color: colors.secondary, flex: 1 },
   gpsRetry: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 48, paddingHorizontal: spacing.sm },

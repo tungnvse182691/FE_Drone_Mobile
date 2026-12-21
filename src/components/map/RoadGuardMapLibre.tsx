@@ -1,3 +1,4 @@
+import { MapControlsBelow, type MapLayer } from './MapControlsBelow';
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { View, StyleSheet, Text, Pressable, StyleProp, ViewStyle } from 'react-native';
 import { WebView } from 'react-native-webview';
@@ -27,6 +28,7 @@ export interface RoadGuardMapProps {
   style?: StyleProp<ViewStyle>;
   interactive?: boolean;
   offlineBannerText?: string;
+  controlsPlacement?: 'overlay' | 'below';
   controlsTopOffset?: number;
   controlsBottomOffset?: number;
   fitPadding?: { top?: number; bottom?: number; left?: number; right?: number };
@@ -43,13 +45,14 @@ export function RoadGuardMapLibre({
   style,
   interactive = true,
   offlineBannerText = 'Chưa thể mở bản đồ. Hãy thử tải lại.',
+  controlsPlacement = 'overlay',
   controlsTopOffset = spacing.sm,
   controlsBottomOffset = 0,
   fitPadding,
   appearance = 'default',
 }: RoadGuardMapProps) {
   const webViewRef = useRef<WebView>(null);
-  const [layerType, setLayerType] = useState<'streets' | 'satellite'>('streets');
+  const [layerType, setLayerType] = useState<MapLayer>('streets');
   const [loadError, setLoadError] = useState(false);
   const [basemapFailed, setBasemapFailed] = useState(false);
   const [reloadRevision, setReloadRevision] = useState(0);
@@ -60,10 +63,17 @@ export function RoadGuardMapLibre({
     setBasemapFailed(false);
     setReloadRevision(revision => revision + 1);
   };
-  const compactToolbar = interactive && controlsBottomOffset > 0 && containerHeight > 0 &&
+  const below = interactive && controlsPlacement === 'below';
+  const changeLayer = (next: MapLayer) => {
+    if (next === layerType) return;
+    setLayerType(next);
+    setBasemapFailed(false);
+    webViewRef.current?.injectJavaScript(`window.setLayerType && window.setLayerType('${next}'); true;`);
+  };
+  const compactToolbar = !below && interactive && controlsBottomOffset > 0 && containerHeight > 0 &&
     (containerHeight - controlsTopOffset - controlsBottomOffset - spacing.sm) < (appearance === 'crew' ? 316 : 256);
   const effectivePadding = useMemo(() => {
-    const defaultRight = interactive && appearance === 'crew'
+    const defaultRight = below ? spacing.md : interactive && appearance === 'crew'
       ? Math.max(60, (toolbarSize.width || (compactToolbar ? 108 : 56)) + 36)
       : 60;
     return {
@@ -72,7 +82,7 @@ export function RoadGuardMapLibre({
       left: Math.max(0, Math.round(fitPadding?.left ?? 60)),
       right: Math.max(0, Math.round(fitPadding?.right != null ? Math.max(fitPadding.right, defaultRight) : defaultRight)),
     };
-  }, [fitPadding?.top, fitPadding?.bottom, fitPadding?.left, fitPadding?.right, interactive, appearance, toolbarSize.width, compactToolbar]);
+  }, [fitPadding?.top, fitPadding?.bottom, fitPadding?.left, fitPadding?.right, interactive, appearance, toolbarSize.width, compactToolbar, below]);
   const initialPaddingRef = useRef(effectivePadding);
   useEffect(() => {
     const p = effectivePadding;
@@ -428,10 +438,15 @@ export function RoadGuardMapLibre({
     <View style={styles.offlineContainer} accessibilityLabel="Bản đồ chưa khả dụng">
       <MaterialIcons name="cloud-off" size={24} color={colors.neutral} />
       <Text style={typography.labelSm}>{offlineBannerText}</Text>
+      {below ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Thử tải lại bản đồ" onPress={reloadMap} style={styles.retry}>
+          <Text style={typography.labelLg}>Thử lại</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 
-  return (
+  const viewport = (
     <View
       style={[styles.container, style]}
       onLayout={event => {
@@ -466,7 +481,7 @@ export function RoadGuardMapLibre({
         renderOfflineFallback()
       )}
 
-      {basemapFailed && !loadError ? (
+      {basemapFailed && !loadError && !below ? (
         <View pointerEvents="none" style={[styles.offlineBanner, interactive && styles.bannerWithControls, { top: controlsTopOffset }]}>
           <MaterialIcons name="cloud-off" size={18} color={colors.primaryDark} accessible={false} />
           <Text accessibilityLiveRegion="polite" style={styles.offlineBannerText}>
@@ -476,7 +491,7 @@ export function RoadGuardMapLibre({
       ) : null}
 
       {/* Overlay Map Controls Toolbar */}
-      {interactive && (
+      {interactive && !below && (
         <View
           onLayout={event => {
             const w = Math.round(event.nativeEvent.layout.width);
@@ -490,12 +505,7 @@ export function RoadGuardMapLibre({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Chuyển lớp bản đồ vệ tinh"
-              onPress={() => {
-                const next = layerType === 'streets' ? 'satellite' : 'streets';
-                setLayerType(next);
-                setBasemapFailed(false);
-                webViewRef.current?.injectJavaScript(`window.setLayerType && window.setLayerType('${next}'); true;`);
-              }}
+              onPress={() => changeLayer(layerType === 'streets' ? 'satellite' : 'streets')}
               style={({ pressed }) => [styles.controlBtn, (appearance === 'crew' || appearance === 'operator') && styles.crewControl, pressed && styles.pressed]}
             >
               <MaterialIcons
@@ -576,9 +586,22 @@ export function RoadGuardMapLibre({
       </View>
     </View>
   );
+  if (!below || loadError) return viewport;
+  return (
+    <View>
+      {viewport}
+      <MapControlsBelow layer={layerType} onLayerChange={changeLayer}
+        onRecenter={() => webViewRef.current?.injectJavaScript('window.recenter && window.recenter(); true;')}
+        onZoomOut={() => webViewRef.current?.injectJavaScript('window.zoomOut && window.zoomOut(); true;')}
+        onZoomIn={() => webViewRef.current?.injectJavaScript('window.zoomIn && window.zoomIn(); true;')}
+        basemapError={basemapFailed ? { message: offlineBannerText, onRetry: reloadMap } : undefined}
+      />
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
+  retry: { minHeight: 48, justifyContent: 'center', paddingHorizontal: spacing.md },
   container: {
     backgroundColor: colors.surfaceAlt,
     borderRadius: radius.lg,
