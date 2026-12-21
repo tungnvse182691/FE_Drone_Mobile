@@ -12,6 +12,7 @@ interface ButtonProps {
   loading?: boolean;
   title: string;
   icon?: ReactNode;
+  children?: ReactNode;
   style?: StyleProp<ViewStyle>;
   textStyle?: StyleProp<TextStyle>;
   pressedStyle?: StyleProp<ViewStyle>;
@@ -28,7 +29,8 @@ const baseButtonStyle = {
   minHeight: 48,
 };
 
-export function Button({ appearance = 'default', variant, onPress, disabled, loading = false, title, icon, style, textStyle, pressedStyle, disabledStyle, disabledTextStyle }: ButtonProps) {
+export function Button({ appearance = 'default', variant, onPress, disabled, loading = false, title, icon, children, style, textStyle, pressedStyle, disabledStyle, disabledTextStyle }: ButtonProps) {
+  const hasContent = Array.isArray(children) ? children.length > 0 : children != null;
   const explicitlyDisabled = !!disabled;
   const isDisabled = explicitlyDisabled || !!loading;
 
@@ -53,7 +55,7 @@ export function Button({ appearance = 'default', variant, onPress, disabled, loa
         pressed && !isDisabled && pressedStyle,
       ]}
     >
-      <View style={styles.content}>
+      {hasContent && !loading ? children : <View style={styles.content}>
         {icon ? <View style={styles.icon}>{icon}</View> : null}
         <Text
           style={[
@@ -72,7 +74,7 @@ export function Button({ appearance = 'default', variant, onPress, disabled, loa
           {title}
         </Text>
         {loading ? <ActivityIndicator size="small" color={appearance === 'warm' ? (variant === 'primary' ? warmColors.onPrimary : warmColors.accentText) : (variant === 'primary' ? colors.neutral : colors.secondary)} /> : null}
-      </View>
+      </View>}
     </Pressable>
   );
 }

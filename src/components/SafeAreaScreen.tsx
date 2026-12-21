@@ -8,6 +8,7 @@ interface SafeAreaScreenProps {
   children: ReactNode;
   scroll?: boolean;
   header?: ReactNode;
+  footer?: ReactNode;
   keyboardAware?: boolean;
   scrollRef?: React.Ref<ScrollViewInstance>;
   onScrollLayout?: (event: LayoutChangeEvent) => void;
@@ -22,7 +23,7 @@ export function ProviderInsetScreens({ children }: { children: ReactNode }) {
   return <ProviderInsetsContext.Provider value={true}>{children}</ProviderInsetsContext.Provider>;
 }
 
-export function SafeAreaScreen({ children, scroll, header, keyboardAware = false, scrollRef, onScrollLayout, appearance = 'default', contentContainerStyle }: SafeAreaScreenProps) {
+export function SafeAreaScreen({ children, scroll, header, footer, keyboardAware = false, scrollRef, onScrollLayout, appearance = 'default', contentContainerStyle }: SafeAreaScreenProps) {
   const providerInsets = React.useContext(ProviderInsetsContext);
   const insets = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
@@ -58,6 +59,7 @@ export function SafeAreaScreen({ children, scroll, header, keyboardAware = false
       ) : (
         <View style={[styles.content, crewLayout?.compact && { padding: crewLayout.inset }, (appearance === 'reporter' || appearance === 'crew' || appearance === 'operator') && { backgroundColor: warmColors.background }, contentContainerStyle]}>{children}</View>
       )}
+      {footer}
     </Container>
   );
   // ScrollView keyboard insets are iOS-only. Android full-screen modals can

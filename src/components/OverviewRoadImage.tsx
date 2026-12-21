@@ -25,7 +25,7 @@ const styles = StyleSheet.create({
 });
 
 export const homeOverviewStyles = StyleSheet.create({
-  card: { padding: 0, borderRadius: 22, overflow: 'hidden' },
+  card: { padding: 0, borderBottomLeftRadius: 22, borderBottomRightRadius: 22, overflow: 'hidden' },
   body: { backgroundColor: reporterTerrain.header, padding: spacing.sm },
   heading: { paddingTop: spacing.sm, paddingHorizontal: spacing.sm, paddingBottom: 24, gap: spacing.xs },
   title: { ...warmTypography.headlineLg, color: reporterTerrain.onHeader },

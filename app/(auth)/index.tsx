@@ -180,7 +180,7 @@ export default function LoginScreen() {
               label="Email hoặc Số điện thoại"
               value={phoneOrEmail}
               onChangeText={(text) => {
-                setPhoneOrEmail(text);
+                setPhoneOrEmail(text.replace(/[\r\n\u2028\u2029]/g, ''));
                 if (error) setError(null);
               }}
               placeholder="Email hoặc SĐT"

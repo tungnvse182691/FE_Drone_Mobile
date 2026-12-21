@@ -64,9 +64,28 @@ export function AppHeader({ children, title, subtitle, showBack = false, showPro
     );
   };
 
-  if (crew || operatorCompact) return (
-    <ImageBackground source={(variant === 'crewHero' || variant === 'operatorHero') ? undefined : require('../../assets/reporter/terrain-header.png')} resizeMode="cover"
-      style={[styles.crewBackground, (variant === 'crewHero' || variant === 'operatorHero') && styles.crewHeroBackground]}>
+  if (crew) return (
+    <View style={styles.crewBar}>
+      {showBack ? <Pressable accessibilityRole="button" accessibilityLabel="Quay lại" onPress={handleBack} style={styles.crewAction}>
+        <MaterialIcons name="arrow-back" size={22} color={reporterTerrain.onHeader} />
+      </Pressable> : <View style={[styles.crewLogoBacking, { width: 40, height: 40 }]}>
+        <Image source={require('../../assets/logo_hoanghai_icon.png')} style={styles.crewLogo} resizeMode="contain" accessibilityLabel="Logo Bê tông Hoàng Hải" />
+      </View>}
+      <View style={styles.crewHeading}>
+        <Text accessibilityRole="header" style={styles.crewScreenTitle}>{subtitle}</Text>
+        {variant === 'crewHero' && title ? (
+          <Text numberOfLines={1} ellipsizeMode="tail" accessibilityLabel={title} style={[warmTypography.bodyMd, styles.crewGreeting]}>{title}</Text>
+        ) : null}
+      </View>
+      {onNotifications && <Pressable accessibilityRole="button" accessibilityLabel="Thông báo" onPress={onNotifications} style={styles.crewAction}>
+        <MaterialIcons name="notifications-none" size={23} color={reporterTerrain.onHeader} />
+      </Pressable>}
+    </View>
+  );
+
+  if (operatorCompact) return (
+    <ImageBackground source={(variant === 'operatorHero') ? undefined : require('../../assets/reporter/terrain-header.png')} resizeMode="cover"
+      style={[styles.crewBackground, (variant === 'operatorHero') && styles.crewHeroBackground]}>
       <View style={[styles.container, styles.crewContainer, narrowCrew && styles.narrowCrewContainer, surveyActions ? styles.surveyHeader : null, stackedHeader && styles.stackedContainer]}>
         <View style={[styles.brandGroup, styles.compactBrandGroup, stackedHeader && styles.stackedBrand]}>
           {showBack ? <Pressable onPress={handleBack} accessibilityRole="button" accessibilityLabel="Quay lại"
@@ -149,6 +168,10 @@ const styles = StyleSheet.create({
   crewContainer: { backgroundColor: 'transparent', borderBottomWidth: 0, paddingVertical: spacing.md, minHeight: 88 },
   narrowCrewContainer: { paddingHorizontal: crewCompact.inset, paddingVertical: spacing.sm, minHeight: 72 },
   narrowCrewLogo: { width: crewCompact.logo, height: crewCompact.logo },
+  crewBar: { minHeight: 64, paddingVertical: 8, paddingLeft: 16, paddingRight: 10, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: reporterTerrain.header },
+  crewHeading: { flex: 1, minWidth: 0 },
+  crewGreeting: { color: reporterTerrain.onHeaderMuted },
+  crewScreenTitle: { ...warmTypography.titleLg, fontSize: 20, lineHeight: 26, color: reporterTerrain.onHeader, fontFamily: 'Roboto-Bold' },
   crewLogoBacking: { width: 44, height: 44, padding: 3, borderRadius: radius.lg, backgroundColor: warmColors.shell, flexShrink: 0 },
   crewLogo: { width: '100%', height: '100%' },
   crewBrand: { color: reporterTerrain.onHeader },
