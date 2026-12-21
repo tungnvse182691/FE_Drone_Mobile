@@ -352,6 +352,13 @@ export async function orchestrateDroneUpload(plan: DroneUploadPlan, transport: D
         const concurrency = dev && plan.file.purpose === 'SURVEY_VIDEO' && readPartRange.supportsParallelReads
           ? workerFlag === '3' ? 3 : workerFlag === '1' ? 1 : 2
           : 1;
+        // A short tail can yield a durable receipt while the first full part is
+        // still in flight. Change dispatch only, never ranges or completion order.
+        const tail = missing[missing.length - 1];
+        if (concurrency > 1 && missing.length > concurrency && tail.sizeBytes < partSize / 2) {
+          missing.pop();
+          missing.splice(1, 0, tail);
+        }
         const baselineBytes = acknowledgedBytes;
         const startedAt = uploadClock();
         let cursor = 0, inFlightPuts = 0, peakInFlightPuts = 0, putFailures = 0, automaticPutRetries = 0;

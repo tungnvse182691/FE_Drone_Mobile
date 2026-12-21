@@ -1,3 +1,4 @@
+import { localOperatorVideo } from './operatorVideoLocal';
 import * as FileSystem from 'expo-file-system/legacy';
 import { randomUUID } from 'expo-crypto';
 import { fetch } from 'expo/fetch';
@@ -11,6 +12,7 @@ export type OperatorVideoLease = {
   videoUri: string;
   file: OperatorVideoSource;
   isPreview?: true;
+  isLocal?: true;
   /** In-memory only. The source is the configured API, never a public object URL. */
   streamHeaders?: Record<string, string>;
   /** Stop and detach the native source synchronously, before cache deletion. */
@@ -77,9 +79,24 @@ async function verifyProbeByte(response: Awaited<ReturnType<typeof fetch>>) {
   } finally { reader.releaseLock(); }
 }
 
+function playbackLease(source: Omit<OperatorVideoLease, 'attachPlayer' | 'dispose'>): OperatorVideoLease {
+  let detachPlayer: (() => void) | undefined, disposed = false;
+  const lease: OperatorVideoLease = {
+    ...source,
+    attachPlayer(detach) {
+      if (disposed || detachPlayer) throw Error('operator_video_lease_unavailable');
+      const stop = () => { if (detachPlayer === stop) { detachPlayer = undefined; detach(); } };
+      detachPlayer = stop;
+      return stop;
+    },
+    async dispose() { disposed = true; detachPlayer?.(); },
+  };
+  return lease;
+}
+
 /** Verify the deployed endpoint and exact authorized MP4 before handing it to the native player. */
 export async function openOperatorVideo(scope: string, taskId: string, projectId: string, datasetId: string, fileId: string,
-  signal: AbortSignal, onProgress: (percent: number | null) => void, original = false): Promise<OperatorVideoLease> {
+  signal: AbortSignal, onProgress: (percent: number | null) => void, original = false, skipLocal = false): Promise<OperatorVideoLease> {
   const guard = operatorVideoGuard(scope);
   const controller = new AbortController();
   const cancel = () => controller.abort();
@@ -110,18 +127,7 @@ export async function openOperatorVideo(scope: string, taskId: string, projectId
           preview && response.headers.get('etag') !== preview.etag) throw Error('operator_video_range_invalid');
       await verifyProbeByte(response);
       check();
-      let detachPlayer: (() => void) | undefined, disposed = false;
-      const lease: OperatorVideoLease = {
-        file, isPreview: preview ? true : undefined, videoUri: source.uri, streamHeaders: source.headers,
-        attachPlayer(detach) {
-          if (disposed || detachPlayer) throw Error('operator_video_lease_unavailable');
-          const stop = () => { if (detachPlayer === stop) { detachPlayer = undefined; detach(); } };
-          detachPlayer = stop;
-          return stop;
-        },
-        async dispose() { disposed = true; detachPlayer?.(); },
-      };
-      return lease;
+      return playbackLease({ file, isPreview: preview ? true : undefined, videoUri: source.uri, streamHeaders: source.headers });
     } finally {
       clearTimeout(timer);
       controller.signal.removeEventListener('abort', cancelProbe);
@@ -133,6 +139,11 @@ export async function openOperatorVideo(scope: string, taskId: string, projectId
     const detail = await readOperatorVideos(scope, taskId, projectId, datasetId, controller.signal); check();
     const file = detail.videos.find(source => source.fileId === fileId);
     if (!file) throw Error('operator_video_source_mismatch');
+    if (!skipLocal) {
+      const uri = await localOperatorVideo(taskId, projectId, file, controller.signal, check);
+      check();
+      if (uri) return playbackLease({ file, videoUri: uri, isLocal: true });
+    }
     if (!original) {
       const preview = await readVideoPreview(file, controller.signal); check();
       if (preview) {

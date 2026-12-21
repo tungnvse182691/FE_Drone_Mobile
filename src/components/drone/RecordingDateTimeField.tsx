@@ -18,8 +18,8 @@ export function formatRecordingLocalTime(date: Date) {
 }
 
 /** Local wall-clock time, matching the existing upload draft and submit contract. */
-export function RecordingDateTimeField({value,onChangeText,disabled=false,error,subject='ghi hình'}: {
-  value: string; onChangeText: (value: string) => void; disabled?: boolean; error?: string | null; subject?: string;
+export function RecordingDateTimeField({value,onChangeText,disabled=false,error,subject='ghi hình',dateRequest}: {
+  value: string; onChangeText: (value: string) => void; disabled?: boolean; error?: string | null; subject?: string; dateRequest?: number;
 }) {
   const insets = useSafeAreaInsets();
   const [mode,setMode] = useState<'date'|'time'|null>(null);
@@ -31,6 +31,17 @@ export function RecordingDateTimeField({value,onChangeText,disabled=false,error,
   useEffect(()=>{ if (disabled) setMode(null); },[disabled]);
   const current = parse(value);
   const open = (next: 'date'|'time') => { if (!disabled) {setTemp(current??new Date());setMode(next);} };
+  // A new request from the upload footer opens this same native control.
+  // Do not replay an old request when a restored draft remounts the field.
+  const handledRequest = useRef(dateRequest);
+  useEffect(()=>{
+    if (handledRequest.current === dateRequest) return;
+    handledRequest.current = dateRequest;
+    if (dateRequest && !disabled && Platform.OS !== 'web') {
+      setTemp(parse(value) ?? new Date());
+      setMode('date');
+    }
+  },[dateRequest,disabled,value]);
   const merge = (date: Date) => {
     const next = new Date(temp);
     if(mode==='date')next.setFullYear(date.getFullYear(),date.getMonth(),date.getDate());
@@ -58,7 +69,7 @@ export function RecordingDateTimeField({value,onChangeText,disabled=false,error,
     }):<View style={styles.fields}>
       {(['date','time'] as const).map(kind=><Pressable key={kind} testID={`recording-${kind}`} accessibilityRole="button"
         accessibilityLabel={kind==='date'?`Chọn ngày ${subject}`:`Chọn giờ ${subject}`} accessibilityState={{disabled}}
-        disabled={disabled} onPress={()=>open(kind)} style={[styles.field,error&&styles.invalid,disabled&&styles.disabled]}>
+        disabled={disabled} onPress={()=>open(kind)} style={[styles.field,dateRequest!==undefined&&styles.uploadField,error&&styles.invalid,disabled&&styles.disabled]}>
         <MaterialIcons name={kind==='date'?'calendar-today':'access-time'} size={22} color={colors.secondary}/>
         <View style={styles.copy}><Text style={styles.label}>{kind==='date'?'Ngày':'Giờ'}</Text>
           <Text style={styles.value}>{current ? kind==='date'?`${pad(current.getDate())}/${pad(current.getMonth()+1)}/${current.getFullYear()}`:`${pad(current.getHours())}:${pad(current.getMinutes())}` : kind==='date'?'Chọn ngày':'Chọn giờ'}</Text></View>
@@ -89,6 +100,7 @@ const styles=StyleSheet.create({
   errorRow:{flexDirection:'row',alignItems:'flex-start',gap:8},
   errorText:{...typography.bodyMd,flex:1,color:colors.error},
   field:{flex:1,minWidth:130,minHeight:76,flexDirection:'row',alignItems:'center',gap:10,padding:12,borderWidth:1,borderColor:colors.border,borderRadius:12,backgroundColor:colors.surfaceAlt},
+  uploadField:{minHeight:62,paddingVertical:8,gap:8},
   copy:{flex:1,gap:4},label:{...typography.bodyMd,color:colors.secondary},value:{...typography.titleMd,color:colors.neutral},disabled:{opacity:0.5},
   overlay:{flex:1,backgroundColor:'rgba(0,0,0,0.4)',justifyContent:'flex-end'},
   sheet:{maxHeight:'100%',backgroundColor:colors.surface,borderTopLeftRadius:20,borderTopRightRadius:20,overflow:'hidden'},

@@ -1,8 +1,9 @@
+import { StepReview } from '../../src/components/StepReview';
 import { operatorTaskDisplayCode } from '../../src/api/operator-task-view';
 import { useOperatorReadScope } from '../../src/hooks/useOperatorReadScope';
 import React, { useEffect, useRef, useState } from 'react';
 
-import { ImageBackground, ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, ScrollView, ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { MaterialIcons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
@@ -43,9 +44,9 @@ export default function DroneUploadScreen() {
   const params = useLocalSearchParams<{ code?: string; taskId?: string; projectId?: string }>();
   const scope = useOperatorReadScope(params.taskId ?? '');
 
-  const [uploadProgress, setUploadProgress] = useState(0);
   const [transferPhase, setTransferPhase] = useState<'UPLOAD' | 'VERIFY' | null>(null);
   const [rateSample, setRateSample] = useState<UploadRateSample | null>(null);
+  const uploadProgress = rateSample ? Math.floor(rateSample.sentBytes * 100 / rateSample.totalBytes) : 0;
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -87,6 +88,10 @@ export default function DroneUploadScreen() {
   const [received, setReceived] = useState(false);
   const [verifiedFiles, setVerifiedFiles] = useState<string[]>([]);
   const [savedFiles, setSavedFiles] = useState<(DroneLocalFile & {availability: string})[]>([]);
+  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const dateOffset = useRef(0);
+  const [dateRequest, setDateRequest] = useState(0);
+  const [droneExpanded, setDroneExpanded] = useState(false);
   const [filesExpanded, setFilesExpanded] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
   const [eligibleDrones, setEligibleDrones] = useState<EligibleDroneDto[]>([]);
@@ -246,7 +251,7 @@ export default function DroneUploadScreen() {
     }
     try {
       await journal.save({ droneId: drone.id, serialNo: drone.serialNo });
-      if (isCurrent()) setSelectedDrone(drone.id);
+      if (isCurrent()) { setSelectedDrone(drone.id); setDroneExpanded(false); }
     } catch (error) {
       if (isCurrent()) setEligibleError((error as Error).message === 'drone_selection_session_changed'
         ? 'Phiên Operator đã thay đổi. Hãy tải lại nhiệm vụ.'
@@ -349,10 +354,11 @@ export default function DroneUploadScreen() {
     finally { draft?.close(); savingDraft.current = false; }
   };
   useEffect(() => {
+    setDroneExpanded(false);
     setPreviewScope(scope.key);
     setVideoFile(null); setRecordedAt(''); legacyDraft.current={telemetryKey:null,timeOffset:''}; setJournalReady(false); setPendingDataset(null); setReceived(false); setVerifiedFiles([]); setTransferMessage(null); setTransferPhase(null);
     void readDatasetIntent();
-    setUploadProgress(0); setSubmitError(null);
+    setSubmitError(null);
     setSavedFiles([]); setFileError(null);
     setPreparation(picking.current ? {stage:'WAIT'} : null);
     setDraftMessage(null); void restoreDraft();
@@ -478,15 +484,15 @@ export default function DroneUploadScreen() {
       } finally { draft.close(); }
       if (videoFile.taskId !== params.taskId || videoFile.kind !== 'VIDEO') throw Error('drone_file_task_invalid');
       const showVerification = () => {
-        guard();setRateSample(null);setTransferPhase('VERIFY');setUploadProgress(100);
+        guard();setRateSample(null);setTransferPhase('VERIFY');
         setTransferMessage('Đã tải video · Đang chờ máy chủ xác minh');
       };
       const showUpload = () => {
-        setTransferPhase('UPLOAD');setTransferMessage('Đang tải video…');
+        setTransferPhase('UPLOAD');setTransferMessage('Đang kết nối kho lưu trữ…');
       };
       if (retainedVerification || selectedUpload?.status === 'VERIFY_PENDING') showVerification();
       else {
-        setRateSample(null);setUploadProgress(0);
+        setRateSample(null);
       }
       const upload = await orchestrateDroneUpload({
         taskId:params.taskId,projectId:videoFile.projectId,targetId:params.taskId,
@@ -498,14 +504,14 @@ export default function DroneUploadScreen() {
         timing:{},
         onVerificationPending:showVerification,onProgress:(sent,total)=>{
           if(isCurrent()&&mounted.current&&!controller.signal.aborted){
-            showUpload();setUploadProgress(Math.floor(sent*100/total));
+            showUpload();
             const now=uploadRateNow();setRateSample(previous=>uploadRateSample(previous,sent,total,now));
           }
         },
       });
       guard();
       const videoId = upload.fileId!;
-      setVerifiedFiles(previous=>[...new Set([...previous,videoFile.key])]);setUploadProgress(100);setTransferPhase(null);setTransferMessage('Máy chủ đã xác minh video');
+      setVerifiedFiles(previous=>[...new Set([...previous,videoFile.key])]);setTransferPhase(null);setTransferMessage('Máy chủ đã xác minh video');
       const current=await getOperatorSurveyTaskDetailReal(params.taskId,undefined,{requireFreshEtag:true});guard();
       if(current.data.id!==params.taskId||current.data.operatorId!==useAuthStore.getState().user?.id||
           !['ACCEPTED','IN_PROGRESS'].includes(current.data.status)||current.data.projectId!==videoFile.projectId||
@@ -519,7 +525,7 @@ export default function DroneUploadScreen() {
       const result=await submitDroneDataset(plan);guard();setPendingDataset(result);await confirmDataset(result,isCurrent);
     } catch(error) {if(isCurrent()&&mounted.current){
       if((error as Error).message==='drone_upload_verify_pending') {
-        setSubmitError(null);setTransferPhase('VERIFY');setUploadProgress(100);setTransferMessage(verificationMessage);
+        setSubmitError(null);setTransferPhase('VERIFY');setTransferMessage(verificationMessage);
       } else {setSubmitError(submitFailure(error));setTransferMessage('Tệp và tiến trình đã lưu trên thiết bị.');}
     }}
     finally {
@@ -616,48 +622,76 @@ export default function DroneUploadScreen() {
     : !journalReady ? 'Chưa mở được lịch sử nộp. Hãy mở lại màn này để thử lại; bản nháp vẫn được giữ.'
     : null;
 
-  const videoCard = () => {
-    const file = videoFile;
-    const showPreparation = preparation && (preparation.stage !== 'READY' || !file || (!verifiedFiles.includes(file.key) && !verificationPending));
-    return <Card style={styles.card}>
+  const selectedDrone = eligibleDrones.find(drone => drone.id === selectedDroneId);
+  const showOptions = droneExpanded || !selectedDrone;
+  const inputs = [!!selectedDroneId, !!videoFile?.checksumSha256, !!recordedDate && !recordingTimeNeedsCorrection];
+  const prepared = inputs.filter(Boolean).length;
+  const canGuide = !!params.taskId && !!selectedDroneId && !verificationPending && !pendingDataset && !copying && !draftLoading;
+  const chooseVideo = canGuide && !videoFile?.checksumSha256;
+  const chooseDate = Platform.OS !== 'web' && canGuide && !chooseVideo && !recordedDate;
+  const file = videoFile;
+  const showPreparation = preparation && (preparation.stage !== 'READY' || !file || (!verifiedFiles.includes(file.key) && !verificationPending));
+  const videoCard = () => <>
       <View style={styles.row}>
-        <View style={styles.fileIcon}><MaterialIcons name="videocam" size={24} color={colors.secondary}/></View>
-        <View style={{flex:1,gap:3}}><Text style={styles.heading}>Video MP4</Text><Text style={styles.caption}>Bắt buộc · 4K RGB</Text></View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Chọn video MP4" accessibilityState={{disabled:copying||submitting||draftLoading}} disabled={copying||submitting||draftLoading} onPress={handlePickVideo} android_ripple={{color:operatorAppearance.pressed}} style={styles.chooseFile}>
-          <MaterialIcons name={file?'swap-horiz':'add'} size={20} color={colors.secondary}/><Text style={styles.chooseLabel}>{file?'Đổi tệp':'Chọn tệp'}</Text>
-        </Pressable>
+        <Text style={styles.heading}>Video khảo sát</Text>
+        <Text style={styles.pill}>Video MP4 · 4K RGB</Text>
       </View>
+      <Pressable accessibilityRole="button" accessibilityLabel="Chọn video MP4" accessibilityState={{disabled:copying||submitting||draftLoading}} disabled={copying||submitting||draftLoading} onPress={handlePickVideo} android_ripple={{color:operatorAppearance.pressed}} style={file||showPreparation?styles.chooseFile:styles.dropzone}>
+        <MaterialIcons name={file?'swap-horiz':'video-call'} size={26} color={colors.primary}/>
+        <Text style={styles.chooseLabel}>{file?'Đổi tệp':'Chọn tệp'}{!file?' video MP4':''}</Text>
+        {!file&&!showPreparation?<Text style={styles.caption}>Từ thiết bị</Text>:null}
+      </Pressable>
       {showPreparation?<VideoPreparationStatus state={preparation}/>:null}
       {file&&(!showPreparation||preparation?.stage==='ERROR')?<View style={styles.fileRow}><MaterialIcons name="insert-drive-file" size={22} color={colors.secondary}/><View style={{flex:1,gap:4,minWidth:0}}>
         <Text testID="selected-video" numberOfLines={2} ellipsizeMode="middle" style={typography.bodyMd}>{videoName}</Text>
         <Text style={styles.caption}>{formatVideoBytes(file.size)} · {verifiedFiles.includes(file.key)?'Máy chủ đã xác minh tệp':verificationPending?'Đã tải lên · Chờ máy chủ xác minh':'Đã lưu trên thiết bị'}</Text>
-      </View></View>:!preparation?<Text style={styles.caption}>Chọn video từ thiết bị để bắt đầu.</Text>:null}
-    </Card>;
-  };
-  return <SafeAreaScreen appearance="operator" scroll header={<ImageBackground source={require('../../assets/reporter/terrain-header.png')} style={styles.header}>
-    <Pressable accessibilityRole="button" accessibilityLabel="Quay lại" onPress={handleBack} android_ripple={{color:reporterTerrain.headerPressed}} style={[styles.iconButton,styles.headerBack]}><MaterialIcons name="arrow-back" size={24} color={reporterTerrain.onHeader}/></Pressable>
-    <View style={{flex:1,minWidth:0}}><Text style={[styles.heading,styles.headerTitle]}>Dữ liệu khảo sát</Text><Text style={[styles.caption,styles.headerCaption]}>{params.taskId?`Nhiệm vụ ${operatorTaskDisplayCode(params.taskId)}`:'Chọn nhiệm vụ để tiếp tục'}</Text></View>
-  </ImageBackground>}>
+      </View></View>:null}
+    </>;
+  return <SafeAreaScreen appearance="operator" contentContainerStyle={styles.frame} header={<View style={styles.header}>
+    <Pressable accessibilityRole="button" accessibilityLabel="Quay lại" onPress={handleBack} android_ripple={{color:reporterTerrain.headerPressed}} style={styles.iconButton}><MaterialIcons name="arrow-back" size={24} color={reporterTerrain.onHeader}/></Pressable>
+    <View style={{flex:1,minWidth:0}}><Text style={styles.headerTitle}>Dữ liệu khảo sát</Text><Text style={[styles.caption,styles.headerCaption]}>{params.taskId?`Nhiệm vụ ${operatorTaskDisplayCode(params.taskId)}`:'Chọn nhiệm vụ để tiếp tục'}</Text></View>
+    <Pressable accessibilityRole="button" accessibilityLabel="Hướng dẫn nộp dữ liệu" onPress={()=>Alert.alert('Dữ liệu khảo sát','Chọn máy bay thực hiện nhiệm vụ, video MP4 quay bằng camera RGB 4K và thời gian ghi hình tại nơi quay. Lưu nháp chỉ giữ thông tin trên thiết bị.')} style={styles.iconButton}>
+      <MaterialIcons name="help-outline" size={23} color={reporterTerrain.onHeader}/>
+    </Pressable>
+  </View>}>
+    <ScrollView ref={scroll} style={{flex:1}} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+    {!submitting&&!received&&!datasetLocksDraft?<View style={styles.meter}>
+      <View style={styles.row}>
+        <Text accessibilityLiveRegion="polite" style={[styles.chooseLabel,{flex:1}]}>{prepared} / 3 mục đã đủ</Text>
+        <View style={styles.stage}><MaterialIcons name={prepared===3?'fact-check':'schedule'} size={16} color={colors.accentText}/><Text style={styles.stageLabel}>{prepared===3?'Đã nhập đủ':'Đang chuẩn bị'}</Text></View>
+      </View>
+      <StepReview key={`${scope.key}:${params.taskId}`} done={inputs} current={inputs.indexOf(false)} steps={[
+        {title:'Máy bay khảo sát', detail:selectedDrone?.serialNo || 'Đã chọn máy bay cho nhiệm vụ này.'},
+        {title:'Video khảo sát', detail:file ? `${videoName}\n${formatVideoBytes(file.size)} · ${verifiedFiles.includes(file.key) ? 'Máy chủ đã xác minh tệp' : verificationPending ? 'Chờ máy chủ xác minh' : 'Đã lưu trên thiết bị'}` : videoName},
+        {title:'Thời gian ghi hình', detail:recordedDate?.toLocaleString('vi-VN') ?? ''},
+      ]}/>
+    </View>:null}
     {!submitting&&!received&&!datasetLocksDraft?<>
     {!params.taskId?<Button appearance="warm" title="Chọn nhiệm vụ từ máy chủ" variant="secondary" onPress={()=>router.push('/(drone)/requests')}/>:null}
     <Card style={styles.card}>
       <View style={styles.row}><Text style={styles.heading}>Máy bay</Text>
-        <Pressable accessibilityRole="button" accessibilityLabel="Tải lại máy bay đủ điều kiện" disabled={eligibleLoading||datasetLocksDraft} onPress={()=>void loadEligibleDrones()} android_ripple={{color:operatorAppearance.pressed}} style={styles.iconButton}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Tải lại máy bay đủ điều kiện" disabled={eligibleLoading||datasetLocksDraft} onPress={()=>void loadEligibleDrones()} android_ripple={{color:operatorAppearance.pressed}} style={[styles.iconButton,styles.refresh]}>
           {eligibleLoading?<ActivityIndicator color={colors.secondary}/>:<MaterialIcons name="refresh" size={22} color={colors.secondary}/>}
         </Pressable>
       </View>
       {eligibleError?<Text accessibilityRole="alert" style={styles.error}>{eligibleError}</Text>:null}
       {!eligibleLoading&&!eligibleError&&!eligibleDrones.length?<Text style={styles.caption}>Chưa có máy bay đủ điều kiện.</Text>:null}
+      {selectedDrone?<Pressable accessibilityRole="button" accessibilityLabel={`Máy bay đã chọn ${selectedDrone.serialNo}`} accessibilityState={{expanded:showOptions}} style={[styles.option,styles.selected]} onPress={()=>setDroneExpanded(!droneExpanded)}>
+        <MaterialIcons name="flight" size={22} color={colors.neutral}/><Text style={styles.serial}>{selectedDrone.serialNo}</Text>
+        <MaterialIcons name="check-circle-outline" size={22} color={colors.success}/><MaterialIcons name={showOptions?'expand-less':'expand-more'} size={22} color={colors.neutral}/>
+      </Pressable>:null}
+      {showOptions?<>
       <View accessibilityRole="radiogroup" style={{gap:8}}>{eligibleDrones.map(drone=><Pressable key={drone.id} accessibilityRole="radio" accessibilityLabel={`Máy bay ${drone.serialNo}`} accessibilityState={{checked:selectedDroneId===drone.id}} onPress={()=>void selectDrone(drone)} style={[styles.option,selectedDroneId===drone.id&&styles.selected]}>
         <MaterialIcons name={selectedDroneId===drone.id?'radio-button-checked':'radio-button-unchecked'} size={22} color={colors.secondary}/><Text style={{...typography.bodyMd,flex:1}}>{drone.serialNo}</Text>
       </Pressable>)}</View>
       {eligibleCursor?<Button appearance="warm" style={styles.secondaryAction} title="Tải thêm máy bay" variant="secondary" disabled={eligibleLoading} loading={eligibleLoading} onPress={()=>void loadEligibleDrones(true)}/>:null}
+    </>:null}
     </Card>
-    {videoCard()}
     <Card style={styles.card}>
+      {videoCard()}
       <AnimatedPressable testID="saved-files-toggle" accessibilityRole="button" accessibilityLabel="Tệp đã lưu trên thiết bị" accessibilityState={{expanded:filesExpanded}} onPress={()=>{setFilesExpanded(!filesExpanded);if(!filesExpanded)void refreshFiles();}} android_ripple={{color:operatorAppearance.pressed}} style={styles.savedFilesToggle}>
         <MaterialIcons name="folder-open" size={22} color={colors.secondary}/>
-        <Text style={styles.heading}>Tệp đã lưu ({savedFiles.length})</Text>
+        <Text style={styles.savedTitle}>Tệp đã lưu ({savedFiles.length})</Text>
         <View style={styles.disclosureAction}><Text style={styles.chooseLabel}>{filesExpanded?'Thu gọn':'Mở'}</Text><MaterialIcons name={filesExpanded?'expand-less':'expand-more'} size={22} color={colors.secondary}/></View>
       </AnimatedPressable>
       {filesExpanded?<>
@@ -671,25 +705,51 @@ export default function DroneUploadScreen() {
       {fileError?<Text accessibilityRole="alert" style={styles.error}>{fileError}</Text>:null}
     </Card>
     </>:null}
-    {!submitting&&!received&&(!datasetLocksDraft||warrantyError)?<Card style={styles.card}><Text style={styles.heading}>Thời gian ghi hình</Text>
-      <RecordingDateTimeField key={`${scope.key}:${params.taskId}`} value={recordedAt} error={recordedAtError} disabled={submitting||datasetLocksDraft||draftLoading} onChangeText={v=>{setRecordedAt(v);setDraftMessage(null);setSubmitError(null);}}/>
-      <Text style={styles.caption}>Chọn theo thời điểm quay video · giờ địa phương.</Text>
-      {!datasetLocksDraft?<Button appearance="warm" style={styles.secondaryAction} title="Lưu nháp trên máy" variant="secondary" disabled={submitting||copying||draftLoading||!params.taskId} onPress={()=>void saveDraft()}/>:null}
-      {draftMessage?<Text accessibilityLiveRegion="polite" style={styles.caption}>{draftMessage}</Text>:null}
-    </Card>:null}
+    {!submitting&&!received&&(!datasetLocksDraft||warrantyError)?<View onLayout={event=>{dateOffset.current=event.nativeEvent.layout.y;}}><Card style={styles.card}><Text style={styles.sectionTitle}>Thời gian ghi hình</Text>
+      <RecordingDateTimeField key={`${scope.key}:${params.taskId}`} dateRequest={dateRequest} value={recordedAt} error={recordedAtError} disabled={submitting||datasetLocksDraft||draftLoading} onChangeText={v=>{setRecordedAt(v);setDraftMessage(null);setSubmitError(null);}}/>
+      <Text style={styles.caption}>Giờ địa phương tại nơi quay video.</Text>
+    </Card></View>:null}
     {transferMessage||pendingDataset||verificationPending?<View testID="dataset-transfer-card" accessibilityLiveRegion="polite"><Card style={[styles.card,styles.transferCard,received&&styles.transferComplete]}>
+      {submitting && transferPhase === 'UPLOAD' ? <>
+        <View style={styles.row}>
+          <View style={styles.transferIcon}><MaterialIcons name="videocam" size={24} color={colors.primary}/></View>
+          <View style={styles.transferCopy}>
+            <Text style={styles.sectionTitle} numberOfLines={1} ellipsizeMode="middle">{videoName}</Text>
+            <Text style={styles.caption}>Video khảo sát{videoFile ? ` · ${formatVideoBytes(videoFile.size)}` : ''}</Text>
+          </View>
+        </View>
+        <View style={styles.transferMeter}>
+          <View style={styles.row}>
+            <Text style={styles.heading}>{pausePending ? 'Đang dừng…' : !rateSample ? transferMessage : uploadProgress === 100 ? 'Đang hoàn tất tải lên' : 'Đang tải video lên'}</Text>
+            {rateSample && rateSample.sentBytes > 0 ? <Text style={styles.percentage}>{uploadProgress}%</Text> : <ActivityIndicator size="small" color={colors.primary}/>}
+          </View>
+          {rateSample ? <>
+            <View accessibilityRole="progressbar" accessibilityLabel="Dung lượng đã xác nhận" accessibilityValue={{min:0,max:100,now:uploadProgress}} style={styles.progressTrack}>
+              <View style={[styles.progressFill,{width:`${uploadProgress}%`}]}/>
+            </View>
+            <Text style={styles.caption}>{rateSample.sentBytes ? `Đã xác nhận ${formatVideoBytes(rateSample.sentBytes)} / ${formatVideoBytes(rateSample.totalBytes)}` : 'Đang chờ xác nhận phần đầu tiên'}</Text>
+            {!pausePending && uploadProgress < 100 ? <UploadTransferRate sample={rateSample}/> : null}
+          </> : null}
+        </View>
+        <View style={styles.row}>
+          <MaterialIcons name="info-outline" size={18} color={colors.secondary}/>
+          <Text style={styles.noticeText}>Tiến độ cập nhật theo từng phần. Khi tiếp tục, app sẽ gửi các phần còn thiếu.</Text>
+        </View>
+        <Button appearance="warm" title={pausePending?'Đang dừng…':'Dừng tải lên'} variant="secondary" disabled={pausePending} onPress={handlePauseUpload}/>
+      </> : <>
       <View style={styles.row}>
         <View style={[styles.transferIcon,received&&styles.completeIcon]}><MaterialIcons name={received?'check-circle-outline':'cloud-upload'} size={28} color={received?colors.success:colors.primary}/></View>
         <View style={styles.transferCopy}><Text style={styles.heading}>{datasetAccepted||received?'Đã gửi dữ liệu':verificationPending?'Chờ máy chủ xác minh':cancelling?'Đang xử lý yêu cầu hủy':submitting?'Đang gửi khảo sát':pendingDataset?'Yêu cầu nộp đã lưu':'Cần tiếp tục gửi'}</Text>{videoFile?<Text numberOfLines={1} ellipsizeMode="middle" style={styles.caption}>{videoName}</Text>:null}</View>
       </View>
       <View style={styles.transferStatus}>
-        {submitting&&transferPhase!=='UPLOAD'?<ActivityIndicator size="small" color={colors.primary}/>:null}
+        {submitting?<ActivityIndicator size="small" color={colors.primary}/>:null}
         <Text accessibilityRole={submitError&&transferMessage&&!submitting?'alert':undefined} style={styles.noticeText}>{(transferMessage&&!submitting?submitError:null)??transferMessage??(verificationPending?verificationMessage:datasetAccepted?'Máy chủ đã nhận bộ dữ liệu. Đọc lại kết quả để kiểm tra trạng thái mới nhất.':datasetNeedsReconciliation?'Máy chủ đã từ chối yêu cầu. Kiểm tra lại nhiệm vụ trước khi tiếp tục.':canCorrectWarranty?'Tệp và bản nháp đã lưu. Sửa thời gian ghi hình trước khi nộp lại.':'Đọc lại kết quả để kiểm tra trạng thái mới nhất.')}</Text>
-        {submitting&&transferPhase!==null?<Text style={styles.percentage}>{uploadProgress}%</Text>:null}
+        {submitting && transferPhase === 'VERIFY' ? <Text style={styles.percentage}>100%</Text> : null}
       </View>
-      {submitting&&transferPhase!==null?<View accessibilityRole="progressbar" accessibilityLabel="Tiến trình tải tệp" accessibilityValue={{min:0,max:100,now:uploadProgress}} style={styles.progressTrack}><View style={[styles.progressFill,{width:`${uploadProgress}%`}]}/></View>:null}
-      {submitting&&transferPhase==='UPLOAD'&&!pausePending?<UploadTransferRate sample={rateSample}/>:null}
-      {submitting&&transferPhase==='UPLOAD'?<Button appearance="warm" title={pausePending?'Đang dừng…':'Dừng tải lên'} variant="secondary" disabled={pausePending} onPress={handlePauseUpload}/>:null}
+      {submitting && transferPhase === 'VERIFY' ? <View accessibilityRole="progressbar" accessibilityLabel="Đã tải đủ video" accessibilityValue={{min:0,max:100,now:100}} style={styles.progressTrack}>
+        <View style={[styles.progressFill,{width:'100%'}]}/>
+      </View> : null}
+      </>}
     {pendingDataset&&!submitting?<View style={styles.recoveryActions}>
       {datasetAccepted?<Button appearance="warm" title="Đọc lại kết quả nộp" variant="secondary" onPress={()=>void handleRetainedDataset()}/>:datasetNeedsReplay?<Button appearance="warm" title="Gửi lại đúng yêu cầu đã lưu" variant="secondary" onPress={()=>void handleRetainedDataset(true)}/>:pendingDataset.status==='PREPARED'?<Button appearance="warm" title="Tiếp tục nộp yêu cầu đã lưu" variant="secondary" onPress={()=>void handleRetainedDataset()}/>:datasetNeedsReconciliation?<Button appearance="warm" title="Kiểm tra lại nhiệm vụ" variant="secondary" onPress={()=>void handleDatasetReconciliation()}/>:null}
     </View>:null}
@@ -702,48 +762,59 @@ export default function DroneUploadScreen() {
       {item.status!=='VERIFY_PENDING'||item.cancelRequest?.phase==='UNKNOWN'?<Button appearance="warm" title={item.cancelRequest?.phase==='UNKNOWN'?'Đối soát hủy':'Hủy phiên tải lên'} variant="secondary" onPress={()=>handleCancelUpload(item)}/>:null}
     </Card>):null}
     {!submitting&&!pendingDataset&&!currentUploads.length&&uploadIntents.some(item=>item.status==='FAILED'&&item.cancelRequest?.phase==='CONFIRMED'&&item.error?.code==='upload_cancelled')?<Text style={styles.caption}>Phiên trước đã hủy. Có thể dùng lại video đã lưu để tải lên.</Text>:null}
-    {!submitting?<>
-    {!datasetLocksDraft?<>
-      {submitRequirement?<View testID="dataset-submit-requirement" accessibilityLiveRegion="polite" style={styles.notice}><MaterialIcons name="info-outline" size={20} color={colors.secondary}/><Text style={styles.noticeText}>{submitRequirement}</Text></View>:null}
-      <Button appearance="warm" title={verificationPending?'Kiểm tra và tiếp tục nộp':'Nộp bộ dữ liệu 4K RGB'} variant="primary" style={styles.primaryAction} disabled={submitRequirement!==null} onPress={()=>void handleStartSubmitDataset()}/>
-    </>:null}
-    {submitError&&!transferMessage?<Text accessibilityRole="alert" style={styles.error}>{submitError}</Text>:null}
-    </>:null}
+    {!submitting&&submitError&&!transferMessage?<Text accessibilityRole="alert" style={styles.error}>{submitError}</Text>:null}
+    </ScrollView>
+    {!submitting&&!received&&!datasetLocksDraft?<View style={styles.footer}>
+      {draftMessage?<Text accessibilityLiveRegion="polite" style={styles.caption}>{draftMessage}</Text>:null}
+      {submitRequirement&&!chooseVideo&&!chooseDate?<View testID="dataset-submit-requirement" accessibilityLiveRegion="polite" style={styles.notice}><MaterialIcons name="info-outline" size={20} color={colors.secondary}/><Text style={styles.noticeText}>{submitRequirement}</Text></View>:null}
+      <View style={styles.actions}>
+        <Button appearance="warm" icon={<MaterialIcons name="save" size={19} color={colors.accentText}/>} style={styles.draftAction} title="Lưu nháp" variant="text" disabled={submitting||copying||draftLoading||!params.taskId} onPress={()=>void saveDraft()}/>
+        {chooseVideo?<Button appearance="warm" title="Chọn video MP4" icon={<MaterialIcons name="video-call" size={22} color={colors.onPrimary}/>} variant="primary" style={styles.primaryAction} onPress={handlePickVideo}/>
+        :chooseDate?<Button appearance="warm" title="Chọn ngày quay" variant="primary" style={styles.primaryAction} onPress={()=>{scroll.current?.scrollTo({y:Math.max(0,dateOffset.current-10),animated:true});setDateRequest(n=>n+1);}}/>
+        :<Button appearance="warm" title={verificationPending?'Kiểm tra và tiếp tục nộp':'Nộp bộ dữ liệu 4K RGB'} variant="primary" style={styles.primaryAction} disabled={submitRequirement!==null} onPress={()=>void handleStartSubmitDataset()}/>}
+      </View>
+    </View>:null}
   </SafeAreaScreen>;
 }
 const styles=StyleSheet.create({
-  input:{...typography.bodyMd,borderWidth:1,borderColor:colors.border,borderRadius:10,padding:14,color:colors.secondary,minHeight:52},
-  progressTrack:{height:5,borderRadius:4,backgroundColor:colors.border,overflow:'hidden'},
-  progressFill:{height:5,backgroundColor:colors.primary},
-  header:{flexDirection:'row',alignItems:'center',gap:12,paddingHorizontal:spacing.screenMargin,paddingVertical:8,backgroundColor:reporterTerrain.header,borderBottomWidth:1,borderBottomColor:colors.border},
-  headerTitle:{color:reporterTerrain.onHeader},
+  frame:{flex:1,padding:0},body:{paddingHorizontal:spacing.screenMargin,paddingVertical:12},
+  meter:{gap:8,marginBottom:11},
+  stage:{flexDirection:'row',alignItems:'center',gap:5,backgroundColor:colors.accentSubtle,borderRadius:20,paddingHorizontal:10,paddingVertical:5},stageLabel:{...typography.labelSm,color:colors.accentText},
+  pill:{...typography.labelSm,color:colors.accentText,backgroundColor:colors.accentSubtle,borderRadius:16,overflow:'hidden',paddingHorizontal:10,paddingVertical:5},
+  serial:{...typography.labelLg,flex:1,color:colors.neutral},savedTitle:{...typography.bodyMd,flex:1,color:colors.neutral},sectionTitle:{...typography.titleMd,color:colors.neutral},
+  dropzone:{minHeight:94,borderStyle:'dashed',borderWidth:1,borderColor:colors.accentBorder,borderRadius:14,backgroundColor:colors.shell,alignItems:'center',justifyContent:'center',padding:10,gap:3},
+  footer:{paddingHorizontal:16,paddingVertical:5,borderTopWidth:1,borderTopColor:colors.border,backgroundColor:colors.surface,gap:6},actions:{flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:12},draftAction:{paddingHorizontal:6,paddingVertical:6,maxWidth:'40%'},
+  progressTrack:{height:8,borderRadius:4,backgroundColor:colors.border,overflow:'hidden'},
+  progressFill:{height:8,borderRadius:4,backgroundColor:colors.primary},
+  header:{flexDirection:'row',alignItems:'center',gap:5,paddingHorizontal:8,paddingVertical:8,backgroundColor:reporterTerrain.header,borderBottomWidth:1,borderBottomColor:colors.border},
+  headerTitle:{...typography.titleLg,color:reporterTerrain.onHeader},
   headerCaption:{color:reporterTerrain.onHeaderMuted},
-  headerBack:{backgroundColor:reporterTerrain.headerPressed,borderColor:reporterTerrain.headerPressed},
-  card:{...operatorAppearance.card,borderColor:colors.border,marginBottom:16,gap:12},
+  card:{...operatorAppearance.card,borderColor:colors.border,marginBottom:11,borderRadius:18,gap:7,paddingHorizontal:15,paddingVertical:10},
   row:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:10},
   heading:{...typography.titleMd,fontFamily:'Roboto-Medium',color:colors.neutral,flex:1,minWidth:0},
   caption:{...typography.caption,color:colors.secondary,lineHeight:20},
-  iconButton:{minHeight:48,minWidth:48,alignItems:'center',justifyContent:'center',padding:6,gap:4,borderWidth:1,borderColor:colors.border,borderRadius:radius.full,backgroundColor:colors.surfaceAlt,overflow:'hidden'},
-  fileIcon:{width:40,height:40,borderRadius:12,backgroundColor:colors.shell,alignItems:'center',justifyContent:'center'},
+  refresh:{marginVertical:-6,marginRight:-6},
+  iconButton:{minHeight:48,minWidth:48,alignItems:'center',justifyContent:'center',padding:6,borderRadius:radius.full,overflow:'hidden'},
   chooseFile:{minHeight:48,minWidth:64,maxWidth:'100%',paddingHorizontal:12,paddingVertical:8,flexDirection:'row',gap:4,alignItems:'center',justifyContent:'center',borderRadius:12,borderWidth:1,borderColor:colors.border,backgroundColor:colors.shell,overflow:'hidden'},
-  chooseLabel:{...typography.labelLg,color:colors.secondary},
+  chooseLabel:{...typography.labelLg,color:colors.accentText},
   fileRow:{flexDirection:'row',gap:12,alignItems:'center',padding:12,backgroundColor:colors.surfaceAlt,borderRadius:10},
   option:{minHeight:52,borderWidth:1,borderColor:colors.border,borderRadius:12,padding:12,flexDirection:'row',alignItems:'center',gap:12},
-  selected:{borderColor:colors.neutral,backgroundColor:colors.accentSoft},
+  selected:{borderColor:colors.border,backgroundColor:colors.surfaceAlt},
   savedFile:{flexDirection:'row',alignItems:'center',gap:12,borderTopWidth:1,borderTopColor:colors.border,paddingTop:12},
-  savedFilesToggle:{flexDirection:'row',alignItems:'center',gap:10,minHeight:48,width:'100%',borderRadius:12},
+  savedFilesToggle:{marginBottom:-6,flexDirection:'row',alignItems:'center',gap:10,minHeight:48,width:'100%',borderRadius:12},
   disclosureAction:{flexDirection:'row',alignItems:'center',gap:4,flexShrink:0,minHeight:48},
-  notice:{flexDirection:'row',alignItems:'center',gap:10,padding:14,borderRadius:12,backgroundColor:colors.surfaceAlt,marginBottom:16},
+  notice:{flexDirection:'row',alignItems:'center',gap:8,padding:6,borderRadius:12,backgroundColor:colors.surfaceAlt},
   noticeText:{...typography.caption,color:colors.secondary,lineHeight:20,flex:1},
   error:{...typography.bodyMd,color:colors.error,marginVertical:8},
-  primaryAction:{minHeight:52,borderRadius:12},
+  primaryAction:{flexShrink:1,width:'58%',minHeight:48,paddingVertical:7,paddingHorizontal:10,borderRadius:10},
   secondaryAction:{alignSelf:'flex-start',maxWidth:'100%',borderRadius:12,borderColor:colors.border,backgroundColor:colors.shell},
   recoveryActions:{gap:12},
-  transferCard:{padding:20,gap:20},
+  transferCard:{padding:16,gap:16},
+  transferMeter:{backgroundColor:colors.shell,borderRadius:12,padding:14,gap:10},
   transferCopy:{flex:1,gap:4},
-  transferIcon:{width:52,height:52,borderRadius:16,backgroundColor:operatorAppearance.pressed,alignItems:'center',justifyContent:'center'},
+  transferIcon:{width:44,height:44,borderRadius:12,backgroundColor:operatorAppearance.pressed,alignItems:'center',justifyContent:'center'},
   transferStatus:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:12,padding:14,borderRadius:12,backgroundColor:colors.shell},
-  percentage:{...typography.titleMd,color:colors.neutral,fontFamily:'Roboto-Medium',fontVariant:['tabular-nums']},
+  percentage:{...typography.titleLg,color:colors.accentText,fontFamily:'Roboto-Medium',fontVariant:['tabular-nums']},
   transferComplete:{borderColor:colors.success},
   completeIcon:{backgroundColor:colors.surfaceAlt},
 });

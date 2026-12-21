@@ -150,11 +150,11 @@ export default function DroneHomeScreen() {
 const premium = { navy: colors.neutral, muted: colors.secondary, line: colors.border, soft: colors.shell, onNavy: colors.secondary };
 const styles = StyleSheet.create({
   screenContent: { padding: 0 },
-  compactOverview: { marginHorizontal: 12, marginTop: 12, marginBottom: 12 },
-  overview: { marginHorizontal: 16, marginTop: 16, marginBottom: 16, gap: 8 },
+  compactOverview: { marginBottom: 12 },
+  overview: { marginBottom: 16, gap: 8 },
   metricTopRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
   metricNumber: { fontFamily: 'Roboto-Medium', fontSize: 26, fontWeight: '500', lineHeight: 34, color: colors.neutral, fontVariant: ['tabular-nums'] },
-  pageNote: { ...typography.caption, lineHeight: 18, color: premium.onNavy },
+  pageNote: { paddingHorizontal: 16, ...typography.caption, lineHeight: 18, color: premium.onNavy },
   sectionHeader: { marginHorizontal: 16, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 12 },
   sectionTitle: { color: premium.navy, fontWeight: '500' },
   sectionHeading: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 },

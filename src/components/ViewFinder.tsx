@@ -6,7 +6,6 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { Button } from './Button';
 import { locationAtShutter, watchPhotoLocation, type TimedPhotoLocation } from '../api/photoLocation';
 import { colors, radius, spacing, typography, warmColors, warmTypography } from '../design-tokens';
-
 interface ViewFinderProps {
   appearance?: 'default' | 'crew';
   active?: boolean;
@@ -14,6 +13,7 @@ interface ViewFinderProps {
   disabled?: boolean;
   disabledReason?: string;
   onCapture: (photo: CameraCapturedPicture, metadata?: CaptureMetadata) => void;
+  validateCapture?: (metadata: CaptureMetadata) => string | null;
   /** Crew opt-in; other camera callers keep their existing behavior. */
   freshLocationOnCapture?: boolean;
   onShootingChange?: (shooting: boolean) => void;
@@ -28,6 +28,7 @@ interface ViewFinderProps {
   onCoordsChange?: (coords: Coords | null) => void;
   onLocationStatusChange?: (status: 'locating' | 'ready' | 'unavailable') => void;
   facing?: 'back' | 'front';
+  onFacingChange?: (facing: 'back' | 'front') => void;
 }
 
 export interface Coords {
@@ -82,6 +83,9 @@ function asCaptureCoordinates(fix: TimedPhotoLocation): Coords {
     source: 'CAPTURE', acquiredAt: new Date(fix.timestamp).toISOString() };
 }
 
+const CAMERA_START_TIMEOUT_MS = 10000;
+const ZOOM_STEP = 10;
+
 export function ViewFinder({
   appearance = 'default',
   active: screenActive = true,
@@ -89,6 +93,7 @@ export function ViewFinder({
   disabled = false,
   disabledReason,
   onCapture,
+  validateCapture,
   freshLocationOnCapture = false,
   onShootingChange,
   defectType,
@@ -101,39 +106,82 @@ export function ViewFinder({
   flashMode = 'off',
   onCoordsChange,
   onLocationStatusChange,
-  facing = 'back',
+  facing: initialFacing = 'back',
+  onFacingChange,
 }: ViewFinderProps) {
   const crew = appearance === 'crew';
+  const followsForeground = crew || freshLocationOnCapture;
+  const CameraContainer = View;
   const HudContainer = crew ? ScrollView : React.Fragment;
   const [permission, requestPermission] = useCameraPermissions();
   const [coords, setCoords] = useState<Coords | null>(null);
   const [foreground, setForeground] = useState(AppState.currentState !== 'background' && AppState.currentState !== 'inactive');
   const [locationRetry, setLocationRetry] = useState(0);
-  const active = screenActive && (!freshLocationOnCapture || foreground);
+  const active = screenActive && (!followsForeground || foreground);
   const [readySession, setReadySession] = useState('');
+  const [startFailure, setStartFailure] = useState<{ session: string; message: string } | null>(null);
+  const [cameraRetry, setCameraRetry] = useState(0);
+  const [lens, setLens] = useState<{ taskKey: string; facing: 'back' | 'front' } | null>(null);
   const [shooting, setShooting] = useState(false);
   const [captureError, setCaptureError] = useState('');
   const mounted = useRef(true), captureLock = useRef(false);
   const latestFix = useRef<{ session: string; fix: TimedPhotoLocation } | null>(null);
   const cameraRef = useRef<CameraView>(null);
-  const cameraIdentity = `${taskKey}:${facing}`;
+  const facing = crew && !onFacingChange && lens?.taskKey === taskKey ? lens.facing : initialFacing;
+  const cameraIdentity = `${taskKey}:${facing}:${cameraRetry}`;
   const activeRef = useRef(active);
   const generation = useRef({ active, cameraIdentity, value: 0 });
   if (generation.current.active !== active || generation.current.cameraIdentity !== cameraIdentity) {
     generation.current = { active, cameraIdentity, value: generation.current.value + 1 };
   }
   const cameraSession = `${cameraIdentity}:${generation.current.value}`;
+  const [previewSession, setPreviewSession] = useState(cameraSession);
+  const [zoomSetting, setZoomSetting] = useState({ session: cameraSession, percent: 0 });
+  const switchingFrom = useRef('');
+  const pinchStart = useRef<{ session: string; percent: number } | null>(null);
   const currentSession = useRef(cameraSession);
   currentSession.current = cameraSession;
   activeRef.current = active;
   const cameraReady = active && readySession === cameraSession;
+  const cameraStartError = startFailure?.session === cameraSession ? startFailure.message : '';
+  const zoomPercent = zoomSetting.session === cameraSession ? zoomSetting.percent : 0;
+  const isCurrentCamera = () => mounted.current && activeRef.current && currentSession.current === cameraSession &&
+    switchingFrom.current !== cameraSession;
+  const zoomEnabled = crew && cameraReady && !disabled && !shooting;
+  const updateZoom = (value: number, relative = false) => {
+    if (!zoomEnabled || captureLock.current || !isCurrentCamera() || !Number.isFinite(value)) return;
+    setZoomSetting(previous => {
+      const delta = relative && previous.session === cameraSession ? previous.percent : 0;
+      const percent = Math.max(0, Math.min(100, Math.round(delta + value)));
+      return previous.session === cameraSession && previous.percent === percent ? previous : { session: cameraSession, percent };
+    });
+  };
   useEffect(() => { mounted.current=true; return () => { mounted.current=false; activeRef.current=false; }; }, []);
 
   useEffect(() => {
-    if (!freshLocationOnCapture) return;
-    const subscription = AppState.addEventListener('change', state => setForeground(state === 'active'));
+    if (!followsForeground) return;
+    const subscription = AppState.addEventListener('change', state => {
+      if (state !== 'active') activeRef.current = false;
+      setForeground(state === 'active');
+    });
     return () => subscription.remove();
-  }, [freshLocationOnCapture]);
+  }, [followsForeground]);
+
+  useEffect(() => {
+    if (!crew) return;
+    // CameraX cleanup unbinds a shared provider. Remove the old native view in
+    // this commit before allowing the next lens or retry to create its view.
+    setPreviewSession(cameraSession);
+    setCaptureError('');
+  }, [crew, cameraSession]);
+
+  useEffect(() => {
+    if (!crew || !active || !permission?.granted || previewSession !== cameraSession || cameraReady || cameraStartError) return;
+    const timer = setTimeout(() => {
+      if (isCurrentCamera()) setStartFailure({ session: cameraSession, message: 'Camera chưa sẵn sàng. Thử lại camera hoặc đổi máy ảnh.' });
+    }, CAMERA_START_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [crew, active, permission?.granted, previewSession, cameraSession, cameraReady, cameraStartError]);
 
   useEffect(() => {
     if (!active || freshLocationOnCapture) return;
@@ -180,8 +228,21 @@ export function ViewFinder({
     );
   }
 
+  const cameraControlDisabled = disabled || shooting || (!cameraReady && !cameraStartError);
+  const switchLens = () => {
+    if (cameraControlDisabled || captureLock.current || !isCurrentCamera()) return;
+    switchingFrom.current = cameraSession;
+    const next = facing === 'back' ? 'front' : 'back';
+    if (onFacingChange) onFacingChange(next);
+    else setLens({ taskKey, facing: next });
+  };
+  const retryCamera = () => {
+    if (cameraControlDisabled || captureLock.current || !isCurrentCamera()) return;
+    switchingFrom.current = cameraSession;
+    setCameraRetry(value => value + 1);
+  };
   const handleCapture = async () => {
-    if (disabled || !cameraReady || captureLock.current) {
+    if (disabled || !cameraReady || captureLock.current || !isCurrentCamera()) {
       return;
     }
     const capturedSession = cameraSession;
@@ -193,9 +254,15 @@ export function ViewFinder({
       const fix = freshLocationOnCapture && sample?.session === capturedSession ? locationAtShutter(sample.fix, shutterAt) : null;
       const captureCoords = fix ? asCaptureCoordinates(fix) : null;
       const capturedAt = new Date(shutterAt).toISOString();
+      const metadata = { coordinates: captureCoords, capturedAt };
+      const validationError = validateCapture?.(metadata);
+      if (validationError) {
+        setCaptureError(validationError);
+        return;
+      }
       const photo = await cameraRef.current?.takePictureAsync();
       if (photo && mounted.current && activeRef.current && currentSession.current === capturedSession && generation.current.value === capturedGeneration) {
-        onCapture(photo, freshLocationOnCapture ? { coordinates: captureCoords, capturedAt } : undefined);
+        onCapture(photo, freshLocationOnCapture ? metadata : undefined);
       }
     } catch {
       if (mounted.current && activeRef.current && currentSession.current === capturedSession && generation.current.value === capturedGeneration) setCaptureError('Camera không chụp được ảnh. Đóng rồi mở lại camera và thử lại.');
@@ -208,17 +275,27 @@ export function ViewFinder({
   };
 
   return (
-    <View style={styles.container}>
-      {active ? <CameraView
+    <CameraContainer style={styles.container}>
+      {active && (!crew || previewSession === cameraSession) ? <CameraView
         key={cameraSession}
         ref={cameraRef}
         style={StyleSheet.absoluteFill}
         facing={facing}
         flash={flashMode}
-        onCameraReady={() => { if (activeRef.current && currentSession.current === cameraSession) { setReadySession(cameraSession); setCaptureError(''); } }}
-        onMountError={() => { if (activeRef.current && currentSession.current === cameraSession) { setReadySession(''); setCaptureError('Camera không khởi động được. Đóng rồi mở lại camera và kiểm tra quyền truy cập.'); } }}
+        zoom={crew ? zoomPercent / 100 : undefined}
+        onCameraReady={() => {
+          if (!isCurrentCamera()) return;
+          setReadySession(cameraSession); setCaptureError(''); setStartFailure(null);
+        }}
+        onMountError={() => {
+          if (!isCurrentCamera()) return;
+          setReadySession('');
+          setStartFailure({ session: cameraSession, message: crew
+            ? 'Camera không khởi động được. Thử lại camera hoặc đổi máy ảnh.'
+            : 'Camera không khởi động được. Đóng rồi mở lại camera và kiểm tra quyền truy cập.' });
+        }}
       /> : null}
-      <View style={[StyleSheet.absoluteFill, styles.overlay]}>
+      <View style={[StyleSheet.absoluteFill, styles.overlay]} pointerEvents={crew ? 'box-none' : undefined}>
         {showGridGuide && (
           <View style={styles.gridGuide} pointerEvents="none">
             <View style={[styles.gridLineH, styles.gridLineH1]} />
@@ -234,7 +311,7 @@ export function ViewFinder({
           </View>
         )}
 
-        <HudContainer {...(crew ? { style: { flex: 1 }, contentContainerStyle: { gap: spacing.sm, paddingBottom: spacing.sm }, showsVerticalScrollIndicator: false } : {})}>
+        <HudContainer {...(crew ? { style: styles.crewHud, contentContainerStyle: { gap: spacing.sm, paddingBottom: spacing.sm }, showsVerticalScrollIndicator: false } : {})}>
         <View style={styles.topBar}>
           {defectType ? <Text style={[typography.labelSm, styles.defectLabel, crew && warmTypography.labelSm]}>{defectType.toUpperCase()}</Text> : null}
         </View>
@@ -254,26 +331,51 @@ export function ViewFinder({
         {freshLocationOnCapture && active && !shooting ? <Pressable accessibilityRole="button" accessibilityLabel="Lấy lại GPS" style={[styles.locationRetry, crew && { minHeight: 48, backgroundColor: 'rgba(36,29,25,0.88)', borderColor: warmColors.muted, borderWidth: 1, borderRadius: radius.lg }]} onPress={() => setLocationRetry(value => value + 1)}>
           <Text style={[typography.labelSm, styles.watermarkText, crew && warmTypography.labelSm]}>Lấy lại GPS</Text>
         </Pressable> : null}
-        {captureError || disabledReason || !active || !cameraReady || (shooting && freshLocationOnCapture) ? <Text accessibilityLiveRegion="polite" style={[styles.captureStatus, crew && warmTypography.caption]}>{disabledReason || captureError || (!active ? 'Camera đang tạm dừng.' : !cameraReady ? 'Đang khởi động camera…' : 'Đang chụp ảnh…')}</Text> : null}
+        {captureError || cameraStartError || disabledReason || !active || !cameraReady || (shooting && freshLocationOnCapture) ? <Text accessibilityLiveRegion="polite" style={[styles.captureStatus, crew && warmTypography.caption]}>{disabledReason || captureError || cameraStartError || (!active ? 'Camera đang tạm dừng.' : !cameraReady ? 'Đang khởi động camera…' : 'Đang chụp ảnh…')}</Text> : null}
+        {crew && cameraStartError && active ? <Pressable accessibilityRole="button" accessibilityLabel="Thử lại camera"
+          disabled={cameraControlDisabled} style={[styles.locationRetry, styles.crewRetry]} onPress={retryCamera}>
+          <Text style={[warmTypography.labelSm, styles.watermarkText]}>Thử lại camera</Text>
+        </Pressable> : null}
         </HudContainer>
 
+        <View pointerEvents="box-none">
+        {crew ? <View style={styles.zoomBar}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Thu nhỏ" disabled={!zoomEnabled || zoomPercent === 0}
+            style={({ pressed }) => [styles.cameraControl, (!zoomEnabled || zoomPercent === 0) && styles.cameraControlDisabled, pressed && styles.cameraControlPressed]}
+            onPress={() => updateZoom(-ZOOM_STEP, true)}>
+            <MaterialIcons name="remove" size={22} color={colors.onPrimary} />
+          </Pressable>
+          <Text accessibilityLabel={`Mức thu phóng ${zoomPercent}%`} style={[warmTypography.labelSm, styles.zoomValue]}>{zoomPercent}%</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="Phóng to" disabled={!zoomEnabled || zoomPercent === 100}
+            style={({ pressed }) => [styles.cameraControl, (!zoomEnabled || zoomPercent === 100) && styles.cameraControlDisabled, pressed && styles.cameraControlPressed]}
+            onPress={() => updateZoom(ZOOM_STEP, true)}>
+            <MaterialIcons name="add" size={22} color={colors.onPrimary} />
+          </Pressable>
+        </View> : null}
         <View style={styles.bottomBar}>
-          <View style={styles.bottomSideLeft}>{leftControl ?? null}</View>
+          <View style={styles.bottomSideLeft}>{leftControl ?? (crew ? <Pressable accessibilityRole="button"
+            accessibilityLabel="Đổi máy ảnh trước/sau" accessibilityValue={{ text: facing === 'back' ? 'Máy ảnh sau' : 'Máy ảnh trước' }}
+            disabled={cameraControlDisabled}
+            style={({ pressed }) => [styles.cameraControl, cameraControlDisabled && styles.cameraControlDisabled, pressed && styles.cameraControlPressed]}
+            onPress={switchLens}>
+            <MaterialIcons name="flip-camera-android" size={22} color={colors.onPrimary} />
+          </Pressable> : null)}</View>
           <Pressable
             style={({ pressed }) => [styles.shutter, crew && { backgroundColor: warmColors.primary, width: 64, height: 64 }, (disabled || shooting || !cameraReady) && styles.shutterDisabled, pressed && cameraReady && !disabled && (crew ? { backgroundColor: warmColors.primaryDark } : styles.shutterPressed)]}
             onPress={handleCapture}
             disabled={disabled || shooting || !cameraReady}
             accessibilityRole="button"
             accessibilityState={{ disabled: disabled || shooting || !cameraReady, busy: shooting }}
-            accessibilityLabel={disabled || !cameraReady ? (disabledReason || captureError || 'Camera chưa sẵn sàng') : 'Chụp ảnh'}
+            accessibilityLabel={disabled || !cameraReady ? (disabledReason || captureError || cameraStartError || 'Camera chưa sẵn sàng') : 'Chụp ảnh'}
             testID="capture-button"
           >
             <MaterialIcons name="photo-camera" size={24} color={colors.onPrimary} />
           </Pressable>
           <View style={styles.bottomSideRight}>{rightControl ?? null}</View>
         </View>
+        </View>
       </View>
-    </View>
+    </CameraContainer>
   );
 }
 
@@ -320,6 +422,14 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     padding: spacing.md,
   },
+  crewHud: { flexGrow: 0, flexShrink: 1, maxHeight: '60%' },
+  crewRetry: { minHeight: 48, backgroundColor: 'rgba(36,29,25,0.88)' },
+  zoomBar: { flexDirection: 'row', alignSelf: 'center', alignItems: 'center', gap: spacing.xs, marginBottom: spacing.sm,
+    borderRadius: radius.full, backgroundColor: 'rgba(26,29,32,0.82)' },
+  zoomValue: { minWidth: 42, textAlign: 'center', color: colors.onPrimary, fontVariant: ['tabular-nums'] },
+  cameraControl: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.full, backgroundColor: colors.neutral },
+  cameraControlDisabled: { opacity: 0.5 },
+  cameraControlPressed: { backgroundColor: '#9A3412' },
   gridGuide: {
     position: 'absolute',
     top: 0,

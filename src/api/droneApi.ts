@@ -653,7 +653,9 @@ export async function putUploadPartBytesDirect(
   mediaType: string,
   signal?: AbortSignal,
 ): Promise<string> {
-  const { putDroneStorageBytes } = await import('./droneStorageTransfer');
+  // A literal require keeps the transport in Metro’s graph without a separate
+  // development bundle request on the first signed PUT.
+  const { putDroneStorageBytes } = require('./droneStorageTransfer') as typeof import('./droneStorageTransfer');
   return putDroneStorageBytes(url, bytes, mediaType, signal);
 }
 

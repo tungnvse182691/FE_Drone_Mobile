@@ -238,6 +238,31 @@ function identity() {
     s.user.must_change_password || !['AUTHENTICATED','REFRESHING'].includes(s.status) || !/^https?:\/\/[^@?#\s]+$/.test(environment)) return null;
   return { actor: s.user.id, session, environment };
 }
+/** Read one immutable upload source without opening other drafts or decrypting legacy media. */
+export async function verifiedVideoUri(taskId: string, projectId: string, key: string, uri: string,
+  size: number, checksum: string, check: () => void): Promise<string | null> {
+  check();
+  const owner = identity();
+  if (!owner || !uuid(taskId) || !uuid(projectId) || !uuid(key) || uri !== sourcePaths(key, 'VIDEO').uri) return null;
+  const db = openDatabase();
+  await initDatabase(db); check();
+  const id = 'drone-source-v1:' + JSON.stringify([owner.environment, owner.actor, taskId]) + ':' + key;
+  const row = await db.getFirstAsync<{payload: string}>('SELECT payload FROM local_draft WHERE id = ? AND kind = ?', id, KIND);
+  check();
+  if (!row) return null;
+  const file = JSON.parse(row.payload) as DroneLocalFile;
+  if (file.schema !== 1 || file.key !== key || file.uri !== uri || file.kind !== 'VIDEO' ||
+      file.actor !== owner.actor || file.environment !== owner.environment || file.taskId !== taskId ||
+      file.projectId !== projectId || file.storagePolicy !== PRIVATE_PLAINTEXT || file.vault !== undefined ||
+      file.size !== size || file.checksumSha256 !== checksum) return null;
+  const source = new File(uri);
+  // Avoid the slow JS hash fallback on older builds. They can still stream.
+  if (typeof source.digest !== 'function' || !source.exists || source.size !== size) return null;
+  await hashLocalSource(file, source, fileStamp(source), check);
+  check();
+  return uri;
+}
+
 /** Preserves source bytes only. This is neither an upload ledger nor VERIFIED evidence. */
 export async function openDroneLocalFiles(taskId: string) {
   const owner = identity();

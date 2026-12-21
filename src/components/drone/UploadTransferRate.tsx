@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AppState, StyleSheet, Text } from 'react-native';
+import { AppState, StyleSheet, Text, View } from 'react-native';
 import { warmColors as colors, warmTypography as typography } from '../../design-tokens';
 import { uploadBytesPerSecond, uploadRateNow, type UploadRateSample } from './uploadRate';
 
@@ -16,9 +16,17 @@ export function UploadTransferRate({sample}:{sample:UploadRateSample | null}) {
   }, []);
   // New ACKs can arrive before the next timer tick.
   const rate = uploadBytesPerSecond(sample, Math.max(now, sample?.sampledAtMs ?? now));
-  const value = rate === null ? 'Đang đo tốc độ…' : rate >= 1_000_000
+  const seconds = Math.max(0, Math.floor((now - (sample?.startedAtMs ?? now)) / 1000));
+  const elapsed = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  const value = rate === null ? null : rate >= 1_000_000
     ? `${(rate/1_000_000).toFixed(2).replace('.',',')} MB/s`
     : rate >= 1_000 ? `${(rate/1_000).toFixed(1).replace('.',',')} KB/s` : `${rate.toFixed(0)} B/s`;
-  return <Text testID="upload-transfer-rate" style={styles.rate}>Tốc độ tải TB · {value}</Text>;
+  return <View testID="upload-transfer-rate" style={styles.row}>
+    <Text style={styles.rate}>{value ? `Tốc độ tải TB · ${value}` : 'Đang truyền dữ liệu'}</Text>
+    <Text accessibilityLabel={`Đã tải trong ${Math.floor(seconds / 60)} phút ${seconds % 60} giây`} style={styles.rate}>{elapsed}</Text>
+  </View>;
 }
-const styles = StyleSheet.create({rate:{...typography.bodyMd,color:colors.secondary,fontVariant:['tabular-nums']}});
+const styles = StyleSheet.create({
+  row:{flexDirection:'row',flexWrap:'wrap',justifyContent:'space-between',alignItems:'center',gap:8},
+  rate:{...typography.labelLg,color:colors.secondary,fontVariant:['tabular-nums']},
+});
