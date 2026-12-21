@@ -5,7 +5,22 @@ import { getOperatorSurveyTaskDetailReal, type DatasetDetailViewDto, type Survey
 
 export type OperatorDatasetRow = { id: string; surveyTaskId: string; versionNo: number; submittedAt: string | null; integrityStatus: string; version: string; assessmentId?: string | null; processingCounts?: Record<string, number> | null };
 export type OperatorDatasetPage = { items: OperatorDatasetRow[]; nextCursor: string | null };
-export type OperatorVideoSource = DatasetDetailViewDto['sourceFiles'][number];
+type DatasetWithGps = DatasetDetailViewDto & {
+  surveyId?: string | null;
+  videoGpsChecks?: Array<{ videoFileId: string; status: string; reasonCode: string | null }>;
+};
+export type OperatorVideoSource = DatasetDetailViewDto['sourceFiles'][number] & { gpsLabel?: string };
+
+function videoGpsLabel(status: string): string {
+  switch (status) {
+    case 'PASSED': return 'GPS đạt yêu cầu';
+    case 'PENDING': return 'Đang chờ kiểm tra GPS';
+    case 'SYSTEM_RETRY': return 'Hệ thống đang kiểm tra lại GPS';
+    case 'SYSTEM_ERROR': return 'Hệ thống gặp lỗi khi kiểm tra GPS';
+    case 'SUPPLEMENT_REQUIRED': return 'Cần bổ sung dữ liệu GPS';
+    default: return 'Chưa xác định kết quả kiểm tra GPS';
+  }
+}
 
 /** In-memory continuity guard only. Every operation still requires current server authorization. */
 export function operatorVideoGuard(scope: string) {
@@ -78,14 +93,24 @@ export async function readOperatorVideos(scope: string, taskId: string, projectI
     if (!isDroneResourceId(taskId) || !isDroneResourceId(projectId)) throw Error('operator_video_task_invalid');
     if (!isDroneResourceId(datasetId)) throw Error('operator_video_dataset_invalid');
     // The detail endpoint checks project membership and active assignment independently.
-    const response = await apiClient.get<DatasetDetailViewDto>(`/datasets/${encodeURIComponent(datasetId)}`, { signal }); check();
+    const response = await apiClient.get<DatasetWithGps>(`/datasets/${encodeURIComponent(datasetId)}`, { signal }); check();
     const dataset = response.data;
     if (!dataset || dataset.id !== datasetId || dataset.surveyTaskId !== taskId || dataset.projectId !== projectId || !Array.isArray(dataset.sourceFiles)) throw Error('operator_video_source_mismatch');
     const videos = dataset.sourceFiles.filter(source => source.purpose === 'SURVEY_VIDEO');
     if (videos.some(source => !isDroneResourceId(source.fileId) || !Number.isSafeInteger(source.sizeBytes) || source.sizeBytes <= 0 || source.mediaType !== 'video/mp4') ||
         new Set(videos.map(source => source.fileId)).size !== videos.length) throw Error('operator_video_source_invalid');
+    const gps = new Map<string, string>();
+    if (dataset.videoGpsChecks !== undefined) {
+      if (!Array.isArray(dataset.videoGpsChecks)) throw Error('operator_video_gps_invalid');
+      const ids = new Set(videos.map(video => video.fileId));
+      for (const item of dataset.videoGpsChecks) {
+        if (!item || !ids.has(item.videoFileId) || gps.has(item.videoFileId) ||
+            typeof item.status !== 'string' || !item.status.trim()) throw Error('operator_video_gps_invalid');
+        gps.set(item.videoFileId, videoGpsLabel(item.status));
+      }
+    }
     await readTask(taskId, projectId, check, signal);
-    return { dataset, videos };
+    return { dataset, videos: videos.map((video): OperatorVideoSource => ({ ...video, gpsLabel: gps.get(video.fileId) })) };
   } finally { guard.close(); }
 }
 export function operatorVideoError(error: unknown): string {

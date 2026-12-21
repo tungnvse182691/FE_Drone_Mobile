@@ -6,11 +6,11 @@ const ts = require('typescript');
 
 const id = n => `${String(n).padStart(8, '0')}-1111-4111-8111-111111111111`;
 
-function loadDroneApi() {
+function loadDroneApi(getResponse) {
   const calls = [];
   const module = { exports: {} };
   const apiClient = {
-    get: async (...args) => { calls.push(['get', ...args]); return { data: { items: [{ id: id(2), serialNo: 'DRONE-002' }], nextCursor: 'opaque-next' } }; },
+    get: async (...args) => { calls.push(['get', ...args]); return getResponse ?? { data: { items: [{ id: id(2), serialNo: 'DRONE-002' }], nextCursor: 'opaque-next' } }; },
     post: async (...args) => { calls.push(['post', ...args]); return { data: { id: id(5), fileId: id(4), status: 'FAILED', failureCode: 'upload_cancelled', version: 'v2' } }; },
   };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/droneApi.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, {
@@ -174,4 +174,29 @@ test('overlapping cancel actions share the upload lock and send only one POST',a
   const first=h.api.cancelOperatorUploadSession(h.taskId,id(5));
   await assert.rejects(h.api.cancelOperatorUploadSession(h.taskId,id(5)),/drone_upload_busy/);
   release();await first;assert.equal(writes,1);
+});
+
+test('work package validates task, scope version, ETag and per-route union of segments across bands', async () => {
+  const ref={routeVersionId:id(4),segmentSetId:id(5),segmentIds:[id(6),id(7)]};
+  const task={id:id(1),projectId:id(2),operatorId:id(3),version:'AAAAAAAAAAE=',scope:[{...ref,targetBand:'SURFACE'},{...ref,targetBand:'LEFT_EDGE',segmentIds:[id(6)]}]};
+  const work={schemaVersion:'anh01.survey-work.v1',task,geometryRefs:[{...ref,segmentIds:[id(7),id(6)]}],scopeVersion:task.version,accessPoint:null};
+  const read=(patch,headers={etag:`"${task.version}"`})=>loadDroneApi({data:{...work,...patch},headers}).api.getOperatorWorkPackageReal(task.id);
+  assert.equal((await read({})).data.task.id,task.id);
+  await assert.rejects(read({},{}),/operator_work_package_invalid/);
+  for(const patch of [{scopeVersion:'different'},{task:{...task,id:id(9)}},{geometryRefs:[]},{geometryRefs:[ref,ref]},
+    {geometryRefs:[{...ref,segmentIds:[id(6),id(6)]}]},{geometryRefs:[{...ref,segmentIds:[id(6),id(8)]}]},{geometryRefs:[{...ref,routeVersionId:id(8)}]}]) {
+    await assert.rejects(read(patch),/operator_work_package_invalid/);
+  }
+});
+test('eligible drones reject malformed cursor, looping page and duplicate IDs',async()=>{
+ const row={id:id(2),serialNo:'Drone'};
+ for(const cursor of ['', 'x'.repeat(4097)]) await assert.rejects(loadDroneApi().api.listEligibleOperatorDronesReal(id(1),cursor),/invalid_cursor/);
+ for(const data of [{items:[row],nextCursor:'same'},{items:[row,row],nextCursor:null}])
+   await assert.rejects(loadDroneApi({data}).api.listEligibleOperatorDronesReal(id(1),'same'),/eligible_drone_response_invalid/);
+});
+
+test('dataset read and submission never manufacture an ETag from the body version', async () => {
+  const h = loadDroneApi({data:{version:'v2'},headers:{}});
+  assert.equal((await h.api.getOperatorDatasetReal(id(1))).etag, '""');
+  assert.equal((await h.api.submitOperatorDatasetReal(id(1), {}, '"AAAAAAAAAAE="', id(2))).etag, '""');
 });

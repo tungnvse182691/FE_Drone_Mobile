@@ -51,8 +51,17 @@ function identity() {
 }
 function validateTask(task: SurveyTaskV2ResponseDto, actor: string, taskId: string) {
   if (!task || task.id !== taskId || task.operatorId !== actor || !uuid(task.projectId) || !version(task.version) ||
-    !Array.isArray(task.scope) || !task.scope.length || task.scope.some(s => !uuid(s.routeVersionId) || !uuid(s.segmentSetId) ||
-      !['SURFACE','LEFT_EDGE','RIGHT_EDGE'].includes(s.targetBand) || !Array.isArray(s.segmentIds) || !s.segmentIds.length || !s.segmentIds.every(uuid))) throw Error('drone_task_source_invalid');
+    !Array.isArray(task.scope) || !task.scope.length || task.scope.some(s => !uuid(s?.routeVersionId) || !uuid(s.segmentSetId) ||
+      !['SURFACE','LEFT_EDGE','RIGHT_EDGE'].includes(s.targetBand) || !Array.isArray(s.segmentIds) || !s.segmentIds.length || !s.segmentIds.every(uuid) ||
+      new Set(s.segmentIds.map(id => id.toLowerCase())).size !== s.segmentIds.length) ||
+    new Set(task.scope.map(s => `${s.routeVersionId}:${s.segmentSetId}:${s.targetBand}`.toLowerCase())).size !== task.scope.length)
+    throw Error('drone_task_source_invalid');
+}
+// GET orders persisted scope rows by row ID. Accept/decline receipts use the
+// original request order. Compare membership without rewriting either payload.
+function scopeSignature(scope: SurveyTaskV2ResponseDto['scope']) {
+  return scope.map(s => JSON.stringify([s.routeVersionId.toLowerCase(), s.segmentSetId.toLowerCase(),
+    s.targetBand, s.segmentIds.map(id => id.toLowerCase()).sort()])).sort().join('|');
 }
 /** Separate immutable command and outcome rows. No background dispatch or deletion. */
 export const DRONE_DECLINE_REASON_MAX = 1000;
@@ -84,7 +93,7 @@ export async function openDroneTaskJournal(taskId: string) {
   const receiptValid = (c: Command, result: NonNullable<Outcome['receipt']>) => {
     validateTask(result.data,c.actor,c.taskId);
     if (result.data.projectId !== c.projectId || result.etag !== `"${result.data.version}"` || result.data.version === c.version ||
-      result.data.status !== (c.operation === 'accept' ? 'ACCEPTED' : 'REJECTED') || JSON.stringify(result.data.scope) !== JSON.stringify(c.source.scope)) throw Error('drone_receipt_invalid');
+      result.data.status !== (c.operation === 'accept' ? 'ACCEPTED' : 'REJECTED') || scopeSignature(result.data.scope) !== scopeSignature(c.source.scope)) throw Error('drone_receipt_invalid');
   };
   const read = async () => {
     guard();
@@ -110,7 +119,7 @@ export async function openDroneTaskJournal(taskId: string) {
   };
   return { close, read,
     readCurrent: async () => {
-      guard(); const response = await getOperatorSurveyTaskDetailReal(taskId); guard();
+      guard(); const response = await getOperatorSurveyTaskDetailReal(taskId, undefined, {requireFreshEtag:true}); guard();
       validateTask(response.data,owner.actor,taskId);
       if (response.etag !== `"${response.data.version}"`) throw Error('drone_task_source_invalid');
       return response.data;
@@ -120,7 +129,7 @@ export async function openDroneTaskJournal(taskId: string) {
       // BE SurveyAssignment.NormalizeOptional: 1..1000 after trim. Checked before any PREPARED row exists.
       if (operation === 'decline' && droneDeclineReasonMessage(reason)) throw Error('drone_intent_invalid');
       if (await read()) throw Error('drone_previous_command_requires_review');
-      const source = await getOperatorSurveyTaskDetailReal(taskId); guard();
+      const source = await getOperatorSurveyTaskDetailReal(taskId, undefined, {requireFreshEtag:true}); guard();
       validateTask(source.data,owner.actor,taskId);
       if (source.etag !== `"${source.data.version}"` || !['NEW_ASSIGNED','REASSIGNED'].includes(source.data.status)) throw Error('drone_task_not_actionable');
       const command: Command = JSON.parse(JSON.stringify({schema:1,...owner,taskId,projectId:source.data.projectId,key:randomUUID(),operation,
@@ -286,7 +295,7 @@ export async function openDroneUploadJournal(taskId: string) {
         const unresolvedRejection = existing.some(item => {
           if (item.status !== 'FAILED' && item.status !== 'CONFLICT') return false;
           const status = item.error?.status;
-          if (status === 401 || ([403, 404, 409, 412, 422].includes(status ?? 0) && !item.error?.reconciled)) return true;
+          if (status === 401 || ([403, 404, 409, 412, 422, 428].includes(status ?? 0) && !item.error?.reconciled)) return true;
           if (item.error?.code !== 'survey_outside_warranty' || item.error.field !== 'recordedAt') return false;
           const rejectedAt = typeof item.body.recordedAt === 'string' ? Date.parse(item.body.recordedAt) : NaN;
           return !Number.isFinite(recordedAt) || !Number.isFinite(rejectedAt) || recordedAt === rejectedAt;

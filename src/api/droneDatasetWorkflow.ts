@@ -57,7 +57,7 @@ export async function readOperatorDatasetReadback(scope: string, datasetId: stri
       dataset.submittedBy !== actorId || !text(dataset.version) || first.etag !== `"${dataset.version}"` ||
       !text(dataset.integrityStatus) || !text(dataset.telemetryStatus)) throw Error('dataset_source_mismatch');
   const pins = scopeKeys(dataset.scope);
-  const task = await getOperatorSurveyTaskDetailReal(dataset.surveyTaskId);
+  const task = await getOperatorSurveyTaskDetailReal(dataset.surveyTaskId, undefined, { requireFreshEtag: true });
   guard();
   if (task.data?.id !== dataset.surveyTaskId || task.data.operatorId !== actorId ||
       task.data.projectId !== dataset.projectId || !text(task.data.version) || task.etag !== `"${task.data.version}"` ||
@@ -561,7 +561,7 @@ export type DroneDatasetTransport = {
   submitDataset: typeof submitOperatorDatasetReal;
   readTask: typeof getOperatorSurveyTaskDetailReal;
 };
-const realDroneDatasetTransport: DroneDatasetTransport = { submitDataset: submitOperatorDatasetReal, readTask: getOperatorSurveyTaskDetailReal };
+const realDroneDatasetTransport: DroneDatasetTransport = { submitDataset: submitOperatorDatasetReal, readTask: (taskId, signal) => getOperatorSurveyTaskDetailReal(taskId, signal, { requireFreshEtag: true }) };
 const strongIfMatch = (value: string): string => `"${value.trim().replace(/^"+|"+$/g, '')}"`;
 const sameJson = (left: unknown, right: unknown): boolean => JSON.stringify(left) === JSON.stringify(right);
 function validateDatasetPlan(plan: DroneDatasetPlan): void {
@@ -570,6 +570,21 @@ function validateDatasetPlan(plan: DroneDatasetPlan): void {
       !Array.isArray(plan.payload.telemetryFileIds) || !plan.payload.telemetryFileIds.every(isDroneResourceId) || !text(plan.payload.recordedAt) ||
       !isDroneResourceId(plan.payload.deviceId) || !Array.isArray(plan.payload.scope) || !plan.payload.scope.length) throw Error('drone_dataset_plan_invalid');
   scopeKeys(plan.payload.scope);
+  const { videoFileIds, telemetryFileIds, scope, pairs } = plan.payload;
+  const all = [...videoFileIds, ...telemetryFileIds].map(id => id.toLowerCase());
+  const bands = scope.map(s => JSON.stringify([s.routeVersionId.toLowerCase(), s.segmentSetId.toLowerCase(), s.targetBand]));
+  if (new Set(all).size !== all.length || new Set(bands).size !== bands.length ||
+      scope.some(s => new Set(s.segmentIds.map(id => id.toLowerCase())).size !== s.segmentIds.length)) throw Error('drone_dataset_plan_invalid');
+  if (pairs != null) {
+    if (!Array.isArray(pairs) || pairs.length !== videoFileIds.length) throw Error('drone_dataset_plan_invalid');
+    const videos = new Set(videoFileIds.map(id => id.toLowerCase()));
+    const telemetry = new Set(telemetryFileIds.map(id => id.toLowerCase()));
+    for (const pair of pairs) {
+      if (!pair || !isDroneResourceId(pair.videoFileId) || !videos.delete(pair.videoFileId.toLowerCase()) ||
+          !Number.isSafeInteger(pair.timeOffsetMilliseconds) || (pair.telemetryFileId != null &&
+            (!isDroneResourceId(pair.telemetryFileId) || !telemetry.delete(pair.telemetryFileId.toLowerCase())))) throw Error('drone_dataset_plan_invalid');
+    }
+  }
 }
 function datasetIntentInput(plan: DroneDatasetPlan) {
   return { kind: 'dataset' as const, projectId: plan.projectId, version: plan.ifMatch.trim().replace(/^"+|"+$/g, ''), ifMatch: strongIfMatch(plan.ifMatch), body: plan.payload as unknown as Record<string, unknown> };
@@ -579,7 +594,7 @@ function datasetResponseError(status: number, code: string): Error & { response:
   error.response = { status, data: { code } };
   return error;
 }
-const datasetRejectionStatuses = [403, 404, 409, 412, 422];
+const datasetRejectionStatuses = [403, 404, 409, 412, 422, 428];
 const canReplayDataset = (intent: DroneUploadIntent) => intent.status === 'DATASET_UNKNOWN' ||
   (intent.status === 'FAILED' && intent.error?.status === 401);
 
@@ -625,7 +640,11 @@ async function sendDatasetIntent(journal: Awaited<ReturnType<typeof openDroneUpl
   await journal.update(intent.key, { status: 'DATASET_UNKNOWN' }); guard();
   try {
     const response = await transport.submitDataset(intent.taskId, intent.body as unknown as SubmitDatasetRequestDto, intent.ifMatch, intent.key); guard();
-    if (!response?.data || !isDroneResourceId(response.data.id) || response.data.surveyTaskId !== intent.taskId || !text(response.etag)) throw Error('drone_dataset_receipt_invalid');
+    const receipt = response?.data;
+    if (!receipt || !isDroneResourceId(receipt.id) || receipt.surveyTaskId !== intent.taskId ||
+        receipt.dataVersionId !== receipt.id || !text(receipt.integrityStatus) ||
+        receipt.telemetryStatus !== ((intent.body.telemetryFileIds as string[]).length ? 'PRESENT' : 'MISSING') ||
+        !text(receipt.version) || response.etag !== `"${receipt.version}"`) throw Error('drone_dataset_receipt_invalid');
     const location = response.location === `/api/v1/datasets/${response.data.id}` ? response.location : undefined;
     return journal.update(intent.key, {
       status: 'DATASET_CONFIRMED',

@@ -67,7 +67,7 @@ test('Drone dataset lost ACK replays exact key/body/original If-Match and confir
   await assert.rejects(workflow.submitDroneDataset(plan(), firstTransport));
   assert.equal(runtime.intent.status, 'DATASET_UNKNOWN');
   let replayArgs;
-  const replayTransport = { submitDataset: async (...args) => { replayArgs = args; return { data: { id: id(90), surveyTaskId: taskId, dataVersionId: id(91), integrityStatus: 'VERIFIED', telemetryStatus: 'PRESENT', version: 'dataset-v1' }, etag: '"dataset-v1"' }; }, readTask: async () => { throw Error('must not read'); } };
+  const replayTransport = { submitDataset: async (...args) => { replayArgs = args; return { data: { id: id(90), surveyTaskId: taskId, dataVersionId: id(90), integrityStatus: 'PASSED', telemetryStatus: 'PRESENT', version: 'dataset-v1' }, etag: '"dataset-v1"' }; }, readTask: async () => { throw Error('must not read'); } };
   const result = await workflow.replayDroneDataset(plan(), replayTransport);
   assert.deepEqual(replayArgs, firstArgs);
   assert.equal(result.status, 'DATASET_CONFIRMED');
@@ -89,7 +89,7 @@ test('Drone dataset replay with changed body surfaces 409 and never creates a ne
 test('Drone old-version replay returns the retained dataset while a new stale mutation gets 412', async () => {
   const replayRuntime = journalRuntime('DATASET_UNKNOWN');
   const workflow = loadWorkflow(replayRuntime.factory);
-  const replayed = await workflow.replayDroneDataset(plan({ ifMatch: '"AAAAAAAAAAI="' }), { submitDataset: async () => ({ data: { id: id(90), surveyTaskId: taskId, dataVersionId: id(91), integrityStatus: 'VERIFIED', telemetryStatus: 'PRESENT', version: 'dataset-v1' }, etag: '"dataset-v1"' }), readTask: async () => ({ data: {}, etag: '"AAAAAAAAAAI="' }) });
+  const replayed = await workflow.replayDroneDataset(plan({ ifMatch: '"AAAAAAAAAAI="' }), { submitDataset: async () => ({ data: { id: id(90), surveyTaskId: taskId, dataVersionId: id(90), integrityStatus: 'PASSED', telemetryStatus: 'PRESENT', version: 'dataset-v1' }, etag: '"dataset-v1"' }), readTask: async () => ({ data: {}, etag: '"AAAAAAAAAAI="' }) });
   assert.equal(replayed.receipt.datasetId, id(90));
   const freshRuntime = journalRuntime('PREPARED', payload(), id(40), id(7));
   const freshWorkflow = loadWorkflow(freshRuntime.factory);
@@ -133,7 +133,7 @@ test('Operator keeps a 401 dataset command for exact replay after a valid sessio
     submitDataset: async (...args) => {
       requests.push(args);
       if (requests.length === 1) throw { response: { status: 401 } };
-      return { data: { id: id(90), surveyTaskId: taskId }, etag: '"version"' };
+      return { data: { id: id(90), surveyTaskId: taskId, dataVersionId: id(90), integrityStatus: 'PASSED', telemetryStatus: 'PRESENT', version: 'version' }, etag: '"version"' };
     },
     readTask: async () => { throw Error('authentication must be restored first'); },
   };
@@ -152,7 +152,7 @@ test('Operator exact replay also recovers a legacy 401 journal row previously ma
       assert.deepEqual(body, payload());
       assert.equal(ifMatch, '"AAAAAAAAAAE="');
       assert.equal(key, id(40));
-      return { data: { id: id(90), surveyTaskId: taskId }, etag: '"version"' };
+      return { data: { id: id(90), surveyTaskId: taskId, dataVersionId: id(90), integrityStatus: 'PASSED', telemetryStatus: 'PRESENT', version: 'version' }, etag: '"version"' };
     },
     readTask: async () => { throw Error('the journal already contains the request'); },
   });
@@ -187,9 +187,46 @@ test('Operator replays only the active dataset command when immutable warranty h
   const result = await workflow.replayDroneDataset(plan(), {
     submitDataset: async (_taskId, _body, _version, key) => {
       assert.equal(key, id(40));
-      return { data: { id: id(90), surveyTaskId: taskId }, etag: '"version"', location };
+      return { data: { id: id(90), surveyTaskId: taskId, dataVersionId: id(90), integrityStatus: 'PASSED', telemetryStatus: 'PRESENT', version: 'version' }, etag: '"version"', location };
     },
     readTask: async () => { throw Error('must not read'); },
   });
   assert.equal(result.receipt.location, location);
+});
+
+test('dataset rejects duplicate files, invalid video pairs and split bands before journal', async () => {
+  const workflow = loadWorkflow(async () => { throw Error('must not open'); });
+  const band = payload().scope[0];
+  for (const change of [
+    { telemetryFileIds: [id(10)] }, { videoFileIds: [id(10), id(10)] },
+    { pairs: [] }, { pairs: [{ videoFileId:id(10), telemetryFileId:id(77), timeOffsetMilliseconds:0 }] },
+    { pairs: [{ videoFileId:id(12), timeOffsetMilliseconds:0 }] },
+    { scope: [band, { ...band, segmentIds: [id(77)] }] },
+  ]) await assert.rejects(workflow.prepareDroneDatasetIntent(plan({ payload:payload(change) })), /drone_dataset_plan_invalid/);
+});
+
+test('invalid dataset ACK retains the same pending command for reconciliation', async () => {
+  for (const change of [{version:'wrong'}, {telemetryStatus:'MISSING'}, {dataVersionId:id(91)}, {integrityStatus:null}]) {
+    const runtime = journalRuntime(), workflow = loadWorkflow(runtime.factory);
+    const data = {id:id(90), surveyTaskId:taskId, dataVersionId:id(90), integrityStatus:'PASSED', telemetryStatus:'PRESENT', version:'v1', ...change};
+    await assert.rejects(workflow.submitDroneDataset(plan(), { submitDataset: async () => ({data,etag:'"v1"'}) }), /drone_dataset_receipt_invalid/);
+    assert.equal(runtime.intent.status, 'DATASET_UNKNOWN');
+    assert.equal(runtime.intent.key, id(40));
+    assert.equal(runtime.intent.receipt, null);
+  }
+});
+
+test('Operator reads the task after 428 and retains the original dataset without replay', async () => {
+  const runtime = journalRuntime(), workflow = loadWorkflow(runtime.factory);
+  let sends = 0;
+  const transport = {
+    submitDataset: async () => { sends++; throw { response: { status: 428 } }; },
+    readTask: async () => ({ data: { id: taskId, projectId: id(3), operatorId: id(1), version: 'AAAAAAAAAAI=' }, etag: '"AAAAAAAAAAI="' }),
+  };
+  await assert.rejects(workflow.submitDroneDataset(plan(), transport), e => e.response.status === 428);
+  assert.equal(runtime.intent.error.reconciled, true);
+  assert.equal(runtime.intent.status, 'FAILED');
+  assert.deepEqual(runtime.intent.body, payload());
+  await assert.rejects(workflow.replayDroneDataset(plan(), transport));
+  assert.equal(sends, 1);
 });

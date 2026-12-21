@@ -193,7 +193,10 @@ function SubmittedVideos({ scope, taskId, projectId }: { scope: string; taskId: 
     {page?.nextCursor ? <Button appearance="warm" variant="secondary" title="Xem thêm lần nộp" disabled={busy} onPress={() => void load(true)} /> : null}
     {selected ? <View style={styles.fileList}>
       {selected.videos.length === 0 ? <Text>Chưa có tệp video trong bộ dữ liệu.</Text> : selected.videos.map((file, index) =>
-        <Button appearance="warm" key={file.fileId} style={styles.videoAction} icon={<MaterialIcons name="play-circle-outline" size={24} color={colors.accentText}/>} variant="secondary" title={`Mở video ${index + 1} · ${formatVideoBytes(file.sizeBytes)}`} onPress={() => void play(file.fileId)} disabled={busy} />)}
+        <View key={file.fileId} style={styles.fileList}>
+          <Button appearance="warm" style={styles.videoAction} icon={<MaterialIcons name="play-circle-outline" size={24} color={colors.accentText}/>} variant="secondary" title={`Mở video ${index + 1} · ${formatVideoBytes(file.sizeBytes)}`} onPress={() => void play(file.fileId)} disabled={busy} />
+          {file.gpsLabel ? <Text style={typography.bodyMd}>{file.gpsLabel}</Text> : null}
+        </View>)}
     </View> : null}
     {previewInfo ? <Modal visible presentationStyle="fullScreen" supportedOrientations={['portrait', 'landscape-left', 'landscape-right']} animationType="none" onRequestClose={() => immersive ? setImmersive(false) : void stopPreview()}>
       <StatusBar style="light" />

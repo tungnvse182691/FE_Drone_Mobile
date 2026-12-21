@@ -11,7 +11,7 @@ function fixture(temp){
  let task={id:id(2),projectId:id(3),operatorId:id(1),scope:[{routeVersionId:id(4),segmentSetId:id(5),segmentIds:[id(6)],targetBand:'SURFACE'}],status:'NEW_ASSIGNED',version:'AAAAAAAAAAE='};
  let send=async()=>({data:{...task,status:'ACCEPTED',version:'AAAAAAAAAAI='},headers:{etag:'"AAAAAAAAAAI="'}}),reads=0;const posts=[];
  const client={defaults:{get baseURL(){return env;}},post:async(path,body,config)=>{const saved=disk.prepare("SELECT payload FROM local_draft WHERE kind='DRONE_TASK_COMMAND'").all();assert.equal(saved.length,1,'command saved before POST');posts.push({path,body,config});return send();}};
- const deps={'../offline/database':{openDatabase:()=>db,initDatabase:async()=>{}},'../store/auth':{useAuthStore:{getState:()=>state,subscribe:f=>{listeners.push(f);return()=>listeners.splice(listeners.indexOf(f),1);}}},'./authApi':{passwordSessionIdentity:token=>token?JSON.stringify([state.user?.id,token]):null},'./client':{apiClient:client},'expo-crypto':{randomUUID},'./droneApi':{getOperatorSurveyTaskDetailReal:async()=>{reads++;return {data:task,etag:`"${task.version}"`};}}};
+ const deps={'../offline/database':{openDatabase:()=>db,initDatabase:async()=>{}},'../store/auth':{useAuthStore:{getState:()=>state,subscribe:f=>{listeners.push(f);return()=>listeners.splice(listeners.indexOf(f),1);}}},'./authApi':{passwordSessionIdentity:token=>token?JSON.stringify([state.user?.id,token]):null},'./client':{apiClient:client},'expo-crypto':{randomUUID},'./droneApi':{getOperatorSurveyTaskDetailReal:async(taskId,signal,options)=>{assert.equal(options?.requireFreshEtag,true);reads++;return {data:task,etag:`"${task.version}"`};}}};
  const mod={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/api/droneTaskJournal.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{module:mod,exports:mod.exports,require:n=>{if(!deps[n])throw Error(n);return deps[n];},Date});
  return {api:mod.exports,posts,db,file,task,send:f=>send=f,change:patch=>{state={...state,...patch};listeners.slice().forEach(f=>f());},env:v=>env=v,reopen:()=>{disk.close();open();},rows:()=>disk.prepare('SELECT * FROM local_draft ORDER BY id').all()};
 }
@@ -1051,3 +1051,18 @@ test('Operator transfer stops after session leaves and returns while task GET is
  f.transport.readTask=async()=>{state.status='ANONYMOUS';listeners.forEach(f=>f());state.status='AUTHENTICATED';listeners.forEach(f=>f());return {data:{id:id(2),projectId:id(3),operatorId:id(1),status:'ACCEPTED',version:'AAAAAAAAAAE='},etag:'"AAAAAAAAAAE="'};};
  await assert.rejects(workflow.orchestrateDroneUpload(f.plan,f.transport),/operator_session_changed/);assert.equal(opened,0);assert.equal(f.calls.length,0);assert.equal(listeners.size,0);
 });
+
+test('Operator accepts reordered GET scope in accept/decline receipts, never a changed or duplicate segment',withTestFixture('drone-journal',async temp=>{
+ for(const operation of ['accept','decline']) for(const change of ['order','changed','duplicate']) {
+  const f=fixture(temp), journal=await f.api.openDroneTaskJournal(id(2));
+  const band=f.task.scope[0];band.segmentIds.push(id(7));f.task.scope.push({...band,targetBand:'LEFT_EDGE',segmentIds:[id(6)]});
+  const command=await journal.prepare(operation,'Weather');
+  const original=JSON.stringify(command);
+  const scope=[f.task.scope[1],{...band,segmentIds:change==='order'?[id(7),id(6)]:change==='changed'?[id(8),id(6)]:[id(6),id(6)]}];
+  f.send(async()=>({data:{...f.task,scope,status:operation==='accept'?'ACCEPTED':'REJECTED',version:'AAAAAAAAAAI='},headers:{etag:'"AAAAAAAAAAI="'}}));
+  if(change==='order')await journal.dispatch(command.key,true);
+  else await assert.rejects(journal.dispatch(command.key,true));
+  const saved=await journal.read();assert.equal(saved.phase,change==='order'?'RECEIPT':'UNKNOWN_OUTCOME');
+  assert.equal(JSON.stringify(saved.command),original);journal.close();
+ }
+}));

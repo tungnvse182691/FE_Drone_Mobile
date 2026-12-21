@@ -83,7 +83,7 @@ export default function DroneUploadScreen() {
   const datasetNeedsReplay = pendingDataset?.status === 'DATASET_UNKNOWN' ||
     (pendingDataset?.status === 'FAILED' && pendingDataset.error?.status === 401);
   const datasetNeedsReconciliation = !!pendingDataset && !pendingDataset.error?.reconciled &&
-    [403, 404, 409, 412, 422].includes(pendingDataset.error?.status ?? 0);
+    [403, 404, 409, 412, 422, 428].includes(pendingDataset.error?.status ?? 0);
   const [received, setReceived] = useState(false);
   const [verifiedFiles, setVerifiedFiles] = useState<string[]>([]);
   const [savedFiles, setSavedFiles] = useState<(DroneLocalFile & {availability: string})[]>([]);
@@ -438,6 +438,7 @@ export default function DroneUploadScreen() {
     if (status === 403) return 'Bạn không còn quyền nộp dữ liệu cho nhiệm vụ này.';
     if (status === 404) return 'Không tìm thấy nhiệm vụ hoặc bộ dữ liệu.';
     if (status === 409 || status === 412) return 'Trạng thái nhiệm vụ đã thay đổi hoặc có xung đột. Kiểm tra lại nhiệm vụ.';
+    if (status === 428) return 'Thiếu điều kiện nộp dữ liệu. Tải lại nhiệm vụ trước khi gửi. Bản nháp vẫn được giữ.';
     if (status === 422) return 'Máy chủ từ chối thông tin bộ dữ liệu. Kiểm tra lại nhiệm vụ và bản nháp.';
     return code==='drone_upload_paused'?'Đã dừng gửi. Tệp và các phần đã tải vẫn được giữ.':
       code==='drone_upload_cancel_pending'?'Yêu cầu hủy chưa có kết quả. Chọn “Đối soát hủy” để kiểm tra trạng thái phiên.':

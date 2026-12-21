@@ -46,6 +46,7 @@ export interface PositionDto {
   point: PositionPointDto;
   source: string;
   accuracyMeters?: number | null;
+  capturedAt?: string | null;
 }
 
 /** DTO trả về từ GET /api/v1/me/survey-tasks (API-038) & GET /api/v1/survey-tasks/{id} (API-226). */
@@ -314,7 +315,7 @@ export function isPreconditionRequired(error: unknown): boolean {
 /** API-026: authorized dataset read. Backend checks Operator ownership and project scope. */
 export async function getOperatorDatasetReal(datasetId: string): Promise<{ data: DatasetDetailViewDto; etag: string }> {
   const res = await apiClient.get<DatasetDetailViewDto>(`/datasets/${encodeURIComponent(datasetId)}`);
-  return { data: res.data, etag: extractEtagFromResponse(res) };
+  return { data: res.data, etag: extractEtagFromResponse(res, true) };
 }
 
 /** API-025: coverage is independent of upload integrity and dataset receipt. */
@@ -382,19 +383,24 @@ export async function listEligibleOperatorDronesReal(
 ): Promise<EligibleDronePageDto> {
   if (!isDroneResourceId(taskId)) throw Error('invalid_task_id');
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw Error('invalid_limit');
+  if (cursor != null && (!cursor.trim() || cursor.length > 4096)) throw Error('invalid_cursor');
   const params: Record<string, string | number> = { limit };
   if (cursor) params.cursor = cursor;
   const res = await apiClient.get<EligibleDronePageDto>(
     `/survey-tasks/${encodeURIComponent(taskId)}/eligible-drones`,
     { params },
   );
-  if (!res.data || !Array.isArray(res.data.items) || (res.data.nextCursor !== null && typeof res.data.nextCursor !== 'string')) {
+  if (!res.data || !Array.isArray(res.data.items) || res.data.items.length > limit ||
+      (res.data.nextCursor !== null && (typeof res.data.nextCursor !== 'string' || !res.data.nextCursor.trim() ||
+        res.data.nextCursor.length > 4096 || res.data.nextCursor === cursor))) {
     throw Error('eligible_drone_response_invalid');
   }
+  const ids = new Set<string>();
   for (const item of res.data.items) {
-    if (!isDroneResourceId(item?.id) || typeof item.serialNo !== 'string' || !item.serialNo.trim()) {
+    if (!isDroneResourceId(item?.id) || ids.has(item.id.toLowerCase()) || typeof item.serialNo !== 'string' || !item.serialNo.trim()) {
       throw Error('eligible_drone_response_invalid');
     }
+    ids.add(item.id.toLowerCase());
   }
   return res.data;
 }
@@ -515,13 +521,37 @@ export async function declineOperatorSurveyTaskReal(
 export async function getOperatorWorkPackageReal(
   taskId: string,
 ): Promise<SurveyWorkPackageWithEtag> {
+  if (!isDroneResourceId(taskId)) throw Error('invalid_task_id');
   const res = await apiClient.get<SurveyTaskWorkPackageDto>(
     `/survey-tasks/${encodeURIComponent(taskId)}/work-package`,
   );
-  return {
-    data: res.data,
-    etag: extractEtagFromResponse(res),
+  const etag = extractEtagFromResponse(res, true);
+  const work = res.data, task = work?.task;
+  if (work?.schemaVersion !== 'anh01.survey-work.v1' || task?.id?.toLowerCase() !== taskId.toLowerCase() ||
+      !isDroneResourceId(task.projectId) || !isDroneResourceId(task.operatorId) ||
+      !task.version || work.scopeVersion !== task.version || etag !== `"${task.version}"` ||
+      !Array.isArray(task.scope) || !Array.isArray(work.geometryRefs)) throw Error('operator_work_package_invalid');
+  // BE groups by route + segment set and takes the union across target bands.
+  const pinned = new Map<string, Set<string>>();
+  const key = (group: SurveyGeometryRefDto) => {
+    if (!isDroneResourceId(group?.routeVersionId) || !isDroneResourceId(group.segmentSetId) ||
+        !Array.isArray(group.segmentIds) || !group.segmentIds.every(isDroneResourceId)) throw Error('operator_work_package_invalid');
+    return `${group.routeVersionId}:${group.segmentSetId}`.toLowerCase();
   };
+  for (const band of task.scope) {
+    const route = key(band);
+    const segments = pinned.get(route) ?? new Set<string>();
+    for (const id of band.segmentIds) segments.add(id.toLowerCase());
+    pinned.set(route, segments);
+  }
+  for (const ref of work.geometryRefs) {
+    const route = key(ref), segments = pinned.get(route);
+    if (!segments || ref.segmentIds.length !== segments.size || ref.segmentIds.some(id => !segments.delete(id.toLowerCase())))
+      throw Error('operator_work_package_invalid');
+    pinned.delete(route);
+  }
+  if (pinned.size) throw Error('operator_work_package_invalid');
+  return { data: work, etag };
 }
 
 /**
@@ -691,7 +721,7 @@ export async function submitOperatorDatasetReal(
     const location = res.headers?.location ?? res.headers?.Location;
     return {
       data: res.data,
-      etag: extractEtagFromResponse(res),
+      etag: extractEtagFromResponse(res, true),
       ...(typeof location === 'string' ? { location } : {}),
     };
   } catch (error) {

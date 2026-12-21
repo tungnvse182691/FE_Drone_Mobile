@@ -85,7 +85,7 @@ test('no-SRT MISSING receipt preserves exact journal request after timeout; SRT 
   const runtime=journalRuntime('PREPARED',body),workflow=loadWorkflow(runtime.factory);let original,replayed;
   await assert.rejects(workflow.submitDroneDataset(plan({payload:body}),{submitDataset:async(...a)=>{original=a;throw Error('timeout');}}));
   assert.equal(runtime.intent.status,'DATASET_UNKNOWN');
-  const result=await workflow.replayDroneDataset(plan({payload:body}),{submitDataset:async(...a)=>{replayed=a;return {data:{id:id(90),surveyTaskId:id(2),dataVersionId:id(91),integrityStatus:'VERIFIED',telemetryStatus:withSrt?'PRESENT':'MISSING',version:'dataset-v1'},etag:'"dataset-v1"'};}});
+  const result=await workflow.replayDroneDataset(plan({payload:body}),{submitDataset:async(...a)=>{replayed=a;return {data:{id:id(90),surveyTaskId:id(2),dataVersionId:id(90),integrityStatus:'PASSED',telemetryStatus:withSrt?'PRESENT':'MISSING',version:'dataset-v1'},etag:'"dataset-v1"'};}});
   assert.deepEqual(replayed,original);assert.equal(result.status,'DATASET_CONFIRMED');
  }
 });

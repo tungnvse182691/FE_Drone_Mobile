@@ -12,7 +12,7 @@ function fixture({duringOpen,preview=false}={}){
   'expo-status-bar':{StatusBar:'StatusBar'},
   '../../store/auth':{useAuthStore:auth},'../../api/droneDatasetWorkflow':{operatorDatasetScope:()=>scope},
   '../../api/operatorVideoCache':{openOperatorVideo:async(...args)=>{downloads++;assert.deepEqual(args.slice(0,5),['owner','task','project','dataset','video']);await duringOpen?.(args[5],args[6],args[7]);return lease;}},
-  '../../api/operatorVideoReadback':{operatorVideoError:()=> 'SAFE ERROR',listOperatorVideos:async()=>({items:[{id:'dataset',versionNo:1}],nextCursor:null}),readOperatorVideos:async()=>({videos:[{fileId:'video',sizeBytes:1048576}],dataset:{telemetryStatus:'MISSING'}})},
+  '../../api/operatorVideoReadback':{operatorVideoError:()=> 'SAFE ERROR',listOperatorVideos:async()=>({items:[{id:'dataset',versionNo:1}],nextCursor:null}),readOperatorVideos:async()=>({videos:[{fileId:'video',sizeBytes:1048576,gpsLabel:'Cần bổ sung dữ liệu GPS'}],dataset:{telemetryStatus:'MISSING'}})},
  }});
  ui.render();
  return {...ui,orientations,disposed:()=>disposed,downloads:()=>downloads,background:()=>background('background'),invalidate:()=>{scope='other';subscribers.forEach(fn=>fn());}};
@@ -24,6 +24,7 @@ test('Terrain video actions keep orange refresh and light submission and playbac
   const check=(title,variant='primary')=>{const n=action(title);assert.equal(n.props.appearance,'warm');assert.equal(n.props.variant,variant);const style=n.props.style;for(const st of [style].flat(Infinity).filter(Boolean))assert.equal(st.backgroundColor,undefined,'button states must own their background');};
   check('Xem video đã gửi');ui.press('Xem video đã gửi');await ui.flush();
   check('Làm mới video đã gửi');check('Lần nộp 1','secondary');ui.press('Lần nộp 1');await ui.flush();check('Mở video 1 · 1,0 MB','secondary');
+  assert.match(JSON.stringify(ui.nodes()), /Cần bổ sung dữ liệu GPS/);
  }finally{ui.unmount();}
 });
 

@@ -54,3 +54,17 @@ test('processing null, empty, simultaneous and unknown statuses remain distinct'
  for(const part of ['Đang chờ: 2','Thành công: 1','Thất bại: 1','NEW_STATE: 3'])assert.ok(text.includes(part));
  assert.throws(()=>h.api.operatorProcessingText({FAILED:-1}));
 });
+
+test('GPS checks bind only to their own video and do not infer success from integrity', async () => {
+ const h=fixture();
+ const read=async()=> (await h.api.readOperatorVideos('owner',id(1),id(2),id(4))).videos[0].gpsLabel;
+ assert.equal(await read(), undefined);
+ for(const [status,label] of [['PENDING',/Đang chờ/],['SYSTEM_RETRY',/kiểm tra lại/],['SYSTEM_ERROR',/lỗi/],['SUPPLEMENT_REQUIRED',/bổ sung/],['PASSED',/đạt yêu cầu/],['NEW',/Chưa xác định/]]){
+  h.dataset.videoGpsChecks=[{videoFileId:id(5),status,reasonCode:null}];
+  assert.match(await read(),label);
+ }
+ h.dataset.videoGpsChecks.push({videoFileId:id(5), status:'PASSED'});
+ await assert.rejects(read(), /operator_video_gps_invalid/);
+ h.dataset.videoGpsChecks=[{videoFileId:id(6),status:'PASSED'}];
+ await assert.rejects(read(), /operator_video_gps_invalid/);
+});
