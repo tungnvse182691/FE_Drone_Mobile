@@ -30,6 +30,7 @@ export default function ReporterHomeScreen() {
   const status = useAuthStore(state => state.status);
   const scope = passwordSessionIdentity(token);
   const enabled = isReporterSession({ user, token, status }) && !!scope;
+  const displayName = enabled ? user?.full_name?.trim().replace(/\s+/g, ' ') : undefined;
   const query = useInfiniteQuery({ ...reporterReportsOptions(scope ?? 'guest'), enabled });
   const { refetch } = query;
   useFocusEffect(useCallback(() => { if (enabled) void refetch(); }, [enabled, refetch]));
@@ -85,35 +86,33 @@ export default function ReporterHomeScreen() {
   return (
     <ProviderInsetScreens>
     <SafeAreaScreen appearance="reporter" scroll contentContainerStyle={styles.homeScroll}>
-      <ReporterHeader title={user?.full_name ? `Chào ${user.full_name.trim().split(/\s+/).at(-1)}!` : 'Trang chủ'} subtitle={dateLabel} rightAction={
+      <ReporterHeader title={displayName ? `Chào ${displayName}!` : 'Trang chủ'} subtitle={dateLabel} rightAction={
           <Pressable onPress={() => router.push(REPORTER_PROFILE)}
             style={({ pressed }) => [styles.profileBtn, pressed && styles.profileBtnPressed]}
             accessibilityRole="button" accessibilityLabel="Hồ sơ tài khoản">
             <MaterialIcons name="person-outline" size={22} color={colors.onSurface} />
           </Pressable>
         } />
-      <View style={styles.homeBody}>
       {enabled && !query.isPending && !query.isError ? (
-        <View testID="reporter-home-overview">
-          <Card style={overview.card}>
-            <View style={overview.body}>
+        <View testID="reporter-home-overview" style={[overview.card, overview.body]}>
               <OverviewRoadImage testID="reporter-home-overview-art" source={require('../../assets/reporter/terrain-road.png')} />
               <View style={overview.heading}>
                 <Text style={overview.title}>Phản ánh của tôi</Text>
-                <Text accessibilityLiveRegion="polite" style={overview.description}>
-                  {summaryReady && statusesKnown ? <><Text style={overview.metric}>{summary.completedCount}/{summary.total}</Text> đã hoàn tất</> : summaryReady ? `${published.length}/${summary.total} phản ánh có tiến độ công bố` : 'Mở danh sách để xem thêm phản ánh.'}
-                </Text>
+                {!summaryReady || statusesKnown ? (
+                  <Text accessibilityLiveRegion="polite" style={overview.description}>
+                    {summaryReady ? <><Text style={overview.metric}>{summary.completedCount}/{summary.total}</Text> đã khắc phục</> : 'Mở danh sách để xem thêm phản ánh.'}
+                  </Text>
+                ) : null}
                 {summaryReady && statusesKnown ? <View style={overview.progressTrack}><View style={[overview.progressFill, { width: `${summary.total ? Math.round(summary.completedCount / summary.total * 100) : 0}%` }]} /></View> : null}
               </View>
               {summaryReady ? <View style={[overview.panel, overview.stats, dark && overview.darkPanel]}>
                 <View style={overview.statCell}><Text style={overview.statCount}>{summary.total}</Text><Text style={overview.statLabel}>Đã gửi</Text></View>
-                <View style={[overview.statCell, overview.statDivider]}><Text style={overview.statCount}>{summary.inProgressCount}</Text><Text style={overview.statLabel}>Đang sửa</Text></View>
-                <View style={[overview.statCell, overview.statDivider]}><Text style={overview.statCount}>{summary.completedCount}</Text><Text style={overview.statLabel}>Đã nghiệm thu</Text></View>
+                <View style={[overview.statCell, overview.statDivider]}><Text style={overview.statCount}>{summary.inProgressCount}</Text><Text style={overview.statLabel}>Đang xử lý</Text></View>
+                <View style={[overview.statCell, overview.statDivider]}><Text style={overview.statCount}>{summary.completedCount}</Text><Text style={overview.statLabel}>Đã khắc phục</Text></View>
               </View> : null}
-            </View>
-          </Card>
         </View>
       ) : null}
+      <View style={styles.homeBody}>
       <View style={styles.actions}>
         <Pressable testID="reporter-action-report" accessibilityRole="button" accessibilityLabel="Gửi phản ánh" onPress={() => { startNewReporterForm(); router.push(REPORTER_REPORT); }} style={({ pressed }) => [styles.quickAction, styles.primaryAction, pressed && styles.actionPressed]}>
           <MaterialIcons name="photo-camera" size={19} color={colors.onPrimary} /><Text style={[typography.labelLg, styles.primaryActionText]}>Gửi phản ánh</Text>
@@ -337,7 +336,7 @@ const styles = StyleSheet.create({
   heroImage: { opacity: 0.88 },
   heroContent: { paddingHorizontal: spacing.md, paddingBottom: spacing.md, gap: spacing.md },
   heroTitle: { ...typography.headlineLg, fontSize: 30, lineHeight: 38, color: reporterTerrain.onHeader, paddingTop: spacing.sm, paddingBottom: spacing.md },
-  homeBody: { flexGrow: 1, backgroundColor: colors.background, borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl, padding: spacing.md, paddingTop: spacing.lg, paddingBottom: spacing.lg },
+  homeBody: { flexGrow: 1, backgroundColor: colors.background, padding: spacing.md, paddingBottom: spacing.lg },
   profileBtn: {
     width: 48,
     minHeight: 48,
