@@ -1,7 +1,8 @@
 import React, { useCallback, useState } from 'react';
-import { ActivityIndicator, BackHandler, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, BackHandler, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { measurementNote } from '../../src/utils/crew-chainage';
 import { normalRoute } from '../../src/api/crewNormalDispatch';
 import type { CrewProject } from '../../src/api/crewApi';
 import { batchReadError, fieldRoute, type CrewBatch } from '../../src/api/defectGroups';
@@ -74,7 +75,7 @@ function BatchBrowser({ owner }: { owner: QueueIdentity }) {
 
   return <SafeAreaScreen appearance="crew" contentContainerStyle={styles.fill} header={
     <AppHeader showBack fallbackRoute={CREW_TASKS} onBack={project ? back : undefined}
-      subtitle={batchId ? (repairs ? 'Chi tiết nhóm sửa chữa' : 'Chi tiết lô đo') : project ? project.name : 'Phân công · Chọn dự án'} />
+      subtitle={batchId ? (repairs ? 'Chi tiết nhóm sửa chữa' : 'Chi tiết lô đo') : project ? project.name : 'Chọn dự án'} />
   }>
     {project && !batchId ? <View style={styles.tabs} accessibilityRole="tablist">
       {['Lô đo', 'Nhóm sửa chữa'].map((text, i) => <Pressable key={text} accessibilityRole="tab"
@@ -110,16 +111,24 @@ function Row({ title, label, onPress, children }: {
   </Pressable>;
 }
 
-function SectionIntro({ title, description }: { title: string; description: string }) {
-  return <Card style={styles.intro}>
-    <View style={styles.introIcon}>
-      <MaterialIcons name="format-list-bulleted" size={20} color={colors.accentText} />
-    </View>
-    <View style={styles.copy}>
-      <Text style={styles.title}>{title}</Text>
-      <Text style={styles.body}>{description}</Text>
-    </View>
-  </Card>;
+function Heading({ title, detail }: { title: string; detail: string }) {
+  return <View style={styles.line}><Text accessibilityRole="header" style={[styles.title,styles.flex]}>{title}</Text><Text style={styles.caption}>{detail}</Text></View>;
+}
+
+function Status({ label }: { label: string }) {
+  const done = ['Đã nộp','Đã hoàn tất','Đã xác nhận'].includes(label);
+  const active = label === 'Đang đo' || label === 'Đã nhận';
+  return <Text style={[styles.pill, done && styles.done, active && styles.active]}>{label}</Text>;
+}
+
+function batchLabel(batch: CrewBatch) {
+  const p = batch.progress;
+  if (p.reworkCount) return 'Cần bổ sung';
+  if (p.assignedCount && p.cancelledCount === p.assignedCount) return 'Đã hủy';
+  const total = p.assignedCount - p.cancelledCount;
+  if (total > 0 && p.completedCount === total) return 'Đã hoàn tất';
+  if (total > 0 && p.submittedCount === total) return 'Đã nộp';
+  return p.submittedCount || batch.items.some(i => i.status === 'InProgress') ? 'Đang đo' : 'Được giao';
 }
 
 function ReadState({ error, retry }: { error?: unknown; retry: () => void }) {
@@ -135,9 +144,9 @@ type PageQuery<T> = {
   refetch: () => unknown; fetchNextPage: () => unknown;
 };
 
-function Pages<T>({ query, empty, id, row, header }: {
+function Pages<T>({ query, empty, id, row, header, filter }: {
   query: PageQuery<T>; empty: string; id: (item: T) => string; row: (item: T) => React.ReactElement;
-  header?: React.ReactElement;
+  header?: React.ReactElement; filter?: (item:T) => boolean;
 }) {
   const refresh = () => { void query.refetch(); };
   if (query.error || !query.data || (query.isFetching && !query.isFetchingNextPage)) {
@@ -157,7 +166,7 @@ function Pages<T>({ query, empty, id, row, header }: {
       rows.set(id(item), item);
     }
   }
-  return <FlatList data={[...rows.values()]} keyExtractor={id} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.list}
+  return <FlatList keyboardShouldPersistTaps="handled" data={[...rows.values()].filter(item => !filter || filter(item))} keyExtractor={id} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.list}
     onRefresh={refresh} refreshing={false} renderItem={({ item }) => row(item)}
     ListHeaderComponent={header}
     ListEmptyComponent={<Text style={styles.body}>{empty}</Text>}
@@ -167,33 +176,47 @@ function Pages<T>({ query, empty, id, row, header }: {
 
 function Projects({ owner, select }: { owner: QueueIdentity; select: (project: CrewProject) => void }) {
   const query = useBatchProjects(owner);
-  return <Pages query={query} id={project => project.projectId} empty="Chưa có dự án được giao."
-    header={<SectionIntro title="Phân công của bạn" description="Chọn dự án để xem lô đo và nhóm sửa chữa được giao." />}
-    row={project => <Row title={project.name} label={'Xem lô đo · ' + project.name}
+  const [search, setSearch] = useState('');
+  const term = search.trim().toLocaleLowerCase('vi');
+  const matches = (project: CrewProject) => `${project.name} ${project.projectCode}`.toLocaleLowerCase('vi').includes(term);
+  const count = query.data?.pages.reduce((sum,page) => sum + page.items.filter(matches).length, 0) ?? 0;
+  return <Pages query={query} id={project => project.projectId} filter={matches}
+    empty={term ? 'Không tìm thấy trong các dự án đã tải.' : 'Chưa có dự án được giao.'}
+    header={<View style={styles.searchHeader}>
+      <View style={styles.search}><MaterialIcons name="search" size={21} color={colors.secondary}/>
+        <TextInput style={[styles.body,styles.flex]} placeholderTextColor={colors.muted} placeholder="Tìm tên hoặc mã dự án" accessibilityLabel="Tìm tên hoặc mã dự án" value={search} onChangeText={setSearch} autoCorrect={false}/>
+        {search ? <Pressable accessibilityRole="button" accessibilityLabel="Xóa tìm kiếm" hitSlop={10} onPress={()=>setSearch('')}><MaterialIcons name="close" size={22} color={colors.secondary}/></Pressable> : null}
+      </View>
+      <Heading title="Dự án được giao" detail={`${count} dự án${query.hasNextPage ? ' đã tải' : ''}`} />
+    </View>}
+    row={project => <Pressable accessibilityRole="button" accessibilityLabel={'Xem lô đo · ' + project.name} style={({pressed})=>pressed && styles.pressed}
       onPress={() => { if (sameQueueIdentity(owner)) select(project); }}>
-      <Text style={styles.code}>{project.projectCode}</Text>
-      <Text style={styles.body}>Xem lô đo và nhóm sửa chữa</Text>
-    </Row>} />;
+      <Card style={styles.row}><View style={styles.introIcon}><MaterialIcons name="folder-open" size={22} color={colors.primaryDark}/></View>
+        <View style={styles.copy}><Text style={styles.title}>{project.name}</Text><Text style={styles.caption}>{project.projectCode}</Text></View>
+        <MaterialIcons name="chevron-right" size={22} color={colors.primaryDark}/></Card>
+    </Pressable>} />;
 }
 
 function Summary({ batch }: { batch: CrewBatch }) {
   const { assignedCount, submittedCount, pmConfirmedCount, reworkCount, pmReviewedCount, cancelledCount } = batch.progress;
   return <>
+    <View style={styles.line}><Text style={[styles.title,styles.flex]}>Lô đo · {shortId(batch.id)}</Text><Status label={batchLabel(batch)}/></View>
     {batch.parentBatchId ? <Text style={styles.badge}>Lô bổ sung · từ {shortId(batch.parentBatchId)}</Text> : null}
-    <Text style={styles.code}>Nhóm hư hỏng · {shortId(batch.groupId)}</Text>
-    <Text style={styles.body}>Hạn đo · {formatVietnamDateTime(batch.dueAt)}</Text>
+    <Text style={styles.caption}>Nhóm hư hỏng · {shortId(batch.groupId)}</Text>
+    <View style={styles.line}><MaterialIcons name="schedule" size={16} color={colors.secondary}/><Text style={[styles.caption,styles.flex]}>Hạn đo · {formatVietnamDateTime(batch.dueAt)}</Text></View>
+    <View style={styles.track} accessibilityRole="progressbar" accessibilityValue={{min:0,max:assignedCount,now:submittedCount}}><View style={[styles.fillBar,{width:assignedCount ? `${Math.min(100,100*submittedCount/assignedCount)}%` : '0%'}]}/></View>
     <View style={styles.progressRow}>
       <View style={styles.progressStat}>
         <Text style={styles.progressValue}>{submittedCount}/{assignedCount}</Text>
-        <Text style={styles.progressLabel}>đã nộp</Text>
+        <Text style={styles.progressLabel}>Đã nộp</Text>
       </View>
       <View style={styles.progressStat}>
         <Text style={styles.progressValue}>{pmConfirmedCount}</Text>
-        <Text style={styles.progressLabel}>đã xác nhận</Text>
+        <Text style={styles.progressLabel}>Đã xác nhận</Text>
       </View>
       <View style={styles.progressStat}>
         <Text style={styles.progressValue}>{pmReviewedCount}</Text>
-        <Text style={styles.progressLabel}>đã xem xét</Text>
+        <Text style={styles.progressLabel}>Đã xem xét</Text>
       </View>
       {cancelledCount > 0 ? <View style={styles.progressStat}>
         <Text style={styles.progressValue}>{cancelledCount}</Text>
@@ -212,12 +235,12 @@ function Batches({ owner, project, select }: {
 }) {
   const query = useCrewBatches(owner, { projectId: project.projectId });
   return <Pages query={query} id={batch => batch.id} empty="Bạn chưa được giao lô đo nào trong dự án này."
-    header={<SectionIntro title="Các lô trong dự án" description={`${project.name} · ${project.projectCode}. Mở một lô để xem tiến độ và đi vào từng điểm đo.`} />}
-    row={batch => <Row title={'Lô đo · ' + shortId(batch.id)}
-      label={`Mở lô đo ${shortId(batch.id)}, đã nộp ${batch.progress.submittedCount} trên ${batch.progress.assignedCount}, hạn ${formatVietnamDateTime(batch.dueAt)}`}
+    header={<Heading title="Lô đo được giao" detail={project.projectCode}/>}
+    row={batch => <Pressable accessibilityRole="button" style={({pressed})=>pressed && styles.pressed}
+      accessibilityLabel={`Mở lô đo ${shortId(batch.id)}, đã nộp ${batch.progress.submittedCount} trên ${batch.progress.assignedCount}, hạn ${formatVietnamDateTime(batch.dueAt)}`}
       onPress={() => { if (sameQueueIdentity(owner)) select(batch.id); }}>
-      <Summary batch={batch} />
-    </Row>} />;
+      <Card style={styles.panel}><Summary batch={batch}/><View style={styles.link}><Text style={[styles.accent,styles.flex]}>Xem {batch.items.length} điểm đo</Text><MaterialIcons name="chevron-right" size={22} color={colors.primaryDark}/></View></Card>
+    </Pressable>} />;
 }
 
 function Detail({ owner, projectId, batchId }: { owner: QueueIdentity; projectId: string; batchId: string }) {
@@ -228,23 +251,30 @@ function Detail({ owner, projectId, batchId }: { owner: QueueIdentity; projectId
   if (query.error || query.isFetching || !batch) return <ReadState error={query.error} retry={refresh} />;
   return <FlatList data={batch.items} keyExtractor={item => item.id} contentInsetAdjustmentBehavior="automatic" contentContainerStyle={styles.list}
     onRefresh={refresh} refreshing={false}
-    ListHeaderComponent={<Card style={styles.copy}>
-      <Text style={styles.eyebrow}>LÔ ĐO {shortId(batch.id)}</Text>
-      <Text style={styles.title}>Các điểm đang được giao cho bạn</Text>
+    ListHeaderComponent={<View style={styles.searchHeader}><Card style={styles.panel}>
       <Summary batch={batch} />
-      {batch.instructions ? <Text style={styles.body}>{batch.instructions}</Text> : null}
-    </Card>}
-    renderItem={({ item, index }) => <Row title={`Điểm ${index + 1} · ${shortId(item.defectId)}`}
-      label={`Mở nhiệm vụ đo điểm ${index + 1}, ${fieldTaskStatusLabel(item.status)}, ${fieldMeasurementTitle(measurements[item.requiredMeasurementType])}`}
-      onPress={() => { if (sameQueueIdentity(owner)) router.push(fieldRoute(batch, item)); }}>
-      <Text style={styles.accent}>{fieldTaskStatusLabel(item.status)}</Text>
-      <Text style={styles.body}>{fieldMeasurementTitle(measurements[item.requiredMeasurementType])}</Text>
-      {item.instructions && item.instructions !== batch.instructions ? <Text style={styles.body}>{item.instructions}</Text> : null}
-      <Text style={styles.code}>Nhiệm vụ · {shortId(item.fieldTaskId)}</Text>
-      {formatMeasurementScope(item.measurementScope) ? (
-        <Text style={styles.body}>{formatMeasurementScope(item.measurementScope)}</Text>
-      ) : null}
-    </Row>} />;
+      {batch.instructions?.trim() ? <Text style={styles.body}>{batch.instructions.trim()}</Text> : null}
+    </Card><Heading title="Điểm đo" detail={`${batch.items.length} điểm`}/></View>}
+    renderItem={({ item, index }) => {
+      const note = measurementNote(item.instructions);
+      const extra = (note?.instructions ?? item.instructions)?.trim();
+      const scope = formatMeasurementScope(item.measurementScope);
+      const status = item.status === 'InProgress' ? 'Đang đo' : item.status === 'NewAssigned' ? 'Mới giao' : fieldTaskStatusLabel(item.status);
+      const measure = fieldMeasurementTitle(measurements[item.requiredMeasurementType]);
+      return <Pressable accessibilityRole="button" style={({pressed})=>pressed && styles.pressed}
+        accessibilityLabel={`Mở nhiệm vụ đo điểm ${index + 1}, ${status}, ${measure}${note ? `, lý trình ${note.station} m` : ''}`}
+        onPress={() => { if (sameQueueIdentity(owner)) router.push(fieldRoute(batch, item)); }}>
+        <Card style={styles.panel}><View style={styles.line}>
+          <View style={styles.number}><Text style={styles.accent}>{String(index+1).padStart(2,'0')}</Text></View>
+          <View style={styles.flex}><Text style={styles.title}>Điểm {index+1}</Text><Text style={styles.caption}>{shortId(item.defectId)}</Text></View>
+          <Status label={status}/><MaterialIcons name="chevron-right" size={20} color={colors.primaryDark}/>
+        </View>
+        <View style={styles.line}><Text style={[styles.measure,styles.flex]}>{measure}</Text>{note && <Text style={styles.accent}>Lý trình {note.station} m</Text>}</View>
+        <View style={styles.line}><Text style={[styles.caption,styles.flex]}>{note ? `${note.segment ? `Đoạn ${note.segment} · ` : ''}Cách đầu tuyến ${note.offset} m` : 'Nhiệm vụ'}</Text><Text style={styles.caption}>{shortId(item.fieldTaskId)}</Text></View>
+        {extra && extra !== batch.instructions?.trim() ? <Text style={styles.body}>{extra}</Text> : null}
+        {scope && scope !== extra && scope !== item.instructions ? <Text style={styles.body}>{scope}</Text> : null}
+        </Card></Pressable>;
+    }} />;
 }
 
 function RepairGroups({ owner, project, select }: { owner: QueueIdentity; project: string; select: (id: string) => void }) {
@@ -275,24 +305,33 @@ function RepairGroup({ owner, project, id }: { owner: QueueIdentity; project: st
 }
 
 const styles = StyleSheet.create({
-  tabs: { flexDirection: 'row', gap: spacing.xs, paddingVertical: spacing.xs },
+  tabs: { flexDirection: 'row', marginVertical: spacing.sm, backgroundColor: colors.divider, borderRadius: 16, padding: spacing.xs },
   tab: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 48, borderRadius: 16 },
-  activeTab: { backgroundColor: colors.accentSoft },
+  activeTab: { backgroundColor: colors.surface },
   fill: { flex: 1, paddingVertical: 0 },
   list: { gap: spacing.sm, paddingVertical: spacing.sm, paddingBottom: spacing.lg },
-  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 48 },
+  row: { borderWidth: 1, borderColor: colors.border, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 48 },
   copy: { flexShrink: 1, flexGrow: 1, minWidth: 0, gap: spacing.xs },
-  intro: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, marginBottom: spacing.xs },
-  introIcon: { width: 36, height: 36, borderRadius: 18, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
+  flex: {flex:1,minWidth:0},
+  panel: {gap:spacing.sm,borderWidth:1,borderColor:colors.border,borderRadius:16},
+  line: {flexDirection:'row',alignItems:'center',gap:spacing.sm},
+  searchHeader: {gap:spacing.md,marginBottom:spacing.xs},
+  search: {flexDirection:'row',alignItems:'center',gap:spacing.sm,paddingHorizontal:spacing.md,minHeight:48,borderWidth:1,borderColor:colors.border,borderRadius:14,backgroundColor:colors.surface},
+  number: {width:36,height:36,borderRadius:12,alignItems:'center',justifyContent:'center',backgroundColor:colors.accentSubtle},
+  link: {flexDirection:'row',alignItems:'center',paddingTop:spacing.sm,marginTop:spacing.xs,borderTopWidth:1,borderColor:colors.divider},
+  pill: {...type.labelSm,paddingHorizontal:spacing.sm,paddingVertical:spacing.xs,borderRadius:20,color:colors.primaryDark,backgroundColor:colors.accentSubtle,maxWidth:'48%'},
+  done: {backgroundColor:colors.completedSurface,color:colors.completedText},
+  active: {backgroundColor:colors.inProgressSurface,color:colors.inProgressText},
+  caption:{...type.caption,color:colors.secondary},measure:{...type.labelLg,color:colors.neutral},
+  track:{height:7,borderRadius:4,backgroundColor:colors.divider,overflow:'hidden'},fillBar:{height:7,backgroundColor:colors.primary,borderRadius:4},
+  introIcon: { width: 44, height: 44, borderRadius: 12, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
   pressed: { opacity: 0.75 },
   title: { ...type.titleMd, color: colors.neutral },
-  eyebrow: { ...type.labelSm, color: colors.secondary, letterSpacing: 0.6 },
   body: { ...type.bodyMd, color: colors.secondary },
-  code: { ...type.labelSm, color: colors.accentText },
   accent: { ...type.labelLg, color: colors.accentText },
   badge: { ...type.labelSm, color: colors.accentText },
-  progressRow: { flexWrap: 'wrap', flexDirection: 'row', gap: spacing.md, paddingTop: spacing.xs },
-  progressStat: { minWidth: 72 },
+  progressRow: { flexWrap: 'wrap', flexDirection: 'row', gap: spacing.xs, paddingTop: spacing.xs },
+  progressStat: { flex: 1, minWidth: 70, alignItems:'center' },
   progressValue: { ...type.titleMd, color: colors.neutral },
   warningValue: { ...type.titleMd, color: colors.accentText },
   progressLabel: { ...type.labelSm, color: colors.secondary },

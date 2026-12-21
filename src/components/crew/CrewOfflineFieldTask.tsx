@@ -21,7 +21,7 @@ import { canPrepareOfflineRepairFinish, prepareOfflineRepairAssessment, prepareO
 import { repairDraftInputMessage } from '../../api/crewRepairWorkflow';
 import { currentFieldContext, openFieldRuntime, loadFieldDraft, readHistoricalFieldDraft, signedCaptureReady, fieldErrorMessage, type FieldDraft } from '../../api/crewFieldDraft';
 import { recordNormalOfflineStep, sealNormalOfflineRepair, syncNormalOfflineDossier, normalOfflineCloseoutConfirmed, type NormalDossierSyncStage } from '../../api/crewNormalOffline';
-import { normalOfflinePresentation, normalOfflineSyncProgress } from '../../utils/crew-normal-offline-presentation';
+import { normalOfflinePresentation, normalOfflineSyncProgress, syncStageFailure } from '../../utils/crew-normal-offline-presentation';
 import { crewTaskDisplayCode } from '../../utils/display-code';
 import { DisplayCodeText } from '../DisplayCodeText';
 import { recoverAndDownloadCrewOfflineTask, readOfflineFastTrackEligibility } from '../../api/crewOfflinePreparation';
@@ -319,10 +319,12 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
     running.current=true;setBusy(true);setNotice('');
     setNormalSyncIssue('');
     const syncFeedback=action==='sync'&&repair?.mode==='Normal';
+    let lastStage: NormalDossierSyncStage | 'preparing' = 'preparing';
     setNormalSyncStage(syncFeedback?'preparing':null);
     try {
       if(action==='sync') {
         const result=await syncNormalOfflineDossier(identity,projectId,taskId,undefined,syncFeedback?stage=>{
+          lastStage=stage;
           if(live.current&&sameQueueIdentity(identity))setNormalSyncStage(stage);
         }:undefined);
         if(live.current&&sameQueueIdentity(identity)){
@@ -344,7 +346,7 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
         const message=(error as Error)?.message==='offline_fasttrack_authority_source_required'
           ?'Chưa có xác nhận đủ điều kiện trong thời hạn. Kết nối mạng và tải lại nhiệm vụ trước khi bắt đầu.'
           :fieldErrorMessage(error);
-        if(syncFeedback)setNormalSyncIssue(message);
+        if(syncFeedback)setNormalSyncIssue(syncStageFailure(lastStage,error) ?? message);
         else setNotice(message);
       }
     }

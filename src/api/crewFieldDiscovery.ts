@@ -674,7 +674,7 @@ const notices: Record<string, string> = {
   discovery_binding_changed: 'Liên kết nhiệm vụ sửa nhanh đã thay đổi. Tải lại ghi nhận để kiểm tra.',
   discovery_command_pending: 'Kết quả lần gửi trước chưa rõ. Kiểm tra lại lần gửi để tiếp tục.',
   discovery_readback_invalid: 'Chưa đối chiếu được kết quả ghi nhận từ máy chủ.',
-  field_observation_evidence_invalid: 'Kiểm tra ảnh đã chọn: tối đa 20 ảnh, không trùng tệp và mọi ảnh gửi đi phải được máy chủ xác minh. Nháp và ảnh vẫn được giữ.',
+  field_observation_evidence_invalid: 'Có ảnh chưa hợp lệ. Kiểm tra lại trước khi gửi.',
   field_observed_at_invalid: 'Thời điểm quan sát phải từ lúc được giao nhiệm vụ đến lúc máy chủ nhận. Kiểm tra thời gian và gửi lại; nháp vẫn được giữ.',
   defect_type_invalid: 'Loại hư hỏng này không còn khả dụng. Vui lòng kiểm tra và chọn lại.',
   validation_error: 'Máy chủ từ chối dữ liệu ghi nhận. Kiểm tra số đo, thời gian, mô tả và ảnh; nháp vẫn được giữ để sửa rồi gửi lại.',
@@ -704,6 +704,11 @@ export function discoveryReason(code: string) { return notices[code] ?? 'Máy ch
 function discoveryErrorCode(error: unknown) {
   const failure = error as { message?: string; response?: { data?: { code?: string } } } | null;
   return failure?.response?.data?.code ?? failure?.message ?? '';
+}
+export function discoveryPhotoError(error: unknown) {
+  const code = discoveryErrorCode(error);
+  return ['field_observation_evidence_invalid', 'field_verification_pending', 'field_upload_failed'].includes(code)
+    ? discoveryError(error) : undefined;
 }
 export function discoveryError(error: unknown) {
   if (error instanceof DiscoveryValidationError) return error.detail;

@@ -40,6 +40,19 @@ function fields(lines: string[], names: string[]) {
     ? { values, instructions: tail.join('\n') } : null;
 }
 
+/** Presentation only. A batch note cannot establish authority or position proof. */
+export function measurementNote(raw?: string | null) {
+  const lines = raw?.split(/\r?\n/);
+  if (!lines || lines[0] !== measureHeader) return null;
+  const parsed = fields(lines, ['Lý trình (m)', 'Khoảng cách từ đầu tuyến (m)', 'Phân đoạn tham khảo']);
+  if (!parsed) return null;
+  const [station, offset] = parsed.values.map(number);
+  const seq = parsed.values[2], segment = seq === '-' ? null : Number(seq);
+  if (!Number.isFinite(station) || !Number.isFinite(offset) || offset < 0 ||
+    (segment !== null && (!/^[1-9][0-9]*$/.test(seq) || !Number.isSafeInteger(segment)))) return null;
+  return { station, offset, segment, instructions: parsed.instructions };
+}
+
 /** Instructions are descriptive only. Callers supply an already validated task or snapshot. */
 export function crewChainage(raw: string | null | undefined, s: Source | null): CrewChainageView {
   const fallback = { instructions: raw ?? '', reference: null, pin: null, route: null };
@@ -48,13 +61,10 @@ export function crewChainage(raw: string | null | undefined, s: Source | null): 
     (s.segmentSetId != null && !id(s.segmentSetId))) return fallback;
   const lines = raw.split(/\r?\n/), pin = crewChainagePin(s), route = s.routeVersionId;
   if (s.mode === 'MEASURE_ONLY' && s.itemId == null && s.bindingId == null && lines[0] === measureHeader) {
-    const parsed = fields(lines, ['Lý trình (m)', 'Khoảng cách từ đầu tuyến (m)', 'Phân đoạn tham khảo']);
-    if (!parsed) return fallback;
-    const [station, offset] = parsed.values.map(number);
-    const seq = parsed.values[2], segment = seq === '-' ? null : Number(seq);
-    if (!Number.isFinite(station) || !Number.isFinite(offset) || offset < 0 ||
-      (segment !== null && (!/^[1-9][0-9]*$/.test(seq) || !Number.isSafeInteger(segment)))) return fallback;
-    return { reference: { kind: 'measure', station, offset, segment }, instructions: parsed.instructions, pin, route };
+    const point = measurementNote(raw);
+    if (!point) return fallback;
+    const { station, offset, segment } = point;
+    return { reference: { kind: 'measure', station, offset, segment }, instructions: point.instructions, pin, route };
   }
   if ((s.mode !== 'NORMAL' && s.mode !== 'CONDITIONAL_FT') || lines[0] !== repairHeader || !id(s.bindingId)) return fallback;
   const parsed = fields(lines, ['Hạng mục', 'Phiên bản tuyến', 'Bộ phân đoạn', 'Hệ tham chiếu dọc',

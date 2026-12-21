@@ -18,9 +18,9 @@ export function CrewChainageCard({ view, comparison }: { view: CrewChainageView;
       <Text accessibilityRole="header" style={styles.title}>{r.kind==='measure'?'Vị trí PM đề xuất':'Phạm vi sửa chữa được giao'}</Text>
     </View>
     {r.kind==='measure'?<>
-      <Text style={styles.fact}>Lý trình: {display(r.station)}</Text>
-      <Text style={styles.fact}>Khoảng cách từ đầu tuyến: {display(r.offset)}</Text>
-      {r.segment!=null?<Text style={styles.fact}>Phân đoạn tham khảo: {r.segment}</Text>:null}
+      <View style={styles.header}><Text style={styles.station}>Lý trình {display(r.station)}</Text>
+        {r.segment!=null?<Text style={styles.fact}>Đoạn {r.segment}</Text>:null}</View>
+      <Text style={styles.fact}>Cách đầu tuyến {display(r.offset)}</Text>
     </>:<>
       {r.frame!=='OFFSET'?<Text style={styles.fact}>{r.frame==='STATION'?'Phạm vi lý trình':'Phạm vi dọc gốc'}: {range(r.original)}</Text>:null}
       {r.offset?<Text style={styles.fact}>Khoảng cách dọc từ đầu tuyến: {range(r.offset)}</Text>:null}
@@ -43,6 +43,7 @@ const styles=StyleSheet.create({
   card:{gap:spacing.xs,padding:spacing.md,borderRadius:radius.md,backgroundColor:colors.accentSubtle},
   header:{flexDirection:'row',alignItems:'center',gap:spacing.sm},
   title:{...type.labelLg,color:colors.primaryDark,flex:1},
+  station:{...type.titleMd,flex:1,color:colors.neutral},
   fact:{...type.bodyMd,color:colors.secondary},
   notice:{...type.bodyMd,color:colors.primaryDark,marginTop:spacing.xs},
   outside:{color:colors.error},

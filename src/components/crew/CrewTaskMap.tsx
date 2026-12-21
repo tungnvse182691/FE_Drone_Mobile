@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Image, PanResponder, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Animated, PanResponder, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { CrewPressable as Pressable } from './CrewMotion';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -138,8 +138,7 @@ export function CrewTaskMap({ projectId, taskId }: { projectId: string; taskId: 
         if (router.canGoBack()) router.back();
         else router.replace({ pathname: CREW_WO_DETAIL, params: { id: taskId, projectId } });
       }} style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}><MaterialIcons name="arrow-back" size={24} color={terrain.onHeader} /></Pressable>
-      <View style={styles.logoFrame}><Image accessible={false} source={require('../../../assets/logo_hoanghai_icon.png')} style={styles.logo} resizeMode="contain" /></View>
-      <View style={styles.title}><Text style={styles.headerHeading}>Bản đồ nhiệm vụ</Text><Text style={styles.headerHint}>Vị trí và hình học tuyến</Text></View>
+      <View style={styles.title}><Text style={styles.headerHeading}>Bản đồ nhiệm vụ</Text></View>
       <Pressable accessibilityRole="button" accessibilityLabel="Tải lại bản đồ" accessibilityState={{ disabled: busy, busy }} disabled={busy} onPress={() => void read()} style={({ pressed }) => [styles.refresh, pressed && styles.pressed, busy && styles.disabled]}><MaterialIcons name="refresh" size={22} color={terrain.onHeader} />{!compactActions ? <Text style={styles.headerAction}>Tải lại</Text> : null}</Pressable>
     </View>
     {busy ? <View style={styles.center}><View style={styles.statePanel}><ActivityIndicator color={colors.brandGold} /><View style={styles.stateCopy}><Text style={styles.heading}>Đang tải bản đồ…</Text><Text style={styles.hint}>Đang đọc vị trí và hình học từ hồ sơ nhiệm vụ.</Text></View></View></View> : error ? <View style={styles.center}><View style={styles.statePanel}><MaterialIcons name="error-outline" size={28} color={colors.secondary} /><View style={styles.stateCopy}><Text style={styles.heading}>Chưa thể hiển thị bản đồ</Text><Text accessibilityRole="alert" style={styles.body}>{error}</Text></View></View></View> : <>
@@ -294,11 +293,8 @@ const styles = StyleSheet.create({
   directionsContent: { paddingHorizontal: 12, paddingVertical: 10 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: terrain.header },
   iconButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
-  logoFrame: { width: 32, height: 32, padding: 3, backgroundColor: colors.shell, borderRadius: 8 },
-  logo: { width: '100%', height: '100%' },
   title: { flex: 1, minWidth: 0, gap: 4 },
   headerHeading: { ...typography.titleMd, color: terrain.onHeader },
-  headerHint: { ...typography.caption, color: terrain.onHeaderMuted },
   headerAction: { ...typography.labelLg, color: terrain.onHeader },
   heading: { ...typography.titleMd, color: colors.neutral },
   body: { ...typography.bodyMd, color: colors.secondary },

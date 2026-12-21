@@ -21,8 +21,8 @@ export function fastTrackP1MeasurementMessage(rule: FastTrackP1MeasurementRule, 
 
 export function fieldNoticeModel(notice: string, result?: FieldDraft['result'], detail='') {
   if(result&&(!notice||notice.startsWith('Đã đọc'))) {
-    const missing=fieldMissingReasonLabels(result.missingReasons);
-    if (fieldAwaitingRepairLink(result.readiness, result.missingReasons)) return {
+    const missing=fieldSubmissionMissingReasonLabels(result);
+    if (!result.currentRepair && fieldAwaitingRepairLink(result.readiness, result.missingReasons)) return {
       title:'Đã gửi hồ sơ',tone:'pending' as const,
       summary:'Ảnh đã lưu · chờ liên kết lượt sửa chữa',
       detail:'Máy chủ đã lưu ảnh trong hồ sơ hiện trường. Việc tiếp nhận vào lượt sửa chữa được xác nhận riêng.',
@@ -84,11 +84,47 @@ export function fieldMissingReasonLabel(reason: string): string {
     AFTER_CAPTURE_PROVENANCE_INSUFFICIENT: 'Ảnh sau sửa chưa đủ nguồn gốc chụp',
     AFTER_EVIDENCE_MISSING: 'Chưa có ảnh sau sửa',
     AFTER_ATTEMPT_BINDING_UNAVAILABLE: 'Ảnh sau sửa chưa liên kết được lượt sửa chữa',
+    CURRENT_REVIEW_MISSING: 'Hồ sơ đã liên kết lượt sửa chữa và đang chờ PM đánh giá',
+    CURRENT_REVIEW_NOT_ACCEPTED: 'Lượt sửa chữa chưa được PM chấp nhận',
+    FINAL_CONFIRMATION_NOT_EFFECTIVE: 'Chưa có xác nhận hoàn tất có hiệu lực',
+    REPAIR_ITEM_NOT_CURRENT: 'Lượt sửa chữa hiện tại đã thay đổi',
+    CURRENT_BINDING_UNAVAILABLE: 'Chưa có liên kết lượt sửa chữa hiện hành',
+    NOT_CURRENT_EFFECTIVE_SUBMISSION: 'Hồ sơ này không phải bản nộp hiện hành',
   };
   return labels[reason] ?? 'Cần đối chiếu thông tin còn thiếu với quản lý';
 }
 
 export function fieldMissingReasonLabels(reasons: string[] | null | undefined): string[] { return [...new Set((reasons ?? []).filter(Boolean).map(fieldMissingReasonLabel))]; }
+
+/**
+ * The top-level missingReasons field is an immutable intake snapshot. When
+ * currentRepair is present, its reasons describe the live repair state and
+ * must be used for the current UI. This prevents the historical
+ * AFTER_ATTEMPT_BINDING_UNAVAILABLE snapshot from being shown as an active
+ * missing AFTER photo after the server has verified and linked that photo.
+ */
+export function fieldSubmissionMissingReasons(submission: Pick<FieldSubmissionViewFact, 'missingReasons' | 'currentRepair'>): string[] {
+  const current = submission.currentRepair?.missingReasons;
+  return Array.isArray(current) ? current.filter((reason): reason is string => typeof reason === 'string' && !!reason.trim()) : (submission.missingReasons ?? []);
+}
+
+export function fieldSubmissionMissingReasonLabels(submission: Pick<FieldSubmissionViewFact, 'missingReasons' | 'currentRepair'>): string[] {
+  return fieldMissingReasonLabels(fieldSubmissionMissingReasons(submission));
+}
+
+/** Current repair projection takes precedence over the immutable intake snapshot. */
+export function fieldSubmissionStatusLabel(submission: Pick<FieldSubmissionViewFact, 'id' | 'readiness' | 'missingReasons' | 'currentRepair'>): string {
+  const current = submission.currentRepair?.missingReasons;
+  if (Array.isArray(current)) {
+    if (current.length === 0) {
+      return submission.currentRepair?.effectiveSubmissionId === submission.id && submission.currentRepair?.attemptId
+        ? 'Đã liên kết lượt sửa chữa'
+        : 'Đã gửi hồ sơ';
+    }
+    return fieldMissingReasonLabel(current[0] ?? '');
+  }
+  return fieldSubmissionReadinessLabel(submission.readiness, submission.missingReasons);
+}
 
 export function fieldTaskReadOnly(status: string | null | undefined): boolean { return status === 'Submitted' || status === 'Completed'; }
 

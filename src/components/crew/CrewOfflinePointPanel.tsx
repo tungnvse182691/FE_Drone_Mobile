@@ -18,6 +18,7 @@ type Props = {
   scope: FieldPointScope;
   task?: FieldTaskViewFact;
   onUpdated: () => Promise<unknown>;
+  initiallyOpen?: boolean;
 };
 
 export function pointSyncLabel(row: OfflineJournalRecord) {
@@ -28,8 +29,15 @@ export function pointSyncLabel(row: OfflineJournalRecord) {
   return 'Chưa rõ kết quả gửi. Cần kiểm tra lại với máy chủ.';
 }
 
-export function CrewOfflinePointPanel({ owner, scope, task, onUpdated }: Props) {
-  const [open, setOpen] = useState(false);
+function phaseStatus(row: OfflineJournalRecord) {
+  if (row.terminalItems?.length) return { label: 'Cần kiểm tra', success: false };
+  if (row.phase === 'RECONCILED') return { label: 'Đã xác nhận', success: true };
+  if (row.phase === 'PREPARED') return { label: 'Chưa gửi', success: false };
+  return { label: 'Cần kiểm tra', success: false };
+}
+
+export function CrewOfflinePointPanel({ owner, scope, task, onUpdated, initiallyOpen = false }: Props) {
+  const [open, setOpen] = useState(initiallyOpen);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const lock = useRef(false);
@@ -109,10 +117,23 @@ export function CrewOfflinePointPanel({ owner, scope, task, onUpdated }: Props) 
   };
 
   const rows = queue.data ?? [];
+  const waitingCount = rows.filter(row => !row.terminalItems?.length && row.phase !== 'RECONCILED').length;
+  const reviewCount = rows.filter(row => !!row.terminalItems?.length ||
+    ['RECEIVED', 'IN_FLIGHT', 'UNKNOWN_OUTCOME'].includes(row.phase)).length;
+  const confirmedCount = rows.filter(row => row.phase === 'RECONCILED').length;
   return <Card style={styles.stack}>
     <Button appearance="warm" variant="secondary" title={`${open ? 'Thu gọn' : 'Điểm ngoại tuyến'}${rows.length ? ` · ${rows.length} chờ xử lý` : ''}`}
       onPress={() => setOpen(!open)} />
     {open && <>
+      <View style={styles.heading}>
+        <Text style={styles.title}>Đồng bộ hiện trường</Text>
+        <Text style={styles.body}>Bản đã ký được giữ nguyên khi gửi lại. Bản chưa rõ kết quả cần kiểm tra trước khi tiếp tục.</Text>
+      </View>
+      {rows.length > 0 && <View style={styles.stats} accessibilityLabel="Tổng hợp trạng thái đồng bộ">
+        <View style={styles.stat}><Text style={styles.statValue}>{waitingCount}</Text><Text style={styles.statLabel}>Chưa gửi</Text></View>
+        <View style={styles.stat}><Text style={styles.statValue}>{reviewCount}</Text><Text style={styles.statLabel}>Cần kiểm tra</Text></View>
+        <View style={styles.stat}><Text style={styles.statValue}>{confirmedCount}</Text><Text style={styles.statLabel}>Đã xác nhận</Text></View>
+      </View>}
       {queue.isError ? <Button appearance="warm" variant="primary" title="Thử đọc lại hàng đợi" onPress={() => void refreshQueue()} /> : null}
       {task && context.isError && <Button appearance="warm" variant="secondary" title="Đọc lại dữ liệu điểm" onPress={() => void refreshContext()} />}
       {task && queue.isSuccess && !rows.length && <>
@@ -121,11 +142,22 @@ export function CrewOfflinePointPanel({ owner, scope, task, onUpdated }: Props) 
         {context.isSuccess && context.data.expected && <Button appearance="warm" variant="primary" title="Ký ghi nhận điểm mới"
           disabled={busy || context.isFetching} onPress={() => void run('record')} />}
       </>}
-      {rows.map((row, index) => <View key={row.id} style={styles.stack}>
-        <Text style={styles.body}>Bản ghi {index + 1} · {pointSyncLabel(row)}</Text>
+      {rows.map((row, index) => {
+        const status = phaseStatus(row);
+        return <View key={row.id} style={styles.pointCard}>
+        <View style={styles.pointHeader}>
+          <View style={styles.pointTitleWrap}>
+            <Text style={styles.pointTitle}>Điểm hiện trường {index + 1}</Text>
+            <Text style={styles.pointAction}>Ghi nhận hiện trường</Text>
+          </View>
+          <Text style={[styles.status, status.success ? styles.success : styles.warning]}>{status.label}</Text>
+        </View>
+        <Text style={styles.body}>{pointSyncLabel(row)}</Text>
         {!row.terminalItems?.length && <Button appearance="warm" variant="primary" disabled={busy || queue.isFetching}
           title={row.phase === 'PREPARED' ? 'Gửi bản đã ký' : 'Kiểm tra và gửi lại'} onPress={() => void run(row)} />}
-      </View>)}
+        {row.terminalItems?.length ? <Text accessibilityRole="alert" style={styles.warningText}>Không tự gửi lại bản ghi bị máy chủ từ chối.</Text> : null}
+      </View>;
+      })}
       {!!notice && !rows.some(row => pointSyncLabel(row) === notice) && <Text accessibilityLiveRegion="polite" style={styles.body}>{notice}</Text>}
     </>}
   </Card>;
@@ -133,5 +165,22 @@ export function CrewOfflinePointPanel({ owner, scope, task, onUpdated }: Props) 
 
 const styles = StyleSheet.create({
   stack: { gap: spacing.sm },
+  heading: { gap: spacing.xs },
+  title: { ...warmTypography.titleLg, color: warmColors.neutral },
   body: { ...warmTypography.bodyMd, color: warmColors.neutral },
+  stats: { flexDirection: 'row', gap: spacing.xs },
+  stat: { flex: 1, minHeight: 64, padding: spacing.sm, borderWidth: 1, borderColor: warmColors.border,
+    borderRadius: 12, backgroundColor: warmColors.surfaceWarm, justifyContent: 'center' },
+  statValue: { ...warmTypography.titleLg, color: warmColors.neutral },
+  statLabel: { ...warmTypography.caption, color: warmColors.muted },
+  pointCard: { gap: spacing.sm, padding: spacing.md, borderWidth: 1, borderColor: warmColors.border,
+    borderRadius: 14, backgroundColor: warmColors.surfaceWarm },
+  pointHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm, justifyContent: 'space-between' },
+  pointTitleWrap: { flex: 1, minWidth: 0, gap: 2 },
+  pointTitle: { ...warmTypography.titleMd, color: warmColors.neutral },
+  pointAction: { ...warmTypography.caption, color: warmColors.muted },
+  status: { ...warmTypography.labelSm, paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: 999 },
+  success: { color: '#216C50', backgroundColor: '#E5F4EB' },
+  warning: { color: '#A43E08', backgroundColor: '#FEE9D5' },
+  warningText: { ...warmTypography.caption, color: '#A43E08' },
 });

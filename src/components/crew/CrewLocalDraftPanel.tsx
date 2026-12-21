@@ -10,7 +10,7 @@ import { Button } from '../Button';
 import { groupCrewLocalDrafts, readCrewLocalDrafts, type CrewLocalDraftSummary } from '../../api/crewLocalDrafts';
 import { sameQueueIdentity, type QueueIdentity } from '../../offline/upload-queue';
 import { warmColors as colors, radius, spacing, warmTypography as typography } from '../../design-tokens';
-import { CREW_SYNC_DETAILS } from '../../constants/routes';
+import { CREW_SYNC_DETAILS, CREW_WO_DETAIL } from '../../constants/routes';
 import { CrewDraftPreview } from './CrewDraftPreview';
 
 /** Keep the document kind separate from the task's display code. */
@@ -81,7 +81,7 @@ export function CrewLocalDraftPanel({identity,refreshSignal=0,overview=false}:{i
         </View>):null}
       </>:null}
       <View style={styles.actions}>
-        <Button appearance="warm" style={styles.openButton} variant="text" title="Mở hồ sơ" onPress={()=>{if(sameQueueIdentity(identity))router.push({pathname:'/(crew)/field-review',params:{id:row.taskId,projectId:row.projectId,local:'1'}});}}/>
+        <Button appearance="warm" style={styles.openButton} variant="text" title="Mở hồ sơ" onPress={()=>{if(sameQueueIdentity(identity))router.push({pathname:CREW_WO_DETAIL,params:{id:row.taskId,projectId:row.projectId,offline:'1'}});}}/>
         {versions===1?<Button appearance="warm" title="Xem bản lưu gốc" variant="text" onPress={()=>{if(sameQueueIdentity(identity))setPreview(row);}}/>:null}
       </View>
     </View>)}

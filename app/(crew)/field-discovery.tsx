@@ -13,7 +13,7 @@ import { currentQueueIdentity, sameQueueIdentity } from '../../src/offline/uploa
 import { captureFieldPhoto, type FieldCapture } from '../../src/api/crewFieldDraft';
 import { isCrewResourceId } from '../../src/api/crewApi';
 import {
-  activeDiscoveryGrant, discoveryChild, discoveryEditable, discoveryError, discoveryParentOpen, discoveryReason, discoveryServerFieldErrors,
+  activeDiscoveryGrant, discoveryChild, discoveryEditable, discoveryError, discoveryPhotoError, discoveryParentOpen, discoveryReason, discoveryServerFieldErrors,
   discoveryStates, discoveryMeasurementDimension, discoveryMeasurementDimensionLabel, emptyDiscoveryMeasurement, hasDiscoveryFieldErrors, listDiscoveries,
   listDiscoveryGrants, newDiscoveryForm, openDiscovery, readDiscovery, validateDiscoveryForm,
   type Discovery, type DiscoveryFieldErrors, type DiscoveryForm, type DiscoveryGrant, type DiscoveryScope,
@@ -45,11 +45,14 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
   const [remote, setRemote] = useState<Discovery>();
   const [grants, setGrants] = useState<DiscoveryGrant[]>([]);
   const [list, setList] = useState<ListPage>({ items: [], nextAfterId: null });
+  const [listReady, setListReady] = useState(false);
   const [captures, setCaptures] = useState<FieldCapture[]>([]);
   const [message, setMessage] = useState('');
   const [serverDefectTypeError, setServerDefectTypeError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(false);
+  const [savingPhoto, setSavingPhoto] = useState<string>();
+  const [photoError, setPhotoError] = useState('');
   const [camera, setCamera] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -86,6 +89,7 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
         if (!current()) return;
         const [detail, permissions, page] = requests;
         if (permissions.status === 'fulfilled') setGrants(permissions.value);
+        setListReady(page.status === 'fulfilled');
         if (page.status === 'fulfilled') setList(page.value);
         if (detail.status === 'fulfilled') {
           setRemote(detail.value);
@@ -125,16 +129,20 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
   };
   const open = (id?: string) => router.push({ pathname: route, params: { id: taskId, projectId, ...(id ? { observationId: id } : {}) } });
 
-  async function run(action: (store: Store, local: Local, scope: DiscoveryScope, owner: NonNullable<typeof identity>) => Promise<void>) {
+  async function run(action: (store: Store, local: Local, scope: DiscoveryScope, owner: NonNullable<typeof identity>) => Promise<void>, source?: 'camera') {
     if (lock.current || !store || !local || !scope || !identity || !isCurrent()) return;
     lock.current = true;
     setBusy(true);
     setMessage('');
+    setPhotoError('');
     try { await action(store, { ...local, form }, scope, identity); }
     catch (error) {
       if (!isCurrent()) return;
       const serverErrors = discoveryServerFieldErrors(error);
-      if (serverErrors.defectTypeCode) { setServerDefectTypeError(serverErrors.defectTypeCode); setMessage(''); }
+      const evidenceError = discoveryPhotoError(error);
+      if (source === 'camera') setPhotoError('Chưa lưu được ảnh. Vui lòng chụp lại.');
+      else if (editable && evidenceError) setPhotoError(evidenceError);
+      else if (serverErrors.defectTypeCode) { setServerDefectTypeError(serverErrors.defectTypeCode); setMessage(''); }
       else setMessage(discoveryError(error));
       try {
         const saved = await store.load();
@@ -159,6 +167,7 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
       if (isCurrent()) setCaptures(photos?.captures ?? []);
     });
   };
+  const otherRecords = list.items.filter(item => item.id !== remote?.id);
   const header = <AppHeader subtitle="Ghi nhận hư hỏng mới" showBack fallbackRoute="/(crew)/tasks" />;
   return <SafeAreaScreen appearance="crew" scroll keyboardAware header={header} contentContainerStyle={styles.screen}>
     {message ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{message}</Text> : null}
@@ -169,12 +178,15 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
     })} /> : null}
     {editable ? <>
       <View style={styles.section}>
-        <Text accessibilityRole="header" style={styles.heading}>Thông tin quan sát</Text>
+        <View style={styles.sectionTitle}>
+          <MaterialIcons name="edit-note" size={23} color={colors.primaryDark} />
+          <Text accessibilityRole="header" style={[styles.heading, styles.sectionHeading]}>Thông tin quan sát</Text>
+        </View>
         <Input label="Mô tả hư hỏng" value={form.description} multiline disabled={busy} error={fieldErrors.description} change={description => patch({ description })} />
-        <Choices label="Loại hư hỏng" options={DEFECT_TYPE_OPTIONS.map(item => ({ value: item.code, title: item.label }))} selected={form.defectTypeCode} disabled={busy}
+        <Choices layout="grid" label="Loại hư hỏng" options={DEFECT_TYPE_OPTIONS.map(item => ({ value: item.code, title: item.label }))} selected={form.defectTypeCode} disabled={busy}
           change={defectTypeCode => patch({ defectTypeCode, grantId: null, grantVersion: null, measurements: {}, stopConditions: {}, segmentConfirmed: false, chainage: '', scope: newDiscoveryForm().scope })} />
         {fieldErrors.defectTypeCode ? <Text accessibilityRole="alert" style={styles.errorText}>{fieldErrors.defectTypeCode}</Text> : null}
-        <Choices label="Mức độ nghiêm trọng" options={[1, 2, 3, 4].map(value => ({ value, title: String(value) }))} selected={form.severity} disabled={busy} change={severity => patch({ severity })} />
+        <Choices layout="scale" label="Mức độ nghiêm trọng" options={[1, 2, 3, 4].map(value => ({ value, title: String(value) }))} selected={form.severity} disabled={busy} change={severity => patch({ severity })} />
         {fieldErrors.severity ? <Text accessibilityRole="alert" style={styles.errorText}>{fieldErrors.severity}</Text> : null}
         <Text style={styles.label}>Thời điểm quan sát</Text>
         <RecordingDateTimeField subject="quan sát" value={formatRecordingLocalTime(new Date(form.observedAt))} disabled={busy}
@@ -182,10 +194,15 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
         {fieldErrors.observedAt ? <Text accessibilityRole="alert" style={styles.errorText}>{fieldErrors.observedAt}</Text> : null}
       </View>
       <View style={styles.section}>
-        <Text accessibilityRole="header" style={styles.heading}>Ảnh hiện trường</Text>
-        <Text style={styles.hint}>Có thể gửi khi chưa có ảnh để quản lý xem xét. Máy chủ xác nhận điều kiện sửa nhanh.</Text>
-        <View style={styles.choices}>{captures.map((photo, index) => <View key={photo.id} style={styles.photo}>
+        <View style={styles.sectionTitle}>
+          <MaterialIcons name="photo-camera" size={21} color={colors.primaryDark} />
+          <Text accessibilityRole="header" style={[styles.heading, styles.sectionHeading]}>Ảnh hiện trường</Text>
+          <Text style={styles.counter}>{captures.length}/20</Text>
+        </View>
+        <Text style={styles.hint}>Có thể gửi quản lý xem xét khi chưa có ảnh. Máy chủ xác nhận điều kiện sửa nhanh.</Text>
+        {(captures.length > 0 || !!savingPhoto) && <View style={styles.choices}>{captures.map((photo, index) => <View key={photo.id} style={styles.photo}>
           <Image accessibilityLabel={`Ảnh hiện trường ${index + 1}`} source={{ uri: photo.uri }} style={styles.thumbnail} />
+          <Text style={styles.photoNumber}>{index + 1}</Text>
           <Text style={styles.hint}>{photo.verified ? 'Đã xác minh' : 'Đã lưu trên máy'}{photo.coordinates ? ' · Có GPS' : ''}</Text>
           {photo.upload?.status === 'FAILED' ? <Button appearance="warm" variant="text" title="Bỏ ảnh lỗi" disabled={busy} onPress={() => void run(async (runtime, draft) => {
             const photos = await runtime.photos(draft);
@@ -195,8 +212,14 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
             await photos.write(next);
             if (isCurrent()) setCaptures(next.captures);
           })} /> : null}
-        </View>)}</View>
-        <Button appearance="warm" variant="secondary" title="Chụp ảnh hiện trường" disabled={busy || captures.length >= 20} onPress={() => setCamera(true)}
+        </View>)}
+          {savingPhoto ? <View style={styles.photo}>
+            <Image accessibilityLabel="Ảnh đang lưu" source={{ uri: savingPhoto }} style={styles.thumbnail} />
+            <Text accessibilityLiveRegion="polite" style={styles.hint}>Đang lưu ảnh…</Text>
+          </View> : null}
+        </View>}
+        {photoError ? <Text accessibilityRole="alert" style={styles.errorText}>{photoError}</Text> : null}
+        <Button appearance="warm" variant="secondary" style={styles.capture} title="Chụp ảnh hiện trường" disabled={busy || captures.length >= 20} onPress={() => { setPhotoError(''); setCamera(true); }}
           icon={<MaterialIcons name="photo-camera" size={20} color={colors.accentText} />} />
       </View>
       {(grants.length > 0 || form.grantId) ? <View style={styles.section}>
@@ -217,22 +240,47 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
       </View> : null}
       {fieldErrors.grant ? <Text accessibilityRole="alert" style={styles.errorText}>{fieldErrors.grant}</Text> : null}
       {fieldErrors.measurementList ? <Text accessibilityRole="alert" style={styles.errorText}>{fieldErrors.measurementList}</Text> : null}
-      <Button appearance="warm" variant="primary" title={remote?.state === 'SUPPLEMENT_REQUIRED' ? 'Gửi bổ sung' : 'Gửi ghi nhận'} loading={busy}
+      <View style={styles.actions}>
+      <Button appearance="warm" variant="primary" icon={<MaterialIcons name="send" size={18} color={colors.onPrimary} />} title={remote?.state === 'SUPPLEMENT_REQUIRED' ? 'Gửi bổ sung' : 'Gửi ghi nhận'} loading={busy && !savingPhoto}
         disabled={busy} onPress={() => submit(false)} />
-      <Button appearance="warm" variant="secondary" title="Lưu nháp trên thiết bị" disabled={busy} onPress={() => void run(async (runtime, draft) => {
+      <Button appearance="warm" variant="text" icon={<MaterialIcons name="save-alt" size={19} color={colors.primaryDark} />} title="Lưu nháp trên thiết bị" disabled={busy} onPress={() => void run(async (runtime, draft) => {
         await runtime.save(draft);
         if (isCurrent()) { setLocal(draft); setDirty(false); setMessage('Đã lưu nháp trên thiết bị.'); }
       })} />
+      </View>
     </> : null}
     {pending ? <Button appearance="warm" variant="primary" title="Kiểm tra lại lần gửi" loading={busy} onPress={() => submit(true)} /> : null}
-    <View style={styles.section}>
-      <Text accessibilityRole="header" style={styles.heading}>Các ghi nhận khác của nhiệm vụ</Text>
-      {list.items.filter(item => item.id !== remote?.id).map(item => <View key={item.id} style={styles.recordCard}>
-        <DisplayCodeText value={item.id} label={displayCode(item.id, { prefix: 'GN', peers: list.items.map(record => record.id) })} style={styles.heading}/>
-        <Text style={styles.body}>{discoveryStates[item.state]}</Text>
-        <Text style={styles.hint}>{item.state === 'DRAFT' ? 'Nháp trên máy chủ · chưa gửi xem xét' : item.state === 'SUPPLEMENT_REQUIRED' ? 'Cần bổ sung theo yêu cầu quản lý' : 'Trạng thái từ máy chủ'} · {new Date(item.createdAt).toLocaleDateString('vi-VN')}</Text>
-        <Button appearance="warm" variant="secondary" title="Mở ghi nhận" disabled={busy || dirty} onPress={() => open(item.id)}/>
-      </View>)}
+    <View style={styles.history}>
+      <View style={styles.sectionTitle}>
+        <Text accessibilityRole="header" style={[styles.heading, styles.sectionHeading]}>Ghi nhận khác{otherRecords.length ? ` · ${otherRecords.length}${list.nextAfterId ? '+' : ''}` : ''}</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Tải lại từ máy chủ" disabled={busy || dirty || !enabled}
+          onPress={() => setVersion(value => value + 1)} style={[styles.refresh, (busy || dirty || !enabled) && styles.disabled]}>
+          <MaterialIcons name="refresh" size={22} color={colors.primaryDark} />
+        </Pressable>
+      </View>
+      {dirty ? <Text style={styles.hint}>Lưu nháp trước khi mở ghi nhận khác hoặc tải lại.</Text> : null}
+      {listReady && !otherRecords.length && !list.nextAfterId && <Text style={styles.hint}>Chưa có ghi nhận khác.</Text>}
+      {!!otherRecords.length && <View style={styles.records}>
+        {otherRecords.map((item, index) => {
+          const code = displayCode(item.id, { prefix: 'GN', peers: list.items.map(record => record.id) });
+          const draft = item.state === 'DRAFT';
+          const waiting = item.state === 'PENDING_PM';
+          return <View key={item.id} style={[styles.recordCard, index > 0 && styles.divider]}>
+            <View style={styles.recordCode}>
+              <DisplayCodeText value={item.id} label={code} style={styles.label} />
+              <Text style={styles.date}>{new Date(item.createdAt).toLocaleDateString('vi-VN')}</Text>
+            </View>
+            <Pressable accessibilityRole="button" accessibilityLabel={`Mở ghi nhận ${code}, ${discoveryStates[item.state]}`}
+              disabled={busy || dirty} accessibilityState={{ disabled: busy || dirty }} onPress={() => open(item.id)}
+              style={({ pressed }) => [styles.openRecord, (busy || dirty || pressed) && styles.disabled]}>
+              <View style={[styles.badge, (waiting || item.state === 'SUPPLEMENT_REQUIRED') && styles.waiting]}>
+                <Text style={[styles.badgeText, waiting && { color: colors.primaryDark }]}>{draft ? 'Nháp máy chủ' : waiting ? 'Chờ xem xét' : discoveryStates[item.state]}</Text>
+              </View>
+              <MaterialIcons name="chevron-right" size={20} color={colors.secondary} />
+            </Pressable>
+          </View>;
+        })}
+      </View>}
       {list.nextAfterId ? <Button appearance="warm" variant="text" title="Xem thêm ghi nhận" disabled={busy} onPress={() => void run(async (_runtime, _draft, target, owner) => {
         const page = await listDiscoveries(owner, target, list.nextAfterId!);
         if (isCurrent()) setList({ ...page, items: [...list.items, ...page.items.filter(item => !list.items.some(previous => previous.id === item.id))] });
@@ -243,24 +291,24 @@ function DiscoveryContent({ task, selection }: { task: CrewTask; selection?: str
           const next = await runtime.startAnother(draft, remote);
           if (isCurrent()) { setLocal(next); setForm(next.form); setCaptures([]); setRemote(undefined); setDirty(false); }
         })} /> : null}
-      <Button appearance="warm" variant="text" title="Tải lại từ máy chủ" disabled={busy || dirty || !enabled} onPress={() => setVersion(value => value + 1)} />
-      {dirty ? <Text style={styles.hint}>Lưu nháp để giữ nội dung đang nhập.</Text> : null}
     </View>
     <Modal visible={camera} onRequestClose={() => setCamera(false)}>
       <SafeAreaView style={styles.camera}>
         <Button appearance="warm" variant="secondary" title="Quay lại ghi nhận" onPress={() => setCamera(false)} />
-        {camera ? <View style={styles.preview}><ViewFinder appearance="crew" defectType={defectTypeLabel(form.defectTypeCode)} disabled={busy}
+        {camera ? <View style={styles.preview}><ViewFinder appearance="crew" freshLocationOnCapture defectType={defectTypeLabel(form.defectTypeCode)} disabled={busy}
           onCapture={(photo, metadata) => {
+            if (lock.current || !isCurrent()) return;
             setCamera(false);
+            if (!metadata) { setPhotoError('Không đọc được thời điểm chụp. Vui lòng chụp lại.'); return; }
+            setSavingPhoto(photo.uri);
             void run(async (runtime, draft) => {
-              if (!metadata) throw Error('field_observation_evidence_invalid');
               await runtime.save(draft);
               const storage = await runtime.photos(draft);
               const context = storage.current();
               if (!context) throw Error('discovery_assignment_changed');
               const saved = await captureFieldPhoto(context, photo.uri, 'BEFORE', '', metadata.coordinates, true, false, metadata.capturedAt, undefined, storage);
               if (isCurrent()) { setCaptures(saved.captures); setLocal(draft); setDirty(false); }
-            });
+            }, 'camera').finally(() => { if (isCurrent()) setSavingPhoto(undefined); });
           }} /></View> : null}
       </SafeAreaView>
     </Modal>
@@ -355,36 +403,62 @@ function Input({ label, value, disabled, change, numeric, signedNumeric, multili
   };
   const visibleError = blockedHint ?? error;
   return <View style={styles.control}><Text style={styles.label}>{label}</Text><TextInput value={value} onChangeText={handleChange} maxLength={maxLength}
-    accessibilityLabel={label} editable={!disabled} keyboardType={numeric ? (signedNumeric ? 'numbers-and-punctuation' : 'decimal-pad') : 'default'} multiline={multiline}
+    accessibilityLabel={label} placeholder={multiline ? 'Mô tả vị trí và dấu hiệu hư hỏng…' : undefined} placeholderTextColor={colors.secondary} editable={!disabled} keyboardType={numeric ? (signedNumeric ? 'numbers-and-punctuation' : 'decimal-pad') : 'default'} multiline={multiline}
     style={[styles.input, multiline && styles.multiline, !!visibleError && styles.inputError]} />
     {visibleError ? <Text accessibilityRole="alert" style={styles.errorText}>{visibleError}</Text> : null}</View>;
 }
-function Choices<T extends string | number | boolean | null>({ label, options, selected, change, disabled }: {
+function Choices<T extends string | number | boolean | null>({ label, options, selected, change, disabled, layout }: {
+  layout?: 'grid' | 'scale';
   label: string; options: { value: T; title: string; disabled?: boolean }[]; selected: T; change: (value: T) => void; disabled: boolean;
 }) {
   return <View style={styles.control}><Text style={styles.label}>{label}</Text><View style={styles.choices}>
     {options.map(item => <Pressable key={String(item.value)} accessibilityRole="radio" accessibilityState={{ checked: selected === item.value, disabled: disabled || item.disabled }}
-      disabled={disabled || item.disabled} onPress={() => change(item.value)} style={[styles.choice, selected === item.value && styles.chosen]}>
-      <Text style={[styles.body, selected === item.value && styles.chosenText, item.disabled && styles.hint]}>{item.title}</Text>
+      disabled={disabled || item.disabled} onPress={() => { if (item.value !== selected) change(item.value); }}
+      style={[styles.choice, layout === 'grid' && styles.gridChoice, layout === 'scale' && styles.scaleChoice, selected === item.value && styles.chosen, item.disabled && styles.disabled]}>
+      <Text style={[styles.choiceText, selected === item.value && styles.chosenText]}>{item.title}</Text>
+      {selected === item.value && layout !== 'scale' && <MaterialIcons name="check-circle" size={16} color={colors.primaryDark} />}
     </Pressable>)}
   </View></View>;
 }
 
 const styles = StyleSheet.create({
-  recordCard: { gap: spacing.sm, padding: spacing.md, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, backgroundColor: colors.surfaceWarm },
-  screen: { gap: spacing.lg }, section: { gap: spacing.sm }, resultCard: { gap: spacing.sm, borderWidth: 1, borderRadius: radius.lg, padding: spacing.md }, resultHeader: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' }, resultIcon: { width: 40, height: 40, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center' }, reasonDisclosure: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.xs }, reasonButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, reasonList: { gap: spacing.xs, paddingBottom: spacing.xs }, subsection: { gap: spacing.sm, paddingVertical: spacing.xs },
-  heading: { ...type.titleLg, color: colors.onSurface }, label: { ...type.labelLg, color: colors.onSurface },
-  body: { ...type.bodyMd, color: colors.onSurface }, hint: { ...type.bodyMd, color: colors.secondary },
+  sectionTitle: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  actions: { gap: 4 },
+  capture: { backgroundColor: colors.accentSubtle, borderColor: colors.accentBorder, borderStyle: 'dashed' },
+  counter: { ...type.labelSm, color: colors.primaryDark, backgroundColor: colors.accentSubtle, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14 },
+  history: { gap: 6 },
+  records: { backgroundColor: colors.surface, borderRadius: 16, borderWidth: 1, borderColor: colors.border, overflow: 'hidden' },
+  recordCard: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', paddingLeft: 14, paddingRight: 8, minHeight: 68, paddingVertical: 6, gap: 6 },
+  divider: { borderTopWidth: 1, borderTopColor: colors.border },
+  recordCode: { flexGrow: 1, flexShrink: 1, gap: 3 },
+  date: { ...type.caption, color: colors.secondary },
+  openRecord: { flexDirection: 'row', flexShrink: 1, gap: 6, alignItems: 'center', minHeight: 48, justifyContent: 'flex-end' },
+  badge: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14, flexShrink: 1, backgroundColor: colors.surfaceAlt },
+  waiting: { backgroundColor: colors.accentSubtle },
+  badgeText: { ...type.labelSm, color: colors.secondary },
+  refresh: { width: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  disabled: { opacity: 0.55 },
+  screen: { gap: 12 },
+  section: { gap: 12, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, borderRadius: 16, padding: 14 },
+  resultCard: { gap: spacing.sm, borderWidth: 1, borderRadius: radius.lg, padding: spacing.md }, resultHeader: { flexDirection: 'row', gap: spacing.sm, alignItems: 'flex-start' }, resultIcon: { width: 40, height: 40, borderRadius: radius.full, alignItems: 'center', justifyContent: 'center' }, reasonDisclosure: { borderTopWidth: 1, borderTopColor: colors.border, paddingTop: spacing.xs }, reasonButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, reasonList: { gap: spacing.xs, paddingBottom: spacing.xs }, subsection: { gap: spacing.sm, paddingVertical: spacing.xs },
+  sectionHeading: { flex: 1 },
+  heading: { ...type.titleMd, fontSize: 17, fontFamily: 'Roboto-Bold', color: colors.onSurface }, label: { ...type.labelLg, color: colors.onSurface },
+  body: { ...type.bodyMd, color: colors.onSurface }, hint: { ...type.bodyMd, fontSize: 13, lineHeight: 19, color: colors.secondary },
   control: { gap: spacing.xs }, choices: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   input: { ...type.bodyLg, color: colors.onSurface, backgroundColor: colors.surfaceWarm, borderColor: colors.border, borderWidth: 1,
     borderRadius: radius.md, minHeight: 48, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
   inputError: { borderColor: colors.error },
   errorText: { ...type.caption, color: colors.error },
-  multiline: { minHeight: 96, textAlignVertical: 'top' },
-  choice: { backgroundColor: colors.surfaceWarm, borderColor: colors.border, borderWidth: 1, borderRadius: radius.md,
-    paddingHorizontal: spacing.md, paddingVertical: spacing.sm, minHeight: 48, justifyContent: 'center', maxWidth: '100%' },
+  multiline: { minHeight: 80, textAlignVertical: 'top' },
+  choice: { backgroundColor: colors.surface, borderColor: colors.border, borderWidth: 1, borderRadius: 12, flexDirection: 'row', gap: 5,
+    paddingHorizontal: 9, paddingVertical: 8, minHeight: 48, justifyContent: 'center', alignItems: 'center', maxWidth: '100%' },
+  choiceText: { ...type.bodyMd, color: colors.onSurface, textAlign: 'center', flexShrink: 1 },
+  gridChoice: { flexBasis: '46%', flexGrow: 1 },
+  scaleChoice: { flex: 1, minWidth: 48 },
   chosen: { backgroundColor: colors.accentSubtle, borderColor: colors.accentText }, chosenText: { ...type.labelLg, color: colors.accentText },
   notice: { ...type.bodyMd, color: colors.accentText, backgroundColor: colors.accentSubtle, borderRadius: radius.md, padding: spacing.md },
-  photo: { gap: spacing.xs }, thumbnail: { width: 104, height: 78, borderRadius: radius.md, backgroundColor: colors.surfaceHover },
+  photo: { gap: spacing.xs, width: '48%' },
+  photoNumber: { ...type.caption, position: 'absolute', top: 6, left: 6, minWidth: 24, lineHeight: 24, textAlign: 'center', borderRadius: 12, backgroundColor: colors.primaryDark, color: colors.surfaceWarm },
+  thumbnail: { width: '100%', aspectRatio: 1.4, borderRadius: radius.md, backgroundColor: colors.surfaceHover },
   camera: { flex: 1, backgroundColor: colors.background }, preview: { flex: 1 },
 });

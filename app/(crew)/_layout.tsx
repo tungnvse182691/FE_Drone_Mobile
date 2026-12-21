@@ -32,6 +32,7 @@ const CREW_TABS = [
       '/(crew)/complete',
       '/(crew)/repair-correction',
       '/(crew)/receiving',
+      '/(crew)/ui-demo',
     ],
   },
   { icon: 'sync', iconFamily: 'material' as const, label: 'Đồng bộ', route: CREW_SYNC, activePrefixes: [CREW_SYNC, CREW_SYNC_DETAILS] },
@@ -46,19 +47,21 @@ export default function CrewLayout() {
     ? normalizedPath
     : `/(crew)${normalizedPath.startsWith('/') ? normalizedPath : `/${normalizedPath}`}`;
 
+  const detailScreen = activeRoute === CREW_GROUP_BATCHES || activeRoute === '/(crew)/field-review' ||
+    activeRoute === CREW_FIELD_DISCOVERY || activeRoute === '/(crew)/wo-detail';
   return (
     <ProviderInsetScreens>
       <StatusBar style="light" />
-      <CrewScreenShell hideDock={activeRoute === '/(crew)/viewfinder' || activeRoute === '/(crew)/task-map'}>
-        <View style={styles.stackArea}>
+      <CrewScreenShell hideDock={detailScreen || activeRoute === '/(crew)/viewfinder' || activeRoute === '/(crew)/task-map'}>
+        <SafeAreaView edges={detailScreen ? ['bottom'] : []} style={[styles.stackArea, { backgroundColor: colors.surfaceWarm }]}>
           <Stack screenOptions={{ headerShown: false }}>
             <Stack.Screen name="field-discovery" dangerouslySingular={(_name, params) => params?.projectId && params?.id
               ? `${params.projectId}:${params.id}:${params.observationId ?? 'new'}` : undefined} />
             <Stack.Screen name="field-review" dangerouslySingular={(_name, params) => params?.projectId && params?.id
               ? `${params.projectId}:${params.id}:${params.submissionId ?? (params.supplement === '1' ? 'supplement' : 'normal')}` : undefined} />
           </Stack>
-        </View>
-        <SafeAreaView edges={['bottom']} style={{ backgroundColor: colors.surfaceWarm }}>
+        </SafeAreaView>
+        <SafeAreaView edges={detailScreen ? [] : ['bottom']} style={{ backgroundColor: colors.surfaceWarm }}>
           <BottomNav tabs={CREW_TABS} activeRoute={activeRoute} appearance="crew"
             activeColor={colors.primary} />
         </SafeAreaView>

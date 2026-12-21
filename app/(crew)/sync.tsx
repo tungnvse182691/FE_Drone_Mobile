@@ -118,11 +118,14 @@ function CrewSyncContent({ identity, section = 'overview', recordId }: { identit
   return (
     <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle={section === 'overview' ? 'Đồng bộ' : SECTION_TITLES[section]} showBack={section !== 'overview'} fallbackRoute={CREW_SYNC} />}>
       <CrewContentTransition ready>
-        <View style={styles.titleRow}>
-          <View style={styles.titleGroup}>
+        <View style={[styles.titleRow, section !== 'overview' && styles.detailTitleRow]}>
+          {section === 'overview' ? <View style={styles.titleGroup}>
             <Text style={styles.pageTitle}>{SECTION_TITLES[section]}</Text>
-            {section === 'overview' ? <Text style={styles.caption}>Dữ liệu và hàng đợi trên thiết bị</Text> : null}
-          </View>
+            <Text style={styles.caption}>Dữ liệu và hàng đợi trên thiết bị</Text>
+          </View> : <View style={styles.detailTitleContext}>
+            <MaterialIcons name="offline-pin" size={20} color={colors.primaryDark} />
+            <Text style={styles.detailTitleHint}>Dữ liệu đã lưu trên thiết bị</Text>
+          </View>}
           <Pressable accessibilityRole="button" accessibilityLabel="Tải lại trạng thái đồng bộ"
             accessibilityState={{ busy: refreshing, disabled: refreshing }} disabled={refreshing} style={styles.refresh} onPress={refresh}>
             {refreshing ? <ActivityIndicator size="small" color={colors.brandGold} /> : <MaterialIcons name="refresh" size={20} color={colors.brandGold} />}
@@ -163,6 +166,9 @@ const styles = StyleSheet.create({
   sessionText: { ...typography.bodyMd, color: colors.secondary, flex: 1 },
   titleRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.md },
   titleGroup: { flexGrow: 1, flexBasis: 170, flexShrink: 1, gap: spacing.xs },
+  detailTitleRow: { justifyContent: 'flex-end', marginBottom: spacing.sm },
+  detailTitleContext: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  detailTitleHint: { ...typography.caption, color: colors.secondary },
   pageTitle: { ...typography.titleLg, color: colors.neutral },
   refresh: { minWidth: 48, minHeight: 48, flexDirection: 'row', gap: spacing.xs, paddingHorizontal: spacing.sm, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center' },
   support: { gap: spacing.sm, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, marginBottom: spacing.md },

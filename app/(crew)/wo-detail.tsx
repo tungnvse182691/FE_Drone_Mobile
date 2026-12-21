@@ -1,3 +1,5 @@
+import { fieldTaskStatusLabel } from '../../src/utils/crew-field-presentation';
+import { PointOverview } from '../../src/components/crew/PointScreen';
 import { normalExecutionFinished } from '../../src/api/crewNormalOfflineReadback';
 import { crewTaskDisplayCode } from '../../src/utils/display-code';
 import { DisplayCodeText } from '../../src/components/DisplayCodeText';
@@ -18,7 +20,6 @@ import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { AppHeader } from '../../src/components/AppHeader';
 import { MaterialIcons } from '@expo/vector-icons';
-import { Chip } from '../../src/components/Chip';
 import { CrewTaskStatus } from '../../src/components/CrewTaskStatus';
 import { Card } from '../../src/components/Card';
 import { Button } from '../../src/components/Button';
@@ -390,22 +391,39 @@ function CrewFieldActions({ task, requestedPoint, showPoints, editorRevision, on
   }, [trace, checkingRecovery, recoveryUnreadable, fresh.detail, showOfflinePreparation, claimScope, fieldActionReady]);
   const chainage=crewTaskChainage(fresh.detail,!fresh.isHistory&&fresh.detail?.assignedToUserId===actor&&
     fresh.detail?.id===task.id&&fresh.detail?.projectId===task.projectId&&fresh.etag===`"${fresh.detail?.version}"`);
+  const [section, setSection] = useState<'field' | 'info' | 'sync'>(openLateClaim ? 'sync' : 'field');
+  const continueMeasure = fresh.rawMode === 'MEASURE_ONLY' && fresh.status === 'InProgress';
+  const showActions = !recovery && !checkingRecovery && !recoveryUnreadable && !pending;
   return (
-    <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Chi tiết nhiệm vụ" />}>
+    <SafeAreaScreen appearance="crew" scroll header={<AppHeader subtitle="Chi tiết nhiệm vụ" showBack fallbackRoute="/(crew)/tasks" />}>
       <CrewContentTransition ready>
-      <CrewPressable accessibilityRole="button" accessibilityLabel="Quay lại danh sách" testID="crew-detail-back" style={styles.backRow} onPress={() => router.replace('/(crew)/tasks')}>
-        <MaterialIcons name="arrow-back" size={20} color={colors.primaryDark} /><Text style={styles.backLabel}>Quay lại danh sách</Text>
-      </CrewPressable>
       <Card style={[styles.card, styles.detailCard, styles.detailHero]}>
-        {fresh.wo_code ? <DisplayCodeText value={fresh.wo_code || fresh.id} style={styles.detailId} label={crewTaskDisplayCode(fresh)} /> : null}
-        <Text style={styles.detailTitle} onLayout={trace ? () => trace.mark('first-detail-layout') : undefined}>{(chainage.reference?'':fresh.title) || 'Nhiệm vụ hiện trường'}</Text>
-        <View style={styles.chips}>
+        <View style={styles.identityRow}>
+          {fresh.wo_code ? <DisplayCodeText value={fresh.wo_code || fresh.id} style={styles.detailId} label={crewTaskDisplayCode(fresh)} /> : null}
           <CrewTaskStatus status={fresh.status} label={recovery ? `Máy chủ · ${crewStatusLabel(fresh.status)}` : crewStatusLabel(fresh.status)} />
-          <Chip variant="measure-only" label={crewModeLabel(fresh.rawMode)} uppercase={false} />
         </View>
+        <Text style={styles.detailTitle} onLayout={trace ? () => trace.mark('first-detail-layout') : undefined}>{fresh.rawMode === 'MEASURE_ONLY' ? 'Đo kiểm hiện trường' : crewModeLabel(fresh.rawMode)}</Text>
+        {showActions && <Text style={styles.detailStateBody}>{continueMeasure ? 'Chỉ ghi nhận số đo và ảnh hiện trạng. Nhiệm vụ này không cho phép sửa chữa.' : presentation.summary}</Text>}
+        <View style={styles.deadlineRow}>
+          <MaterialIcons name="access-time" size={16} color={colors.secondary} />
+          <Text style={[styles.hint, styles.flex]}>{fresh.due_label && fresh.due_label !== '—' ? `Hạn  ${crewDateTime(fresh.due_label)}` : 'Chưa có thời hạn'}</Text>
+        </View>
+        {showActions && <>
+        {!ready && !notice ? <Text style={styles.detailStateHint}>Đang kiểm tra thao tác đã lưu…</Text> : null}
+        {presentation.commands.includes('accept') ? <Button appearance="warm" variant="primary" style={styles.detailPrimary} disabledStyle={styles.detailPrimaryDisabled} disabledTextStyle={styles.detailPrimaryDisabledText} title="Nhận nhiệm vụ" disabled={blocked('accept')} loading={busy} onPress={() => void run('accept')} /> : null}
+        {presentation.commands.includes('reject') ? <>
+          {!blocked('reject') && <View style={styles.detailSecondarySurface}><InputField appearance="warm" label="Lý do từ chối (1–1000 ký tự)" value={reason} onChangeText={setReason} multiline error={reason.trim().length > 1000 ? `Lý do tối đa 1000 ký tự (đang ${reason.trim().length}). Hãy rút gọn, ứng dụng không tự cắt nội dung.` : undefined} /></View>}
+          <Button appearance="warm" variant="secondary" style={styles.detailSecondary} title="Từ chối nhiệm vụ" disabled={blocked('reject') || !reason.trim() || reason.trim().length > 1000} onPress={() => void run('reject')} />
+        </> : null}
+        {presentation.commands.includes('start') ? <Button appearance="warm" variant="primary" style={styles.detailPrimary} disabledStyle={styles.detailPrimaryDisabled} disabledTextStyle={styles.detailPrimaryDisabledText} title="Bắt đầu nhiệm vụ" disabled={blocked('start')} onPress={() => void run('start')} /> : null}
+        {presentation.fieldLabel ? <Button appearance="warm" variant="primary" style={styles.detailPrimary} disabledStyle={styles.detailPrimaryDisabled} disabledTextStyle={styles.detailPrimaryDisabledText} title={continueMeasure ? 'Tiếp tục đo kiểm' : presentation.fieldLabel}
+          icon={continueMeasure ? <MaterialIcons name="photo-camera" size={20} color={colors.onPrimary} /> : undefined}
+          disabled={!viewSubmitted && (checkingAuthority||!ready||busy||pending||!!fieldBlock)} onPress={viewSubmitted ? openSubmitted : () => void openField()} /> : null}
+        {hasSubmittedRevision && fresh.status === 'SupplementRequired' ? <Button appearance="warm" variant="secondary" title="Xem lần gửi gần nhất" onPress={openSubmitted} /> : null}
+        {!presentation.commands.length && !presentation.fieldLabel && fieldBlock ? <Text style={styles.detailStateHint}>Thao tác hiện trường chưa khả dụng với trạng thái hoặc điều kiện hiện tại.</Text> : null}
+        {notice ? <Text accessibilityLiveRegion="polite" style={styles.detailStateBody}>{notice}</Text> : null}
+        </>}
       </Card>
-      {showPoints && fresh.detail?.assignmentId === task.detail?.assignmentId ?
-        <CrewFieldPointWorkflow task={fresh} initialPointId={requestedPoint} /> : null}
       {revalidation ? <Card style={[styles.card, styles.detailCard]}>
         <Text style={styles.detailStateHint} accessibilityLiveRegion="polite">{revalidation.unavailable
           ? 'Đang xem thông tin đã tải. Kết nối lại để thao tác.'
@@ -442,63 +460,37 @@ function CrewFieldActions({ task, requestedPoint, showPoints, editorRevision, on
             {record?.phase === 'pending' ? <Button appearance="warm" variant="text" title="Gửi lại đúng lệnh cũ" disabled={checkingAuthority || busy || record.scope !== scope} pressedStyle={styles.detailRecoveryPressed} onPress={() => void run(undefined, true)} /> : null}
           </View>
         </Card>
-      ) : <Card style={[styles.card, styles.detailCard, styles.detailState]}>
-        <View style={styles.sectionHeading}>
-          <Text style={[styles.detailTasteHeading,styles.detailStateHeading,styles.flex]}>Tình trạng hiện tại</Text>
+      ) : null}
+      <View accessibilityRole="tablist" style={styles.detailTabs}>
+        {([['field', 'Hiện trường'], ['info', 'Thông tin'], ['sync', 'Đồng bộ']] as const).map(([key, label]) => (
+          <CrewPressable key={key} accessibilityRole="tab" accessibilityState={{ selected: section === key }} accessibilityLabel={label}
+            style={[styles.detailTab, section === key && styles.selectedTab]} onPress={() => setSection(key)}>
+            <Text style={[typography.labelLg, { color: section === key ? colors.primaryDark : colors.secondary }]}>{label}</Text>
+          </CrewPressable>
+        ))}
+      </View>
+      <View style={section !== 'info' && styles.hidden}>
+        {showActions && <View style={styles.identityRow}>
+          <Text style={styles.detailTasteHeading}>Tình trạng hiện tại</Text>
           <CrewPressable accessibilityRole="button" accessibilityLabel={busy?'Đang tải lại và đối soát nhiệm vụ':'Tải lại và đối soát nhiệm vụ'} accessibilityState={{disabled:busy||checkingAuthority,busy}} testID="crew-detail-refresh" disabled={busy||checkingAuthority} style={[styles.refreshButton,styles.detailRefresh]} onPress={()=>void run()}>
             {busy?<ActivityIndicator size="small" color={colors.primaryDark}/>:<MaterialIcons name="refresh" size={24} color={colors.primaryDark} accessible={false}/>}
           </CrewPressable>
-        </View>
-        <Text style={styles.detailStateBody}>{presentation.summary}</Text>
-        {!ready && !notice ? <Text style={styles.detailStateHint}>Đang kiểm tra thao tác đã lưu…</Text> : null}
-        {presentation.commands.includes('accept') ? <Button appearance="warm" variant="primary" style={styles.detailPrimary} disabledStyle={styles.detailPrimaryDisabled} disabledTextStyle={styles.detailPrimaryDisabledText} title="Nhận nhiệm vụ" disabled={blocked('accept')} loading={busy} onPress={() => void run('accept')} /> : null}
-        {presentation.commands.includes('reject') ? <>
-          {!blocked('reject') && <View style={styles.detailSecondarySurface}><InputField appearance="warm" label="Lý do từ chối (1–1000 ký tự)" value={reason} onChangeText={setReason} multiline error={reason.trim().length > 1000 ? `Lý do tối đa 1000 ký tự (đang ${reason.trim().length}). Hãy rút gọn, ứng dụng không tự cắt nội dung.` : undefined} /></View>}
-          <Button appearance="warm" variant="secondary" style={styles.detailSecondary} title="Từ chối nhiệm vụ" disabled={blocked('reject') || !reason.trim() || reason.trim().length > 1000} onPress={() => void run('reject')} />
-        </> : null}
-        {presentation.commands.includes('start') ? <Button appearance="warm" variant="primary" style={styles.detailPrimary} disabledStyle={styles.detailPrimaryDisabled} disabledTextStyle={styles.detailPrimaryDisabledText} title="Bắt đầu nhiệm vụ" disabled={blocked('start')} onPress={() => void run('start')} /> : null}
-        {presentation.fieldLabel ? <Button appearance="warm" variant="primary" style={styles.detailPrimary} disabledStyle={styles.detailPrimaryDisabled} disabledTextStyle={styles.detailPrimaryDisabledText} title={presentation.fieldLabel}
-          disabled={!viewSubmitted && (checkingAuthority||!ready||busy||pending||!!fieldBlock)} onPress={viewSubmitted ? openSubmitted : () => void openField()} /> : null}
-        {hasSubmittedRevision && fresh.status === 'SupplementRequired' ? <Button appearance="warm" variant="secondary" title="Xem lần gửi gần nhất" onPress={openSubmitted} /> : null}
-        {!presentation.commands.length && !presentation.fieldLabel && fieldBlock ? <Text style={styles.detailStateHint}>Thao tác hiện trường chưa khả dụng với trạng thái hoặc điều kiện hiện tại.</Text> : null}
-        {notice ? <Text accessibilityLiveRegion="polite" style={styles.detailStateBody}>{notice}</Text> : null}
-      </Card>}
+        </View>}
       <Card style={[styles.card, styles.detailCard]}>
         <View style={styles.detailSectionTitle}><View style={styles.detailAccent}/><Text style={[styles.detailTasteHeading,styles.flex]}>Thông tin nhiệm vụ</Text></View>
         <CrewChainageCard view={chainage}/>
-        <View style={styles.factRow}><View style={styles.flex}><Text style={styles.hint}>Hướng dẫn</Text><Text style={styles.body}>{(fresh.detail?.instructions?.trim() ? chainage.instructions : fresh.description) || 'Chưa có hướng dẫn bổ sung cho nhiệm vụ này.'}</Text></View></View>
-        <View style={styles.detailDeadline}><Text style={styles.hint}>Thời hạn hoàn thành (giờ Việt Nam)</Text><Text style={styles.detailDeadlineValue}>{fresh.due_label ? crewDateTime(fresh.due_label) : 'Chưa có thời hạn'}</Text></View>
-        <View style={styles.factRow}><View style={styles.flex}><Text style={styles.hint}>Vị trí hiện trường</Text><Text style={styles.body}>{crewTaskLocationLabel(fresh)}</Text></View></View>
+        {fresh.detail?.instructions?.trim() && chainage.instructions.trim() ? <View style={styles.factRow}>
+          <View style={styles.flex}><Text style={styles.hint}>Hướng dẫn</Text><Text style={styles.body}>{chainage.instructions.trim()}</Text></View>
+        </View> : null}
+        <View style={styles.factRow}><View style={styles.locationIcon}><MaterialIcons name="place" size={21} color={colors.success}/></View>
+          <View style={styles.flex}><Text style={styles.body}>Vị trí hiện trường</Text><Text style={styles.hint}>{crewTaskLocationLabel(fresh)}</Text></View></View>
         {fresh.coordinates || crewLocationReferences(fresh.detail?.locationReferences).items.length > 0 ? <Button appearance="warm" variant="secondary" title="Xem bản đồ và vị trí nguồn" style={styles.detailNavigate} pressedStyle={styles.detailNavigatePressed}
           icon={<MaterialIcons name="near-me" size={22} color={colors.brandGold} />}
           onPress={() => router.push({ pathname: '/(crew)/navigation', params: { id: fresh.id, projectId: fresh.projectId } })} /> : null}
       </Card>
       <CrewTaskFacts key={`facts:${JSON.stringify([scope,task.projectId,task.id])}`} projectId={task.projectId} taskId={task.id} />
-      {!showPoints && fresh.detail?.assignmentId ? <CrewFieldPointWorkflow key={`field-points:${fresh.detail.assignmentId}:${fresh.etag}`} task={fresh} /> : null}
-      {fresh.detail?.assignmentId && (discoveryParentOpen(fresh.detail.status) || !!fresh.detail.firstStartOriginId) ?
-        <Card style={styles.detailDiscoveryCard}>
-          <CrewPressable accessibilityRole="button" accessibilityLabel={discoveryParentOpen(fresh.detail.status) ? 'Ghi nhận hư hỏng mới' : 'Xem ghi nhận hiện trường'}
-            disabled={checkingAuthority && discoveryParentOpen(fresh.detail.status)}
-            style={({pressed})=>[styles.detailUtilityRow,pressed&&styles.detailLinkPressed]}
-            onPress={() => router.push({ pathname: CREW_FIELD_DISCOVERY, params: { id: task.id, projectId: task.projectId } })}>
-            <View style={styles.detailDiscoveryIcon}><MaterialIcons name="add-location-alt" size={24} color={colors.brandGold}/></View>
-            <View style={styles.detailUtilityCopy}>
-              <Text style={styles.detailDiscoveryTitle}>{discoveryParentOpen(fresh.detail.status) ? 'Ghi nhận hư hỏng mới' : 'Xem ghi nhận hiện trường'}</Text>
-              <Text style={styles.hint}>{discoveryParentOpen(fresh.detail.status) ? 'Ghi nhận phát hiện trong phạm vi nhiệm vụ.' : 'Tra cứu các ghi nhận của nhiệm vụ này.'}</Text>
-            </View>
-            <MaterialIcons name="chevron-right" size={22} color={colors.brandGold}/>
-          </CrewPressable>
-        </Card> : null}
-        {task.detail?.fieldDiscoveryId ? <View style={styles.detailSourceLink}><DiscoverySourceButton task={task.detail} /></View> : null}
       {fresh.detail?.repairContext?<CrewRepairFacts key={JSON.stringify([scope,task.projectId,task.id,fresh.detail.assignmentId,fresh.etag,fresh.detail.repairContext.bindingId,fresh.detail.repairContext.itemVersion])} projectId={task.projectId} taskId={task.id}
         presentation={onlineSource?.task === fresh ? onlineSource : undefined} authorityCurrent={onlineSource?.isCurrent} checkingAuthority={checkingAuthority} trace={trace}/>:null}
-      {fresh.detail?.mode === 'NORMAL' ? <Card style={[styles.taskActionCard,styles.detailCard]}><NormalRepairBootstrap task={fresh} stage="overview" presentation={onlineSource?.task === fresh ? onlineSource : undefined} authorityCurrent={onlineSource?.isCurrent} checkingAuthority={checkingAuthority} trace={trace} /></Card> : null}
-      {fresh.detail?.mode === 'CONDITIONAL_FT' ? <Card style={[styles.taskActionCard,styles.detailCard]}><FastTrackRepairSummary task={fresh} presentation={onlineSource?.task === fresh ? onlineSource : undefined} authorityCurrent={onlineSource?.isCurrent} checkingAuthority={checkingAuthority} trace={trace} /></Card> : null}
-      {!checkingAuthority && showOfflinePreparation ? <CrewOfflinePreparation key={`offline:${JSON.stringify([scope,task.projectId,task.id,fresh.detail?.assignmentId,fresh.detail?.version])}`} projectId={task.projectId} taskId={task.id} serverVersion={fresh.detail?.version ?? undefined}
-        assignmentId={fresh.detail?.assignmentId} editorRevision={editorRevision} trace={trace}
-        deemphasized={fresh.status === 'Submitted' || fresh.status === 'Completed'}
-        onOpenLocalDraft={ready && !busy && !pending && !fieldBlock ? () => void openField() : undefined}/> : null}
-      {!checkingAuthority && claimScope ? <CrewLateClaimPanel key={JSON.stringify([scope,claimScope])} scope={claimScope} openOnEntry={openLateClaim} trace={trace} /> : null}
       <Card style={styles.detailUtilityCard}>
         <CrewPressable accessibilityRole="button" accessibilityLabel="Khuyết tật thuộc nhiệm vụ" style={({pressed})=>[styles.detailUtilityRow,pressed&&styles.detailLinkPressed]} onPress={()=>router.push({pathname:'/(crew)/report-defect',params:{id:task.id,projectId:task.projectId}})}>
           <View style={styles.detailUtilityIcon}><MaterialIcons name="folder-open" size={22} color={colors.brandGold}/></View>
@@ -518,6 +510,36 @@ function CrewFieldActions({ task, requestedPoint, showPoints, editorRevision, on
           ...(record?.origin ? [['Mã bắt đầu',record.origin.id] as const] : []),
         ]}/></View> : null}
       </Card>
+      </View>
+      {fresh.detail?.assignmentId && (!showPoints || fresh.detail.assignmentId === task.detail?.assignmentId) ?
+        <CrewFieldPointWorkflow key={`field-points:${fresh.detail.assignmentId}:${fresh.etag}`} task={fresh} initialPointId={showPoints ? requestedPoint : undefined} section={section} /> : null}
+      <View style={section !== 'field' && styles.hidden}>
+      {fresh.detail?.assignmentId && (discoveryParentOpen(fresh.detail.status) || !!fresh.detail.firstStartOriginId) ?
+        <Card style={styles.detailDiscoveryCard}>
+          <CrewPressable accessibilityRole="button" accessibilityLabel={discoveryParentOpen(fresh.detail.status) ? 'Ghi nhận hư hỏng mới' : 'Xem ghi nhận hiện trường'}
+            disabled={checkingAuthority && discoveryParentOpen(fresh.detail.status)}
+            style={({pressed})=>[styles.detailUtilityRow,pressed&&styles.detailLinkPressed]}
+            onPress={() => router.push({ pathname: CREW_FIELD_DISCOVERY, params: { id: task.id, projectId: task.projectId } })}>
+            <View style={styles.detailDiscoveryIcon}><MaterialIcons name="add-location-alt" size={24} color={colors.brandGold}/></View>
+            <View style={styles.detailUtilityCopy}>
+              <Text style={styles.detailDiscoveryTitle}>{discoveryParentOpen(fresh.detail.status) ? 'Ghi nhận hư hỏng mới' : 'Xem ghi nhận hiện trường'}</Text>
+              <Text style={styles.hint}>{discoveryParentOpen(fresh.detail.status) ? 'Trong phạm vi nhiệm vụ' : 'Tra cứu các ghi nhận của nhiệm vụ này.'}</Text>
+            </View>
+            <MaterialIcons name="chevron-right" size={22} color={colors.brandGold}/>
+          </CrewPressable>
+        </Card> : null}
+        {task.detail?.fieldDiscoveryId ? <View style={styles.detailSourceLink}><DiscoverySourceButton task={task.detail} /></View> : null}
+      {fresh.detail?.mode === 'NORMAL' ? <Card style={[styles.taskActionCard,styles.detailCard]}><NormalRepairBootstrap task={fresh} stage="overview" presentation={onlineSource?.task === fresh ? onlineSource : undefined} authorityCurrent={onlineSource?.isCurrent} checkingAuthority={checkingAuthority} trace={trace} /></Card> : null}
+      {fresh.detail?.mode === 'CONDITIONAL_FT' ? <Card style={[styles.taskActionCard,styles.detailCard]}><FastTrackRepairSummary task={fresh} presentation={onlineSource?.task === fresh ? onlineSource : undefined} authorityCurrent={onlineSource?.isCurrent} checkingAuthority={checkingAuthority} trace={trace} /></Card> : null}
+      </View>
+      <View style={section !== 'sync' && styles.hidden}>
+      {!checkingAuthority && showOfflinePreparation ? <CrewOfflinePreparation key={`offline:${JSON.stringify([scope,task.projectId,task.id,fresh.detail?.assignmentId,fresh.detail?.version])}`} projectId={task.projectId} taskId={task.id} serverVersion={fresh.detail?.version ?? undefined}
+        assignmentId={fresh.detail?.assignmentId} editorRevision={editorRevision} trace={trace}
+        deemphasized={fresh.status === 'Submitted' || fresh.status === 'Completed'}
+        onOpenLocalDraft={ready && !busy && !pending && !fieldBlock ? () => void openField() : undefined}/> : null}
+      {!checkingAuthority && claimScope ? <CrewLateClaimPanel key={JSON.stringify([scope,claimScope])} scope={claimScope} openOnEntry={openLateClaim} trace={trace} /> : null}
+        {(!showOfflinePreparation || checkingAuthority || !fresh.detail?.assignmentId) && <Text style={styles.hint}>Chưa thể chuẩn bị dữ liệu ngoại tuyến. Kiểm tra trạng thái nhiệm vụ và kết nối.</Text>}
+      </View>
       </CrewContentTransition>
     </SafeAreaScreen>
   );
@@ -834,7 +856,22 @@ export function NormalRepairBootstrap({ task, stage='all', presentation, trace, 
       {c.phase==='REJECTED'&&c.rejectionResolved?<Text>Đã giải quyết bằng chứng từ chối; lệnh gốc được giữ trong lịch sử.</Text>:null}
       {c.phase==='REJECTED'&&!c.rejectionResolved?<Text>Máy chủ đã từ chối thao tác. Lịch sử được giữ nguyên; cần kiểm tra quyền và điều kiện trước khi tiếp tục.</Text>:null}
     </Card>);
+  const workSubmitted = !needsSupplement && (!!intake || serverSubmitted || pmAccepted || finalConfirmed);
+  const workStep = workSubmitted || executionFinished || hasSubmittedCloseout || needsSupplement ? 5 : started ? 4 : ready || assessment || sourceReady ? 3 : draft?.measurements.length || draft?.captures.length ? 2 : 1;
   return <View style={{ gap: spacing.sm }}>
+    {(stage==='progress'||stage==='closeout') && <View style={{gap:14,marginBottom:spacing.sm}}>
+      <PointOverview key={task.id} reviews={[
+          {title:'Vị trí hiện trường',detail:[task.route_code,task.chainage,task.section_name].filter(Boolean).join(' · ') || task.title || 'Hiện trường'},
+          {title:'Số đo và ảnh trước sửa',detail:delegated ? 'Sử dụng hồ sơ ghi nhận nguồn.' : 'Hồ sơ đo kiểm tại hiện trường',content:<RepairFieldSummary draft={draft}/>},
+          {title:'Đánh giá trước sửa',detail:assessmentReasons.join('\n') || (fastTrack ? 'Đã chuyển sang thi công Fast Track.' : 'Đã chuyển sang thi công theo kế hoạch.')},
+          {title:'Thi công',detail:closeoutMessage},
+          {title:'Ảnh sau và hồ sơ hoàn tất',detail:closeoutMessage,content:<RepairFieldSummary draft={draft}/>},
+        ]} step={loaded || workSubmitted ? workStep : 0} finished={workSubmitted} complete={workSubmitted}
+        location={task.chainage || task.route_code || (fastTrack ? 'Fast Track' : 'Theo kế hoạch')}
+        title={task.title || 'Nhiệm vụ hiện trường'} subtitle={[task.chainage && task.route_code,task.section_name].filter(Boolean).join(' · ')}
+        code={<DisplayCodeText value={task.wo_code || task.id} label={crewTaskDisplayCode(task)} style={{...typography.labelSm,color:colors.surface}} />}
+        status={<CrewTaskStatus status={task.detail?.status ?? task.status} label={fieldTaskStatusLabel(task.detail?.status ?? task.status)}/>} />
+    </View>}
     <View style={styles.sectionHeading}><Text style={[styles.detailHeading,styles.flex]}>{stage==='closeout'?'Hồ sơ sau thi công':stage==='progress'?'Các mốc thi công':fastTrack?'Sửa chữa nhanh':'Sửa chữa theo kế hoạch'}</Text>
       <Pressable accessibilityRole="button" accessibilityLabel="Tải lại ngữ cảnh sửa chữa" accessibilityState={{disabled:checkingAuthority||busy||result.status==='loading',busy:busy||result.status==='loading'}} disabled={checkingAuthority||busy||result.status==='loading'} style={styles.refreshButton} onPress={()=>{void result.reload();void load();}}>
         {busy||result.status==='loading'?<ActivityIndicator size="small" color={colors.brandGold}/>:<MaterialIcons name="refresh" size={24} color={colors.brandGold}/>}</Pressable>
@@ -850,10 +887,11 @@ export function NormalRepairBootstrap({ task, stage='all', presentation, trace, 
         <Text style={typography.labelLg}>{showRepairSteps?'Thu gọn các bước':'Xem các bước'}</Text><MaterialIcons name={showRepairSteps?'expand-less':'expand-more'} size={22} color={colors.secondary}/>
       </CrewPressable>
       {showRepairSteps?[
+        {title:'Vị trí hiện trường',done:workStep>1,detail:task.chainage || task.route_code || task.title},
         {title:'Số đo và ảnh trước sửa',done:sourceReady||signedAssessment||!!assessment||!!started||executionFinished,detail:delegated?'Dùng số đo và ảnh đã xác minh từ ghi nhận nguồn.':'Lưu số đo, tải ảnh trước sửa và chờ xác minh.'},
         {title:'Đánh giá trước sửa',done:(ready&&!assessmentChanged)||!!started||executionFinished,detail:assessment&&!ready?'Cần bổ sung theo kết quả đánh giá.':'Máy chủ kiểm tra điều kiện trước khi thi công.'},
         {title:'Thi công',done:executionFinished,detail:started&&!executionFinished?'Đã bắt đầu. Bấm kết thúc khi sửa xong.':'Bắt đầu khi sẵn sàng, kết thúc khi đã sửa xong.'},
-        {title:'Ảnh sau và hồ sơ hoàn tất',done:!!intake,detail:'Chụp ảnh sau sửa rồi nộp hồ sơ cho quản lý.'},
+        {title:'Ảnh sau và hồ sơ hoàn tất',done:workSubmitted,detail:'Chụp ảnh sau sửa rồi nộp hồ sơ cho quản lý.'},
       ].map((step,index)=><View key={step.title} style={styles.repairStepRow}>
         <View style={[styles.repairStepNumber,step.done&&styles.repairStepDone]}>
           {step.done?<MaterialIcons name="check" size={18} color={colors.surface}/>:<Text style={styles.hint}>{index+1}</Text>}
@@ -1017,14 +1055,20 @@ const styles = StyleSheet.create({
   fieldEvidenceHint: { ...typography.caption, color: colors.secondary, marginTop: spacing.xs },
   fieldEvidenceDisabled: { opacity: 0.5 },
   detailCard: { borderColor: colors.border, borderRadius: radius.lg, marginBottom: 16, gap: 16, padding: 16 },
-  detailHero: { backgroundColor: colors.surface, gap: 12 },
-  detailTitle: { ...typography.titleLg, lineHeight: 28, color: colors.neutral },
+  hidden: { display: 'none' },
+  identityRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 6 },
+  deadlineRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.border },
+  detailTabs: { flexDirection: 'row', borderBottomWidth: 1, borderBottomColor: colors.border, marginBottom: 12 },
+  detailTab: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 48, borderBottomWidth: 3, borderBottomColor: 'transparent' },
+  selectedTab: { borderBottomColor: colors.primary },
+  detailHero: { backgroundColor: colors.surface, gap: 10, marginBottom: 8, borderRadius: 16 },
+  detailTitle: { ...typography.titleLg, fontSize: 18, lineHeight: 24, color: colors.neutral },
   detailHeading: { ...typography.labelLg, fontSize: 14, lineHeight: 21, color: colors.neutral },
   detailTasteHeading: { ...typography.titleMd, lineHeight: 24, color: colors.neutral },
-  detailId: { ...typography.labelLg, lineHeight: 21, color: colors.secondary },
+  detailId: { ...typography.labelSm, fontSize: 13, lineHeight: 19, color: colors.secondary, flexShrink: 1 },
   detailState: { backgroundColor: colors.surfaceWarm, borderColor: colors.border },
   detailStateHeading: { color: colors.neutral },
-  detailStateBody: { ...typography.bodyMd, lineHeight: 23, color: colors.neutral },
+  detailStateBody: { ...typography.bodyMd, lineHeight: 20, color: colors.secondary },
   detailStateHint: { ...typography.caption, lineHeight: 19, color: colors.secondary },
   detailRecovery: { backgroundColor: colors.surface, borderLeftWidth: 3, borderLeftColor: colors.primary, gap: spacing.sm },
   detailRecoveryHeading: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
@@ -1042,15 +1086,14 @@ const styles = StyleSheet.create({
   detailRefresh: { backgroundColor: colors.accentSoft, borderWidth: 1, borderColor: colors.border },
   detailSectionTitle: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   detailAccent: { width: 3, height: 18, borderRadius: 2, backgroundColor: colors.primary },
-  detailDeadline: { gap: 6, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 16 },
-  detailDeadlineValue: { ...typography.titleMd, lineHeight: 24, fontVariant: ['tabular-nums'], color: colors.neutral },
+  locationIcon: { width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#E2F4EB' },
   detailNavigate: { minHeight: 52, backgroundColor: colors.surfaceAlt, borderColor: colors.brandGold, borderRadius: radius.lg },
   detailNavigatePressed: { backgroundColor: colors.border },
   detailLinkPressed: { backgroundColor: colors.divider },
   detailUtilityCard: { marginBottom: spacing.md, padding: 0, borderWidth: 1, borderColor: colors.border, borderRadius: radius.lg, overflow: 'hidden' },
   detailUtilityRow: { minHeight: 72, padding: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm + spacing.xs },
   detailUtilityCopy: {flex:1,minWidth:0,gap:spacing.xs},
-  detailDiscoveryCard: {marginBottom:spacing.md,padding:0,borderWidth:1,borderColor:colors.accentBorder,borderRadius:radius.lg,overflow:'hidden',backgroundColor:colors.surfaceWarm},
+  detailDiscoveryCard: {marginBottom:spacing.md,padding:0,borderWidth:1,borderColor:colors.border,borderRadius:16,overflow:'hidden',backgroundColor:colors.surface},
   detailDiscoveryIcon: {width:44,height:44,borderRadius:radius.lg,backgroundColor:colors.accentSubtle,alignItems:'center',justifyContent:'center'},
   detailDiscoveryTitle: {...typography.titleMd,color:colors.primaryDark},
   detailSourceLink: {marginBottom:spacing.md,gap:spacing.sm},
