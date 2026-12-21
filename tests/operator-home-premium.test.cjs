@@ -2,18 +2,21 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const {drone,id,task}=require('./package45-drone.test.cjs');
 const texts=s=>s.nodes().filter(n=>n.type==='Text').map(n=>n.props.children.flat(Infinity).join('')).join('\n');
-const row=n=>n.type?.name==='OperatorTaskRow';
+const row=n=>n.type==='OperatorTaskRow';
+const {screen}=require('./helpers/roadfe-screen.cjs');
+const renderRow=(task,onPress=()=>{})=>screen('src/components/drone/OperatorTaskRow.tsx',{
+ exportName:'OperatorTaskRow',props:{task,onPress},modules:{'../Card':{Card:'Card'},'../AnimatedPressable':{AnimatedPressable:'AnimatedPressable'}}
+});
 
 test('Home, detail, decline and work package share the server survey type without trusting route labels',async()=>{
  for(const [surveyType,label] of [['PERIODIC','Khảo sát định kỳ'],['AD_HOC','Khảo sát đột xuất / Sự cố'],['BASELINE','Khảo sát cơ sở'],['UNKNOWN','Chưa xác định loại khảo sát'],[null,'Chưa xác định loại khảo sát'],[undefined,'Chưa xác định loại khảo sát'],['FUTURE','Chưa xác định loại khảo sát']]){
   const source={...task,surveyType,projectName:'Dự án thật',scope:[{targetBand:'SURFACE',segmentIds:[id(6)]}]};
   const original=JSON.stringify(source);
   for(const file of ['home','request-detail','request-decline','work-package']){
-   const s=drone(file,{
+   const s=file==='home'?renderRow(source):drone(file,{
     getOperatorSurveyTaskDetailReal:async()=>({data:source,etag:'"version"'}),
     getOperatorWorkPackageReal:async()=>({data:{task:source,geometryRefs:[]},etag:'"version"'}),
-   },file==='home'?{exportName:'OperatorTaskRow',props:{task:source,onPress(){}},modules:{'../../src/components/drone/OperatorTaskRow':{operatorTaskVisual:()=>({background:'#F8F9FA',ink:'#2D3748',rail:'#2D3748'})}}}
-    :{params:{taskId:source.id,surveyType:'PERIODIC',code:'invented-route-title'}});
+   },{params:{taskId:source.id,surveyType:'PERIODIC',code:'invented-route-title'}});
    s.render();await s.flush();
    assert.ok(texts(s).includes(label),`${file}/${surveyType}: ${texts(s)}`);
    assert.match(texts(s),/Mặt đường/);
@@ -45,10 +48,10 @@ test('Premium Home preserves initial loading, empty and error retry without fabr
  }
 });
 
-test('Home-only card reads existing status/target helpers and invokes callback once without changing task',()=>{
+test('Shared home and survey card reads existing status/target helpers and invokes callback once without changing task',()=>{
  for(const status of ['SUBMITTED','IN_PROGRESS','SUPPLEMENT_REQUIRED','FUTURE']){
   let taps=0;let s;
-  s=drone('home',{}, {exportName:'OperatorTaskRow',props:{task:{...task,status,scope:[{targetBand:'SURFACE',segmentIds:[id(6),id(7)]}]},onPress:()=>taps++},modules:{'../../src/components/drone/OperatorTaskRow':{operatorTaskVisual:()=>({background:'#F8F9FA',ink:'#2D3748',rail:'#2D3748'})}}});
+  s=renderRow({...task,status,scope:[{targetBand:'SURFACE',segmentIds:[id(6),id(7)]}]},()=>taps++);
   s.render();assert.match(texts(s),/Mặt đường/);assert.match(texts(s),/2 phân đoạn/);
   assert.doesNotMatch(texts(s),/NHIỆM VỤ HIỆN TẠI/);
   if(status==='SUBMITTED'){assert.match(texts(s),/Đã nộp/);assert.doesNotMatch(texts(s),/Hoàn tất/);}

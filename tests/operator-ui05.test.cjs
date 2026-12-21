@@ -46,8 +46,8 @@ test('UI05 shared row prioritizes real scope and status, retains exact navigatio
  s.render();assert.match(text(s),/Mặt đường/);assert.match(text(s),/Đã nộp/);assert.match(text(s),/2 phân đoạn/);
  const statusIcon=s.nodes().find(n=>n.type==='MaterialIcons'&&n.props.name==='task-alt');
  assert.ok(statusIcon,'Submitted row uses task-alt icon matching filter');
- assert.equal(statusIcon.props.color,'#2F9E44','Submitted icon uses warmColors.success');
- assert.equal(s.nodes().find(n=>n.props.testID==='operator-status-dot').props.style.backgroundColor,'#2F9E44');
+ assert.equal(statusIcon.props.color,'#216C50','Submitted icon uses dark green on a light background');
+ assert.equal(s.nodes().filter(n=>n.props.testID==='operator-status-icon').length,1);
  assert.doesNotMatch(text(s),new RegExp(t.projectId+'|'+t.id+'|Nhiệm vụ hiện tại|Chi tiết'));
  const p=s.nodes().find(n=>n.type==='AnimatedPressable');p.props.onPress();assert.equal(pressed,1);
  assert.ok(p.props.style.minHeight>=48);assert.equal(s.nodes().find(n=>n.type==='Card').props.style.borderRadius,16);s.unmount();
@@ -64,4 +64,36 @@ test('UI05 header removes fabricated notifications only in Operator compact vari
   if(variant){const p=s.nodes().find(n=>n.props.accessibilityLabel==='Trang cá nhân');assert.ok(p.props.style({pressed:false}).some(v=>v?.width>=48));}
   s.unmount();
  }
+});
+
+test('Survey quick filters use exact server groups and sorting leaves unknown dates last',async()=>{
+ const items=[fixture('NEW_ASSIGNED',2),{...fixture('SUPPLEMENT_REQUIRED',3),dueAt:'2027-01-01T01:00:00Z'},
+  {...fixture('REASSIGNED',4),dueAt:'2026-12-27T01:00:00Z'}];
+ const requests=[];
+ const s=drone('requests',{listOperatorSurveyTasksReal:async(_cursor,_limit,q)=>{
+  requests.push(q.statusGroup);return {items:q.statusGroup==='WAITING'?[items[0],items[2]]:items,nextCursor:null};
+ }});
+ try {
+  s.render();await s.flush();
+  const ids=()=>rows(s).map(n=>n.props.task.id);
+  assert.ok(s.nodes().some(n=>n.props.accessibilityLabel==='Lọc nhanh Cần bổ sung, 1'));
+  await tap(s,'Sắp xếp: Mặc định');await tap(s,'Hạn gần nhất');assert.deepEqual(ids(),[id(4),id(3),id(2)]);
+  await tap(s,'Sắp xếp: Hạn gần nhất');await tap(s,'Hạn xa nhất');assert.deepEqual(ids(),[id(3),id(4),id(2)]);
+  await tap(s,'Sắp xếp: Hạn xa nhất');await tap(s,'Mặc định');assert.deepEqual(ids(),[id(2),id(3),id(4)]);
+  await tap(s,'Lọc nhanh Chờ nhận, 2');assert.deepEqual(requests,[undefined,'WAITING']);assert.deepEqual(ids(),[id(2),id(4)]);
+ } finally {s.unmount();}
+});
+
+test('Quick filters never present partial page counts or reuse disproved totals',async()=>{
+ let waiting=1;
+ const s=drone('requests',{listOperatorSurveyTasksReal:async(cursor,_limit,q)=>q.statusGroup
+  ? {items:waiting?[fixture('NEW_ASSIGNED')]:[],nextCursor:null}
+  : cursor?{items:[fixture('SUBMITTED',3)],nextCursor:null}:{items:[fixture('NEW_ASSIGNED')],nextCursor:'next'}});
+ const has=label=>s.nodes().some(n=>n.props.accessibilityLabel===label);
+ try {
+  s.render();await s.flush();assert.ok(has('Lọc nhanh Tất cả'));assert.ok(has('Lọc nhanh Chờ nhận'));
+  await s.press('Tải thêm nhiệm vụ');await s.flush();assert.ok(has('Lọc nhanh Tất cả, 2'));
+  await tap(s,'Lọc nhanh Chờ nhận, 1');assert.ok(has('Lọc nhanh Tất cả, 2'));
+  waiting=0;await tap(s,'Làm mới nhiệm vụ');assert.ok(has('Lọc nhanh Tất cả'));assert.ok(has('Lọc nhanh Chờ nhận, 0'));
+ } finally {s.unmount();}
 });

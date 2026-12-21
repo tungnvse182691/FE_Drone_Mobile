@@ -12,6 +12,9 @@ export function useOperatorTaskPages(query: OperatorListQuery = {}) {
   const context = JSON.stringify([scope.key, queryKey]);
   const currentContext = useRef(context); currentContext.current = context;
   const unfiltered = !filters.statusGroup && !filters.status && !filters.search && filters.limit === 50;
+  // Quick filters only show totals from a complete result for this actor and search.
+  const countKey = JSON.stringify([scope.key, filters.search]);
+  const [totals, setTotals] = useState<{ key: string; all: number; supplement: number; pending: number } | null>(null);
   const serial = useRef(0), busy = useRef(false);
   const [state, setState] = useState({ scope: context, items: [] as SurveyTaskV2ResponseDto[],
     nextCursor: null as string | null, seen: [] as string[], loading: false, error: null as string | null });
@@ -33,9 +36,26 @@ export function useOperatorTaskPages(query: OperatorListQuery = {}) {
       const consumed = cursor ? [...seen, cursor] : seen;
       const repeated = !!page.nextCursor && consumed.includes(page.nextCursor);
       const items = [...new Map([...previous, ...page.items].map(item => [item.id.toLowerCase(), item])).values()];
+      if (!filters.statusGroup && !filters.status) {
+        const statuses = items.map(item => item.status?.replace(/_/g, '').toUpperCase());
+        setTotals(page.nextCursor || page.cachedAt ? null : {
+          key: countKey, all: items.length,
+          supplement: statuses.filter(status => status === 'SUPPLEMENTREQUIRED').length,
+          pending: statuses.filter(status => status === 'NEWASSIGNED' || status === 'REASSIGNED').length,
+        });
+      } else {
+        // A filtered refresh can reveal changes since the last full list.
+        setTotals(old => {
+          if (!old || old.key !== countKey || page.cachedAt || page.nextCursor) return null;
+          const known = filters.statusGroup === 'WAITING' ? old.pending
+            : filters.statusGroup === 'SUPPLEMENT_REQUIRED' ? old.supplement : undefined;
+          return items.length > old.all || (known !== undefined && known !== items.length) ? null : old;
+        });
+      }
       setState({scope: context, items, nextCursor: repeated ? null : page.nextCursor, seen: consumed,
         loading: false, error: repeated ? 'Máy chủ trả con trỏ trang lặp. Vui lòng làm mới danh sách.' : operatorCachedNotice(page.cachedAt)});
     } catch (error) {
+      if (request === serial.current && isCurrent()) setTotals(null);
       const invalidCursor = (error as {response?: {status?: number}}).response?.status === 400;
       const denied = [401,403,404].includes((error as {response?: {status?: number}}).response?.status ?? 0);
       if (request === serial.current && isCurrent()) setState(s => ({ ...s, loading: false,
@@ -50,7 +70,7 @@ export function useOperatorTaskPages(query: OperatorListQuery = {}) {
     void refresh();
     return () => { serial.current++; busy.current = false; };
   }, [context, refresh]));
-  return { tasks: visible ? state.items : [], nextCursor: visible ? state.nextCursor : null,
+  return { totals: visible && totals?.key === countKey ? totals : null, tasks: visible ? state.items : [], nextCursor: visible ? state.nextCursor : null,
     loading: visible && state.loading, error: visible ? state.error : null, ready: visible,
     refresh, loadMore: () => read(false) };
 }

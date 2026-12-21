@@ -7,13 +7,13 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { SafeAreaScreen } from '../../src/components/SafeAreaScreen';
 import { OverviewRoadImage, homeOverviewStyles as overview } from '../../src/components/OverviewRoadImage';
 import { AppHeader } from '../../src/components/AppHeader';
-import { operatorTaskVisual, OperatorTaskSkeleton } from '../../src/components/drone/OperatorTaskRow';
+import { OperatorTaskRow, OperatorTaskSkeleton } from '../../src/components/drone/OperatorTaskRow';
 import { EmptyState } from '../../src/components/EmptyState';
 import { AnimatedPressable } from '../../src/components/AnimatedPressable';
 import { warmColors as colors, warmTypography as typography } from '../../src/design-tokens';
 import { useAuthStore } from '../../src/store/auth';
 import { listOperatorSurveyTasksReal, type SurveyTaskV2ResponseDto } from '../../src/api/droneApi';
-import { operatorSurveyTypeLabel, operatorTaskDisplayCode, operatorTaskStatusLabel, operatorTaskTargetBand } from '../../src/api/operator-task-view';
+import { operatorTaskDisplayCode } from '../../src/api/operator-task-view';
 import { operatorAppearance } from '../../src/components/drone/appearance';
 
 export default function DroneHomeScreen() {
@@ -64,6 +64,7 @@ export default function DroneHomeScreen() {
 
   if (!scope.key || dataScope !== scope.key) return <SafeAreaScreen appearance="operator"><Text>Đang tải dữ liệu của phiên hiện tại…</Text></SafeAreaScreen>;
 
+  const peerIds = tasks.map(item => item.id);
   const ongoingCount = tasks.filter(t => ['ACCEPTED', 'IN_PROGRESS', 'INPROGRESS'].includes(t.status?.toUpperCase())).length;
   const submittedCount = tasks.filter(t => t.status?.toUpperCase() === 'SUBMITTED').length;
 
@@ -137,41 +138,12 @@ export default function DroneHomeScreen() {
         />
       ) : (
         <View style={styles.taskList}>
-          {tasks.slice(0, 5).map(task => <OperatorTaskRow key={task.id} task={task} peerIds={tasks.map(item => item.id)}
+          {tasks.slice(0, 5).map(task => <OperatorTaskRow key={task.id} task={task} peerIds={peerIds}
             onPress={() => router.push({ pathname: '/(drone)/request-detail', params: { taskId: task.id, code: operatorTaskDisplayCode(task.id) } })} />)}
         </View>
       )}
     </SafeAreaScreen>
   );
-}
-
-// Home-only presentation; shared task rows and every navigation callback stay unchanged.
-export function OperatorTaskRow({ task, onPress, peerIds = [] }: { task: SurveyTaskV2ResponseDto; onPress: () => void; peerIds?: readonly string[] }) {
-  const code = operatorTaskDisplayCode(task.id, null, peerIds);
-  const label = operatorTaskStatusLabel(task.status);
-  const visual = operatorTaskVisual(task.status);
-  const segments = task.scope?.reduce((count, scope) => count + (scope.segmentIds?.length ?? 0), 0) ?? 0;
-  return <AnimatedPressable onPress={onPress} style={styles.taskCard} pressedScale={0.985}
-    android_ripple={{ color: colors.accentSoft }} accessibilityRole="button"
-    accessibilityLabel={`Xem nhiệm vụ ${code}, ${operatorSurveyTypeLabel(task.surveyType)}, ${label}`}>
-    <View style={styles.taskBody}>
-      <View style={styles.taskMetadata}>
-        <Text style={styles.taskCode}>Mã {code}</Text>
-      <View style={[styles.statusChip, { backgroundColor: visual.background }]}>
-        <View accessible={false} style={[styles.statusDot, { backgroundColor: visual.rail }]} />
-        <Text style={[styles.statusText, { color: visual.ink }]}>{label}</Text>
-      </View>
-      </View>
-      <View style={styles.taskHeading}>
-        <Text style={styles.taskTitle}>{operatorSurveyTypeLabel(task.surveyType)}</Text>
-        <MaterialIcons name="chevron-right" size={22} color={colors.primary} accessible={false} />
-      </View>
-      {task.projectName?.trim() ? <Text style={styles.segmentText} numberOfLines={2}>Dự án: {task.projectName}</Text> : null}
-      <View style={styles.taskScopeRow}>
-        <Text style={styles.segmentText}>{operatorTaskTargetBand(task)} · {segments} phân đoạn</Text>
-      </View>
-    </View>
-  </AnimatedPressable>;
 }
 
 // Operator presentation reuses the approved warm tokens.
@@ -191,15 +163,4 @@ const styles = StyleSheet.create({
   seeAllPress: { minHeight: 48, minWidth: 48, paddingHorizontal: 12, borderRadius: 12, backgroundColor: 'transparent', flexDirection: 'row', alignItems: 'center', gap: 4, overflow: 'hidden' },
   seeAll: { ...typography.caption, color: colors.primaryDark },
   taskList: { gap: 12, paddingHorizontal: 16, paddingBottom: 24 },
-  taskCard: { minHeight: 48, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 1, borderColor: premium.line, overflow: 'hidden' },
-  taskBody: { padding: 12, gap: 8 },
-  taskMetadata: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, justifyContent: 'space-between' },
-  taskCode: { ...typography.caption, fontFamily: 'Roboto-Medium', color: premium.navy, backgroundColor: premium.soft, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, lineHeight: 18 },
-  taskHeading: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  taskTitle: { ...typography.titleMd, fontWeight: '500', color: premium.navy, lineHeight: 24, flex: 1, minWidth: 0 },
-  taskScopeRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
-  statusChip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, maxWidth: '100%' },
-  statusDot: { width: 6, height: 6, borderRadius: 3 },
-  statusText: { ...typography.caption, lineHeight: 18, flexShrink: 1 },
-  segmentText: { ...typography.caption, color: premium.muted, lineHeight: 18 },
 });

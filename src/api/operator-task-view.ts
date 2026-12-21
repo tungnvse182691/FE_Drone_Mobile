@@ -50,7 +50,7 @@ export function formatOperatorTaskDeadline(dueAt?: string | null): string | null
   if (!dueAt) return null;
   const date = new Date(dueAt);
   if (!Number.isFinite(date.getTime())) return null;
-  return `${date.toLocaleDateString('vi-VN')} ${date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}`;
+  return `${date.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })} ${date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}`;
 }
 
 /** Display only; current DTO has no server task code. Never trust a route label as authority. */

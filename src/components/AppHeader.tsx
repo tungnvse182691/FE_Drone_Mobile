@@ -8,6 +8,7 @@ import { useAuthStore } from '../store/auth';
 import { RoleCode } from '../types/enums';
 
 interface AppHeaderProps {
+  children?: React.ReactNode;
   title?: string;
   subtitle: string;
   variant?: 'operatorCompact' | 'operatorHero' | 'crewHero';
@@ -18,7 +19,7 @@ interface AppHeaderProps {
   fallbackRoute?: string;
 }
 
-export function AppHeader({ title, subtitle, showBack = false, showProfile = true, onBack, onNotifications, fallbackRoute, variant }: AppHeaderProps) {
+export function AppHeader({ children, title, subtitle, showBack = false, showProfile = true, onBack, onNotifications, fallbackRoute, variant }: AppHeaderProps) {
   const router = useRouter();
   const role = useAuthStore((state) => state.role);
 
@@ -27,7 +28,8 @@ export function AppHeader({ title, subtitle, showBack = false, showProfile = tru
   const compact = crew || operatorCompact;
   const { width, fontScale } = useWindowDimensions();
   const narrowCrew = (crew || operatorCompact) && crewAdaptiveLayout(width, fontScale).compact;
-  const actionWidth = (!compact || onNotifications ? 56 : 0) + (showProfile ? 48 : 0);
+  const surveyActions = operatorCompact && children;
+  const actionWidth = (surveyActions ? 96 : 0) + (!compact || onNotifications ? 56 : 0) + (showProfile ? 48 : 0);
   const logoWidth = (crew || operatorCompact) ? (narrowCrew ? crewCompact.logo : 44) : operatorCompact ? 40 : 36;
   const textWidth = width - (narrowCrew ? crewCompact.inset : spacing.md) * 2 - actionWidth - logoWidth - spacing.sm * 2 - (showBack ? 56 : 0);
   // Reserve readable brand space without reducing the user's text size.
@@ -65,7 +67,7 @@ export function AppHeader({ title, subtitle, showBack = false, showProfile = tru
   if (crew || operatorCompact) return (
     <ImageBackground source={(variant === 'crewHero' || variant === 'operatorHero') ? undefined : require('../../assets/reporter/terrain-header.png')} resizeMode="cover"
       style={[styles.crewBackground, (variant === 'crewHero' || variant === 'operatorHero') && styles.crewHeroBackground]}>
-      <View style={[styles.container, styles.crewContainer, narrowCrew && styles.narrowCrewContainer, stackedHeader && styles.stackedContainer]}>
+      <View style={[styles.container, styles.crewContainer, narrowCrew && styles.narrowCrewContainer, surveyActions ? styles.surveyHeader : null, stackedHeader && styles.stackedContainer]}>
         <View style={[styles.brandGroup, styles.compactBrandGroup, stackedHeader && styles.stackedBrand]}>
           {showBack ? <Pressable onPress={handleBack} accessibilityRole="button" accessibilityLabel="Quay lại"
             style={({ pressed }) => [styles.crewAction, pressed && styles.crewPressed]}>
@@ -74,10 +76,11 @@ export function AppHeader({ title, subtitle, showBack = false, showProfile = tru
           <View style={[styles.crewLogoBacking, narrowCrew && styles.narrowCrewLogo]}><Image source={require('../../assets/logo_hoanghai_icon.png')}
             style={styles.crewLogo} resizeMode="contain" accessibilityLabel="Logo Bê tông Hoàng Hải" /></View>
           <View style={styles.compactBrandText}>
-            <Text accessibilityLabel={title ?? "BÊ TÔNG HOÀNG HẢI"} style={[warmTypography.labelLg, styles.crewBrand, narrowCrew && crewCompact.headerText]}>{title ?? 'BÊ TÔNG HOÀNG HẢI'}</Text>
-            <Text style={[warmTypography.bodyMd, styles.crewSubtitle, narrowCrew && crewCompact.headerText]}>{subtitle}</Text>
+            <Text accessibilityLabel={title ?? "BÊ TÔNG HOÀNG HẢI"} style={[warmTypography.labelLg, styles.crewBrand, narrowCrew && crewCompact.headerText, surveyActions ? styles.surveyBrand : null]}>{title ?? 'BÊ TÔNG HOÀNG HẢI'}</Text>
+            <Text style={[warmTypography.bodyMd, styles.crewSubtitle, narrowCrew && crewCompact.headerText, surveyActions ? styles.surveyTitle : null]}>{subtitle}</Text>
           </View>
         </View>
+        {surveyActions ? <View style={[styles.surveyActions, stackedHeader && styles.stackedActions]}>{children}</View> : null}
         {onNotifications||showProfile?<View style={[styles.actionGroup, stackedHeader && styles.stackedActions]}>
           {onNotifications ? <Pressable onPress={onNotifications} accessibilityRole="button" accessibilityLabel="Thông báo"
             style={({ pressed }) => [styles.crewAction, pressed && styles.crewPressed]}>
@@ -137,6 +140,10 @@ export function AppHeader({ title, subtitle, showBack = false, showProfile = tru
 }
 
 const styles = StyleSheet.create({
+  surveyHeader: { paddingVertical: 8, paddingRight: 6, minHeight: 64 },
+  surveyActions: { flexDirection: 'row', alignItems: 'center' },
+  surveyBrand: { fontSize: 11, lineHeight: 16, letterSpacing: 0.4 },
+  surveyTitle: { ...warmTypography.titleMd, fontSize: 18, lineHeight: 24, color: reporterTerrain.onHeader, marginTop: 1 },
   crewBackground: { backgroundColor: reporterTerrain.header },
   crewHeroBackground: { backgroundColor: 'transparent' },
   crewContainer: { backgroundColor: 'transparent', borderBottomWidth: 0, paddingVertical: spacing.md, minHeight: 88 },

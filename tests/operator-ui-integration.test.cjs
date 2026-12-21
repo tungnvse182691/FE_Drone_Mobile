@@ -19,7 +19,7 @@ test('survey type comes from the task while scope, project and navigation remain
     s.render();
     const text = s.nodes().filter(n => n.type === 'Text').map(n => n.props.children.flat(Infinity).join('')).join('\n');
     assert.ok(text.includes(expected), `${surveyType}: ${text}`);
-    assert.match(text, /Phạm vi: Mặt đường/);
+    assert.match(text, /Dự án thật · Mặt đường · 1 phân đoạn/);
     assert.match(text, /Dự án thật/);
     assert.equal(JSON.stringify(task), original);
     s.unmount();
@@ -53,7 +53,7 @@ test('integrated row shows the assigned deadline only when the server supplies a
     s.render();
     const due = s.nodes().find(n => n.props.testID === 'operator-task-deadline');
     assert.equal(Boolean(due), expected);
-    if (expected) assert.match(due.props.children.join(''), /Hạn nộp .*28\/11\/2026/);
+    if (expected) { assert.match(due.props.children[0], /Hạn nộp/); assert.match(due.props.children[1].props.children.join(''), /28\/11\/2026/); }
     s.unmount();
   }
 });
