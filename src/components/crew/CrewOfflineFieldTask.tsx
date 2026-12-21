@@ -59,7 +59,7 @@ export function CrewOfflineFieldTask({projectId,taskId}:{projectId:string;taskId
   const identityKey=useSyncExternalStore(useAuthStore.subscribe,()=>JSON.stringify(currentQueueIdentity()));
   const identity=useMemo(()=>JSON.parse(identityKey) as QueueIdentity|null,[identityKey]);
   if(!identity)return <SafeAreaScreen appearance="crew" header={<AppHeader subtitle="Nhiệm vụ offline" showBack fallbackRoute="/(crew)/sync"/>}>
-    <Text style={styles.callout}>Đang khôi phục phiên đăng nhập. Bản lưu trên thiết bị được giữ nguyên.</Text>
+    <CrewOfflineNotice title="Đang khôi phục phiên" summary="Bản lưu trên thiết bị được giữ nguyên." />
   </SafeAreaScreen>;
   return <CrewOfflineFieldTaskSession key={JSON.stringify([identityKey,projectId,taskId])} identity={identity} projectId={projectId} taskId={taskId}/>;
 }
@@ -363,7 +363,7 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
         <CrewOfflinePointPanel owner={identity} scope={{ projectId, taskId, assignmentId: source.snapshot.assignmentId }} onUpdated={refreshSnapshot}/>
         <Text style={styles.body}>Chưa có chi tiết nhiệm vụ khớp với dữ liệu điểm. Hãy tải lại khi có mạng.</Text>
         <Button appearance="warm" title="Tải lại dữ liệu điểm" variant="primary" loading={busy} disabled={busy} onPress={()=>void refreshSnapshot()}/>
-        {!!notice && <Text accessibilityLiveRegion="polite" style={styles.body}>{notice}</Text>}
+        {!!notice && <CrewOfflineNotice title="Cần kiểm tra bản lưu" summary={notice} tone="error" />}
       </Card>}
   </SafeAreaScreen>;
   const state=String(source?.facts.status??'');
@@ -480,7 +480,7 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
           <Button appearance="warm" title="Mở ảnh sau sửa" variant="secondary" disabled={busy||reading} onPress={openSignedDraft}/>
           <Button appearance="warm" variant="primary" title="Ký và lưu hồ sơ" disabled={!afterReady||busy||reading} loading={busy} onPress={()=>void p1Action('seal')}/>
         </>:null}
-        {!p1Authority&&!p1Packet?<Text style={styles.callout}>Chưa xác minh được quyền sửa nhanh của bản đã tải.</Text>:null}
+        {!p1Authority&&!p1Packet?<CrewOfflineNotice title="Chưa xác minh quyền sửa nhanh" summary="Bản đã tải chưa đủ thông tin để mở bước này." tone="error" />:null}
       </>:repair?<>
         {!normalContinuity?<View style={styles.facts}>
           <View style={styles.headingRow}><MaterialIcons name={repair.currentExecutionFinishId!=null?'fact-check':repair.state==='InProgress'?'construction':'assignment'} size={22} color={colors.brandGold} accessible={false}/><Text style={styles.taskStatus}>{repair.state==='Assigned'?'Đã phân công':repair.state==='InProgress'?'Đang thi công':'Chưa xác định'}</Text></View>
@@ -489,12 +489,12 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
             <Text style={styles.body}>{typeof repair.repairPlan==='string'&&repair.repairPlan.trim()?repair.repairPlan:'Chưa có phương án trong bản lưu.'}</Text>
           </View>
         </View>:null}
-        {discoveryOnline && repair.currentExecutionStartId == null ? <Text style={styles.callout}>Nhiệm vụ phát sinh cần có mạng để nhận việc, đánh giá và bắt đầu thi công.</Text> : null}
-        {!normalContinuity&&!fastTrackContinuity&&record&&record.phase!=='RECONCILED'?<Text style={styles.callout}>Gói ký đang chờ gửi hoặc đối soát tại Đồng bộ.</Text>:null}
+        {discoveryOnline && repair.currentExecutionStartId == null ? <CrewOfflineNotice title="Cần kết nối mạng" summary="Nhiệm vụ phát sinh cần mạng để nhận việc, đánh giá và bắt đầu thi công." /> : null}
+        {!normalContinuity&&!fastTrackContinuity&&record&&record.phase!=='RECONCILED'?<CrewOfflineNotice title="Gói ký đang chờ đối soát" summary="Mở Đồng bộ để gửi hoặc kiểm tra biên nhận." />:null}
         {!normalContinuity&&!fastTrackContinuity&&(usedSnapshot || needsFastTrackRefresh) ? <CrewOfflineNotice title="Cần cập nhật bản lưu"
           summary={usedSnapshot ? needsFastTrackRefresh ? 'Tải bản mới để dùng kết quả đã đối soát.' : 'Thao tác đã xác nhận. Tải bản mới để xem bước tiếp theo.' : 'Tải bản mới để kiểm tra điều kiện sửa nhanh hoặc mốc bắt đầu.'} /> : null}
-        {repair.mode==='Normal'&&repair.currentAssessmentId!=null&&repair.currentExecutionStartId==null&&!approved?<Text style={styles.callout}>Chưa có phê duyệt phương án khớp bản dữ liệu. Tải phiên bản mới sau khi người phụ trách phê duyệt.</Text>:null}
-        {!discoveryOnline&&state==='InProgress'&&repair.mode==='FastTrack'&&repair.currentAssessmentId==null&&!assessmentSupported?<Text style={styles.callout}>Chưa đọc được điều kiện dừng theo chính sách. Tải phiên bản mới trước khi ký đánh giá.</Text>:null}
+        {repair.mode==='Normal'&&repair.currentAssessmentId!=null&&repair.currentExecutionStartId==null&&!approved?<CrewOfflineNotice title="Chưa có phê duyệt phương án" summary="Tải phiên bản mới sau khi người phụ trách phê duyệt." tone="error" />:null}
+        {!discoveryOnline&&state==='InProgress'&&repair.mode==='FastTrack'&&repair.currentAssessmentId==null&&!assessmentSupported?<CrewOfflineNotice title="Chưa đọc được điều kiện dừng" summary="Tải phiên bản mới trước khi ký đánh giá." tone="error" />:null}
         {!discoveryOnline&&state==='InProgress'&&repair.mode==='FastTrack'&&repair.currentAssessmentId==null&&assessmentSupported&&stopCodes.length>0?<View style={styles.section}>
           <View style={styles.sectionHeading}>
             <Text style={styles.sectionTitle}>Điều kiện dừng thi công</Text>
@@ -518,7 +518,7 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
           {!assessmentSynced?<Text style={styles.caption}>Cần đồng bộ đánh giá và tải bản mới để máy chủ xác nhận đủ điều kiện trước khi bắt đầu.</Text>:null}
           <Button appearance="warm" title="Mở quy trình khi có mạng" variant={!executionReady&&(assessmentSynced||repair.currentExecutionStartId!=null)?'primary':'secondary'} disabled={busy} onPress={()=>router.push({pathname:'/(crew)/progress',params:{id:taskId,projectId}})}/>
         </View>:null}
-        {!normalContinuity&&repair.currentExecutionFinishId!=null?<Text style={styles.callout}>Đã ghi nhận kết thúc thi công; đây không phải nghiệm thu. Hồ sơ ảnh sau sửa và số đo thuộc bước nộp hồ sơ riêng khi có nguồn hợp lệ.</Text>:null}
+        {!normalContinuity&&repair.currentExecutionFinishId!=null?<CrewOfflineNotice title="Đã ghi nhận kết thúc thi công" summary="Đây chưa phải nghiệm thu. Hồ sơ ảnh sau sửa và số đo thuộc bước nộp riêng khi có nguồn hợp lệ." />:null}
         <View style={styles.finalActions}>
         {repair.currentExecutionStartId==null&&(!normalContinuity||normalView.action==='start')&&
           (!fastTrackContinuity||fastTrackView.action==='start')?<CrewChainageNotice comparison={pmComparison}/>:null}
@@ -593,7 +593,7 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
           </View>
         </View>
       </>:null}
-      {notice?<Text accessibilityLiveRegion="polite" style={styles.callout}>{notice}</Text>:null}
+      {notice?<CrewOfflineNotice title="Cập nhật nhiệm vụ" summary={notice} tone={notice.includes('đã nhận') || notice.includes('đã đồng bộ') ? 'success' : 'error'} />:null}
     </Card>
     {normalContinuity?<Card style={styles.card}>
       <Text accessibilityRole="header" style={styles.sectionTitle}>Thông tin nhiệm vụ</Text>
@@ -630,7 +630,7 @@ const styles=StyleSheet.create({
   facts:{gap:spacing.md},
   plan:{gap:spacing.sm},
   sectionLabel:{...typography.titleMd,color:colors.neutral},
-  taskStatus:{...typography.titleLg,color:colors.neutral,flex:1},
+  taskStatus:{...typography.titleMd,color:colors.neutral,flex:1},
   section:{gap:spacing.md,marginTop:spacing.sm,borderTopWidth:1,borderTopColor:colors.divider,paddingTop:spacing.lg},
   sectionHeading:{gap:spacing.xs},
   sectionTitle:{...typography.titleMd,color:colors.neutral},
