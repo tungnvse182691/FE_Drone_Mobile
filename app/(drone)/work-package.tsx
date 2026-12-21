@@ -62,8 +62,12 @@ function metadataStatusLabel(status: string | null): string {
   return METADATA_STATUS_LABEL[status] ?? 'Đang cập nhật';
 }
 
+const meters = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 });
+
 function optionalMeters(value: number | null | undefined): string {
-  return typeof value === 'number' && Number.isFinite(value) ? `${value} m` : 'Chưa có dữ liệu';
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 'Chưa có dữ liệu';
+  if (value > 0 && value < 0.01) return '< 0,01 m';
+  return `${meters.format(value)} m`;
 }
 
 function compactTechnicalId(value: string): string {
@@ -119,128 +123,100 @@ export default function DroneWorkPackageScreen() {
         {cachedAt ? <Card style={styles.card}><Text style={typography.bodyMd}>{operatorCachedNotice(cachedAt)}</Text></Card> : null}
         {geometryError ? <Card style={styles.card}><Text style={styles.mapNoticeText} accessibilityRole="alert">{geometryError}</Text></Card> : null}
 
-        <Card style={styles.scopeCard}>
-          <View style={styles.cardHeader}>
-            <Text style={[typography.labelSm, styles.scopeOverline]}>Nhiệm vụ khảo sát</Text>
-            <Text style={styles.taskCode}>Mã {operatorTaskDisplayCode(workPackage.task.id)}</Text>
+        <ImageBackground source={require('../../assets/drone/terrain-hero.jpg')} style={styles.hero} accessibilityLabel="Nhiệm vụ khảo sát">
+          <View style={styles.scrim} />
+          <View style={styles.row}>
+            <Text style={styles.code}>Mã {operatorTaskDisplayCode(workPackage.task.id)}</Text>
+            <Text style={styles.band}>{operatorTaskTargetBand(workPackage.task)}</Text>
           </View>
-          <Text style={[typography.titleMd, styles.scopeTitle]}>{operatorSurveyTypeLabel(workPackage.task.surveyType)}</Text>
-          {workPackage.task.projectName?.trim() ? <Text style={[typography.bodyMd, styles.infoValue]}>Dự án: {workPackage.task.projectName}</Text> : null}
-          <Text style={styles.groupLabel}>Phạm vi đã ghim</Text>
-          <View style={styles.infoRow}>
-            <Text style={[typography.bodyMd, styles.infoLabel]}>Dải mục tiêu</Text>
-            <Text style={[typography.bodyMd, styles.infoValue]}>{operatorTaskTargetBand(workPackage.task)}</Text>
+          <View>
+            <Text style={styles.heroTitle}>{operatorSurveyTypeLabel(workPackage.task.surveyType)}</Text>
+            {workPackage.task.projectName?.trim() ? <Text style={styles.light}>{workPackage.task.projectName}</Text> : null}
           </View>
-          <View style={styles.infoRow}>
-            <Text style={[typography.bodyMd, styles.infoLabel]}>Phân đoạn đã tải</Text>
-            <Text testID="displayed-segment-count" style={[typography.bodyMd, styles.infoValue]}>{`${loadedSegmentCount}`}</Text>
+          <View style={styles.inline}>
+            <MaterialIcons name="schedule" size={16} color={reporterTerrain.onHeader} />
+            <Text style={styles.light}>Hạn bay: <Text style={styles.strong}>{formatDateTime(workPackage.dueAt ?? null)}</Text></Text>
           </View>
-        </Card>
+        </ImageBackground>
 
-        <Card style={styles.mapCard}>
+        <Card style={styles.card}>
           <AnimatedPressable testID="open-survey-map" accessibilityRole="button" accessibilityLabel="Mở bản đồ khảo sát"
             android_ripple={{ color: colors.accentSoft }} pressedScale={0.99}
             onPress={() => router.push({ pathname: DRONE_SURVEY_MAP, params: { taskId: target } })}
-            style={styles.mapEntry}>
-            <View style={styles.mapEntryIcon}><MaterialIcons name="map" size={26} color={colors.primary} /></View>
-            <View style={{ flex: 1, gap: 4 }}>
-              <Text style={[typography.titleMd, { color: colors.primary }]}>Mở bản đồ</Text>
-              <Text style={[typography.caption, { color: colors.secondary }]}>Phân đoạn khảo sát và điểm tiếp cận</Text>
+            style={styles.action}>
+            <View style={styles.mapIcon}><MaterialIcons name="map" size={22} color="#216C50" /></View>
+            <View style={styles.copy}>
+              <Text style={styles.title}>Mở bản đồ khảo sát</Text>
+              <Text style={styles.note}><Text testID="displayed-segment-count">{`${loadedSegmentCount}`}</Text> phân đoạn đã tải</Text>
             </View>
-            <MaterialIcons name="chevron-right" size={24} color={colors.primary} />
+            <MaterialIcons name="chevron-right" size={23} color={colors.secondary} />
           </AnimatedPressable>
-        </Card>
-
-        <Card style={styles.card}>
-          <View style={styles.cardHeader}><Text style={[typography.titleMd, styles.sectionTitle]}>Hạn bay và điểm tiếp cận</Text></View>
-          <Text style={styles.groupLabel}>Thời hạn</Text>
-          <View style={styles.infoRow}>
-            <Text style={[typography.bodyMd, styles.infoLabel]}>Hạn bay</Text>
-            <Text style={[typography.bodyMd, styles.infoValue]}>{formatDateTime(workPackage.dueAt ?? null)}</Text>
+          <View style={[styles.action, styles.rule]}>
+            <View style={styles.icon}><MaterialIcons name="place" size={22} color={colors.primary} /></View>
+            <View style={styles.copy}>
+              <Text style={styles.title}>Điểm tiếp cận</Text>
+              {accessPoint ? <Text selectable style={styles.note}>{formatCoord(accessPoint.point.longitude, accessPoint.point.latitude)}</Text>
+                : <Text style={styles.note}>Máy chủ chưa cung cấp điểm tiếp cận cho nhiệm vụ này.</Text>}
+            </View>
           </View>
-          <View style={styles.divider} />
-          <Text style={styles.groupLabel}>Điểm tiếp cận</Text>
-          {accessPoint ? (
-            <>
-              <View style={styles.infoRow}>
-                <Text style={[typography.caption, styles.infoLabel]}>Toạ độ WGS84</Text>
-                <Text style={[typography.bodyMd, styles.infoValue]}>
-                  {formatCoord(accessPoint.point.longitude, accessPoint.point.latitude)}
-                </Text>
-              </View>
-              {accessSourceLabel ? (
-                <View style={styles.infoRow}>
-                  <Text style={[typography.caption, styles.infoLabel]}>Nguồn</Text>
-                  <Text style={[typography.bodyMd, styles.infoValue]}>{accessSourceLabel}</Text>
-                </View>
-              ) : null}
-              <View style={styles.infoRow}>
-                <Text style={[typography.caption, styles.infoLabel]}>Độ chính xác vị trí</Text>
-                <Text style={[typography.bodyMd, styles.infoValue]}>
-                  {typeof accessPoint.accuracyMeters === 'number' && Number.isFinite(accessPoint.accuracyMeters) && accessPoint.accuracyMeters >= 0
-                    ? `${accessPoint.accuracyMeters} m`
-                    : 'Chưa có dữ liệu độ chính xác'}
-                </Text>
-              </View>
-            </>
-          ) : (
-            <Text style={[typography.bodyMd, { color: colors.secondary }]}>
-              Máy chủ chưa cung cấp điểm tiếp cận cho nhiệm vụ này.
-            </Text>
-          )}
         </Card>
 
-        {geometryGroups.some(group => group.geometry) ? (
-          <Card style={styles.card}>
-            <View style={styles.cardHeader}><Text style={[typography.titleMd, styles.sectionTitle]}>Gói hình học tuyến</Text></View>
-            <Text style={styles.groupLabel}>Phân đoạn đã ghim</Text>
-            {geometryGroups.map(({ ref, geometry, segments }, index) => geometry ? (
-              <View key={`${ref.routeVersionId}:${ref.segmentSetId}`}>
-                {geometryGroups.length > 1 ? (
-                  <Text style={styles.groupLabel} accessibilityRole="header">Bộ phân đoạn {index + 1}</Text>
-                ) : null}
-                <View style={styles.chipRow}>
-                  <Chip variant="status-pending" label={cachedAt ? "Phiên bản đã lưu" : geometry.route.isCurrent ? "Bản hiện hành" : "Phiên bản đã ghim"} uppercase={false} />
-                </View>
-                <Text style={[typography.caption, styles.noticeText]}>Phiên bản tuyến: {geometry.route.versionNo}</Text>
-                {segments.map(segment => (
-                  <View key={segment.id} style={styles.segmentCard}>
-                    <AnimatedPressable android_ripple={{color:colors.accentSoft}} pressedScale={0.99} accessibilityRole="button" accessibilityLabel={`Chi tiết phân đoạn ${segment.sequence ?? ''}`} accessibilityState={{expanded:expandedSegments.includes(segment.id)}} onPress={()=>setExpandedSegments(ids=>ids.includes(segment.id)?ids.filter(id=>id!==segment.id):[...ids,segment.id])} style={styles.segmentToggle}>
-                      <View style={{flex:1,gap:4}}><Text style={typography.titleMd}>{segment.sequence == null ? 'Phân đoạn chưa có mã' : `Phân đoạn ${segment.sequence}`}</Text>
-                        <Text style={styles.guidanceNote}>{optionalMeters(segment.fromOffsetMeters)} → {optionalMeters(segment.toOffsetMeters)}</Text></View>
-                      <MaterialIcons name={expandedSegments.includes(segment.id)?'expand-less':'expand-more'} size={22} color={colors.secondary}/>
-                    </AnimatedPressable>
-                    {expandedSegments.includes(segment.id)?<View style={styles.segmentDetails}>
-                      <Text style={styles.guidanceNote}>Trạm đầu: {optionalMeters(segment.startStationMeters)}</Text>
-                      <Text style={styles.guidanceNote}>Trạm cuối: {optionalMeters(segment.endStationMeters)}</Text>
-                      <Text style={styles.guidanceNote}>Chiều dài: {optionalMeters(segment.lengthMeters)}</Text>
-                    </View>:null}
-                  </View>
-                ))}
-                <View style={styles.infoRow}>
-                  <Text style={[typography.caption, styles.infoLabel]}>Hiệu lực từ</Text>
-                  <Text style={[typography.bodyMd, styles.infoValue]}>{formatDateTime(geometry.route.effectiveFrom)}</Text>
-                </View>
-                <View style={styles.metrics}>
-                  <View style={styles.metric}><Text style={styles.guidanceNote}>Rộng khảo sát</Text><Text style={styles.metricValue}>{optionalMeters(geometry.route.surveyWidthMeters)}</Text></View>
-                  <View style={styles.metric}><Text style={styles.guidanceNote}>Dài tuyến</Text><Text style={styles.metricValue}>{optionalMeters(geometry.route.lengthMeters)}</Text></View>
-                </View>
-                <View style={styles.infoRow}>
-                  <Text style={[typography.caption, styles.infoLabel]}>Thông tin tuyến</Text>
-                  <Text style={[typography.bodyMd, styles.infoValue]}>{metadataStatusLabel(geometry.route.metadataStatus)}</Text>
-                </View>
+        {geometryGroups.map(({ ref, geometry, segments }, index) => geometry ? (
+          <Card key={`${ref.routeVersionId}:${ref.segmentSetId}`} style={styles.card}>
+            <View style={styles.row}>
+              <View style={styles.copy}>
+                <Text style={styles.title} accessibilityRole="header">{geometryGroups.length > 1 ? `Bộ phân đoạn ${index + 1}` : 'Phân đoạn đã ghim'}</Text>
+                <Text style={styles.note}>Phiên bản tuyến: {geometry.route.versionNo}</Text>
               </View>
-            ) : null)}
+              <Chip variant="status-pending" label={cachedAt ? 'Phiên bản đã lưu' : geometry.route.isCurrent ? 'Bản hiện hành' : 'Phiên bản đã ghim'} uppercase={false} />
+            </View>
+            <View style={styles.metrics}>
+              <View style={styles.metric}><Text style={styles.note}>Dài tuyến</Text><Text style={styles.value}>{optionalMeters(geometry.route.lengthMeters)}</Text></View>
+              <View style={styles.metric}><Text style={styles.note}>Rộng khảo sát</Text><Text style={styles.value}>{optionalMeters(geometry.route.surveyWidthMeters)}</Text></View>
+            </View>
+            {segments.map(segment => {
+              const key = `${ref.routeVersionId}:${ref.segmentSetId}:${segment.id}`;
+              const expanded = expandedSegments.includes(key);
+              return (
+                <View key={key} style={styles.rule}>
+                  <AnimatedPressable android_ripple={{ color: colors.accentSoft }} pressedScale={0.99} accessibilityRole="button"
+                    accessibilityLabel={`Chi tiết phân đoạn ${segment.sequence ?? ''}`} accessibilityState={{ expanded }}
+                    onPress={() => setExpandedSegments(ids => ids.includes(key) ? ids.filter(id => id !== key) : [...ids, key])} style={styles.action}>
+                    <View style={styles.icon}><MaterialIcons name="timeline" size={22} color={colors.primary} /></View>
+                    <View style={styles.copy}>
+                      <Text style={styles.title}>{segment.sequence == null ? 'Phân đoạn chưa có mã' : `Phân đoạn ${segment.sequence}`}</Text>
+                      <Text style={styles.note}>{optionalMeters(segment.fromOffsetMeters)} → {optionalMeters(segment.toOffsetMeters)}</Text>
+                    </View>
+                    <MaterialIcons name={expanded ? 'expand-less' : 'expand-more'} size={22} color={colors.secondary} />
+                  </AnimatedPressable>
+                  {expanded ? <View style={styles.details}>
+                    <Text style={styles.detail}>Trạm đầu: {optionalMeters(segment.startStationMeters)}</Text>
+                    <Text style={styles.detail}>Trạm cuối: {optionalMeters(segment.endStationMeters)}</Text>
+                    <Text style={styles.detail}>Chiều dài: {optionalMeters(segment.lengthMeters)}</Text>
+                  </View> : null}
+                </View>
+              );
+            })}
           </Card>
-        ) : null}
+        ) : null)}
 
         <Card style={styles.card}>
+          <View style={styles.action}>
+            <MaterialIcons name="videocam" size={22} color={colors.secondary} />
+            <Text style={[styles.title, styles.fill]}>Video 4K RGB</Text><Text style={styles.note}>Bắt buộc</Text>
+          </View>
           <AnimatedPressable android_ripple={{color:colors.accentSoft}} pressedScale={0.995} accessibilityRole="button" accessibilityLabel="Thông tin kỹ thuật"
-            accessibilityState={{ expanded: technicalExpanded }} onPress={() => setTechnicalExpanded(value => !value)} style={styles.technicalToggle}>
-            <Text style={[typography.bodyMd, styles.sectionTitle]}>Thông tin kỹ thuật</Text>
+            accessibilityState={{ expanded: technicalExpanded }} onPress={() => setTechnicalExpanded(value => !value)} style={[styles.action, styles.rule]}>
+            <MaterialIcons name="info-outline" size={21} color={colors.secondary} />
+            <Text style={[styles.detail, styles.fill]}>Thông tin kỹ thuật</Text>
             <MaterialIcons name={technicalExpanded ? 'expand-less' : 'expand-more'} size={22} color={colors.secondary} />
           </AnimatedPressable>
           {technicalExpanded ? <View style={styles.technicalDetails}>
+            {accessPoint ? <View style={styles.details}>
+              <Text style={styles.detail}>Toạ độ WGS84{accessSourceLabel ? ` · ${accessSourceLabel}` : ''}</Text>
+              <Text style={styles.note}>Độ chính xác vị trí: {typeof accessPoint.accuracyMeters === 'number' && Number.isFinite(accessPoint.accuracyMeters) && accessPoint.accuracyMeters >= 0
+                ? `${accessPoint.accuracyMeters} m` : 'Chưa có dữ liệu độ chính xác'}</Text>
+            </View> : null}
             <View style={styles.technicalVersions}>
               <View style={styles.technicalRow}>
                 <Text style={styles.technicalLabel}>Phiên bản phạm vi</Text>
@@ -256,6 +232,10 @@ export default function DroneWorkPackageScreen() {
             {fullTechnicalIds ? <Text style={styles.technicalHint}>Nhấn giữ mã đầy đủ để chọn và sao chép.</Text> : null}
             {geometryGroups.map(({ ref: entry, geometry }) => <View key={`${entry.routeVersionId}:${entry.segmentSetId}`} style={styles.technicalGroup}>
               <Text style={styles.technicalGroupTitle}>{geometry ? 'Bộ hình học đang xem' : 'Bộ hình học đã ghim'}</Text>
+              {geometry ? <>
+                <Text style={styles.note}>Hiệu lực từ: {formatDateTime(geometry.route.effectiveFrom)}</Text>
+                <Text style={styles.note}>Thông tin tuyến: {metadataStatusLabel(geometry.route.metadataStatus)}</Text>
+              </> : null}
               {geometry ? <View style={styles.technicalRow}>
                 <Text style={styles.technicalLabel}>Phiên bản hình học</Text>
                 <Text selectable style={styles.technicalValue}>{geometry.route.versionNo}</Text>
@@ -276,12 +256,6 @@ export default function DroneWorkPackageScreen() {
           </View> : null}
         </Card>
 
-        <Card style={styles.card}>
-            <View style={styles.cardHeader}><Text style={[typography.titleMd, styles.sectionTitle]}>Dữ liệu cần gửi</Text></View>
-          <View style={styles.uploadGuidance}>
-            <View style={styles.guidanceRow}><MaterialIcons name="videocam" size={22} color={colors.secondary}/><Text style={styles.guidanceText}>Video 4K RGB</Text><Text style={styles.guidanceNote}>Bắt buộc</Text></View>
-          </View>
-        </Card>
       </>
     );
   };
@@ -291,18 +265,20 @@ export default function DroneWorkPackageScreen() {
       <SafeAreaScreen appearance="operator"
         scroll
         header={
-          <ImageBackground source={require('../../assets/reporter/terrain-header.png')} style={styles.topBar}>
-            <Pressable
-              onPress={() => router.back()}
-              accessibilityRole="button"
-              accessibilityLabel="Quay lại"
-              hitSlop={8}
-              style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}
-            >
+          <View style={styles.topBar}>
+            <Pressable onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Quay lại"
+              style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}>
               <MaterialIcons name="arrow-back" size={20} color={reporterTerrain.onHeader} />
             </Pressable>
-            <Text style={[typography.titleMd, styles.topBarTitle]}>Gói công việc</Text>
-          </ImageBackground>
+            <View style={styles.fill}>
+              <Text style={styles.topBarTitle}>Gói công việc</Text>
+              <Text style={styles.subtitle}>Phi công hiện trường</Text>
+            </View>
+            <Pressable style={styles.backButton} accessibilityRole="button" accessibilityLabel="Làm mới gói công việc"
+              disabled={loading} accessibilityState={{ busy: loading, disabled: loading }} onPress={() => void load()}>
+              <MaterialIcons name="refresh" size={22} color={reporterTerrain.onHeader} />
+            </Pressable>
+          </View>
         }
       >
         {renderBody()}
@@ -322,123 +298,36 @@ const styles = StyleSheet.create({
   technicalIdToggle: { minHeight: 48, alignSelf: 'flex-start', justifyContent: 'center', paddingHorizontal: 12, marginTop: 8, borderRadius: 8, overflow: 'hidden' },
   technicalLink: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: colors.neutral, lineHeight: 22 },
   technicalHint: { ...typography.caption, color: colors.secondary, lineHeight: 20 },
-  metrics:{flexDirection:'row',flexWrap:'wrap',gap:12,marginTop:16},
-  metric:{flex:1,minWidth:120,gap:6,padding:14,borderRadius:12,backgroundColor:colors.surfaceAlt},
-  metricValue:{...typography.titleMd,color:colors.neutral,fontVariant:['tabular-nums']},
-  segmentCard:{marginTop:12,borderTopWidth:1,borderTopColor:colors.border,paddingTop:12},
-  segmentToggle:{flexDirection:'row',alignItems:'center',gap:12,minHeight:48},
-  segmentNumber:{width:40,height:40,borderRadius:10,backgroundColor:colors.surface,alignItems:'center',justifyContent:'center'},
-  segmentDetails:{gap:6,paddingTop:12,marginTop:12,borderTopWidth:1,borderTopColor:colors.border},
-  guidanceRow:{flexDirection:'row',alignItems:'center',gap:10,minHeight:44,flexWrap:'wrap'},
-  mapEntry: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 12, overflow: 'hidden' },
-  mapEntryIcon: { width: 48, height: 48, borderRadius: 12, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' },
-  mapNotice: { flexDirection: 'row', gap: 8, padding: 12, marginTop: 12, backgroundColor: colors.surfaceAlt, borderRadius: 10 },
-  mapNoticeText: { ...typography.caption, color: colors.secondary, flex: 1, lineHeight: 19 },
-  segmentChoices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
-  segmentChoice: { paddingHorizontal: 12, minHeight: 48, justifyContent: 'center', borderRadius: 12, borderWidth: 1, borderColor: colors.border },
-  segmentActive: { backgroundColor: colors.surfaceAlt, borderColor: colors.brandGold },
-  uploadGuidance: { gap: 8, marginTop: 12 },
-  guidanceText: { ...typography.bodyMd, color: colors.neutral,flex:1,minWidth:120 },
-  guidanceNote: { ...typography.caption, color: colors.secondary, lineHeight: 18 },
-  cardHeader: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
-  taskCode: { ...typography.bodyMd, fontFamily:'Roboto-Medium', fontVariant:['tabular-nums'], color:colors.neutral, backgroundColor:colors.shell, paddingHorizontal:10, paddingVertical:6, borderRadius:8 },
-  groupLabel: { ...typography.labelSm, color: colors.secondary, marginTop: 16, marginBottom: 4 },
-  divider: { borderTopWidth: 1, borderTopColor: colors.border, marginTop: 12 },
-  emptyEvidence: { minHeight: 150, borderStyle: 'dashed', borderWidth: 1, borderColor: colors.border, borderRadius: 12, alignItems: 'center', justifyContent: 'center', padding: 16, gap: 12, backgroundColor: colors.surfaceAlt, marginTop: 16 },
-  screen: {
-    flex: 1,
-  },
-  loading: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: spacing.xl,
-    gap: spacing.sm,
-  },
-  loadingText: {
-    color: colors.secondary,
-  },
-  notice: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: spacing.sm,
-    padding: spacing.md,
-    borderRadius: radius.lg,
-    backgroundColor: colors.surfaceAlt,
-    borderWidth: 1,
-    borderColor: colors.primary,
-    marginBottom: spacing.md,
-  },
-  noticeText: {
-    color: colors.neutral,
-    flex: 1,
-  },
-  mapCard: { ...operatorAppearance.card, borderRadius:16, borderColor:colors.border, backgroundColor:colors.shell, marginBottom:12 },
-  card: { ...operatorAppearance.card, borderRadius:16, borderColor:colors.border, marginBottom:12 },
-  scopeCard: { ...operatorAppearance.card, borderRadius:16, borderColor:colors.border, marginBottom:12 },
-  scopeTitle: {
-    color: colors.neutral,
-    marginTop: spacing.sm,
-    marginBottom: spacing.sm,
-  },
-  scopeOverline: {
-    color: colors.secondary,
-    flex: 1,
-  },
-  scopeNote: {
-    color: colors.secondary,
-    marginTop: spacing.sm,
-  },
-  sectionTitle: {
-    flex:1, color:colors.neutral, fontSize:16, lineHeight:24, fontFamily:'Roboto-Medium',
-  },
-  chipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.xs,
-    marginBottom: spacing.sm,
-  },
-  infoRow: {
-    flexDirection:'row', flexWrap:'wrap', alignItems:'baseline', gap:8, marginTop:8, paddingVertical:6,
-  },
-  infoLabel: {
-    color: colors.secondary,
-    flexGrow:1, flexBasis:112,
-  },
-  infoValue: {
-    color:colors.neutral, flexGrow:1, flexBasis:160, flexShrink:1, fontFamily:'Roboto-Medium', textAlign:'right',
-  },
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.screenMargin,
-    paddingVertical: spacing.sm,
-    backgroundColor: reporterTerrain.header,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
-  },
-  topBarTitle: {
-    flex: 1, minWidth: 0,
-    color: reporterTerrain.onHeader,
-  },
-  backButton: {
-    width: 48,
-    height: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radius.full,
-    backgroundColor: reporterTerrain.headerPressed,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  technicalToggle: {
-    minHeight: 48,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  pressed: {
-    opacity: 0.7,
-  },
+  screen: { flex: 1 },
+  fill: { flex: 1, minWidth: 0 },
+  loading: { alignItems: 'center', justifyContent: 'center', paddingVertical: spacing.xl, gap: spacing.sm },
+  loadingText: { color: colors.secondary },
+  mapNoticeText: { ...typography.bodyMd, color: colors.secondary },
+  topBar: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, paddingVertical: 9, backgroundColor: reporterTerrain.header },
+  backButton: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderRadius: radius.full },
+  pressed: { opacity: 0.7 },
+  topBarTitle: { ...typography.titleLg, fontSize: 19, color: reporterTerrain.onHeader },
+  subtitle: { ...typography.caption, color: reporterTerrain.onHeaderMuted },
+  hero: { borderRadius: 18, overflow: 'hidden', backgroundColor: reporterTerrain.header, marginBottom: 12, padding: 16, minHeight: 145, gap: 10, justifyContent: 'space-between' },
+  scrim: { position: 'absolute', inset: 0, backgroundColor: 'rgba(34,19,13,0.54)' },
+  heroTitle: { ...typography.titleLg, color: reporterTerrain.onHeader },
+  code: { ...typography.labelSm, color: reporterTerrain.onHeader, backgroundColor: reporterTerrain.header, borderRadius: radius.full, paddingHorizontal: 10, paddingVertical: 5, overflow: 'hidden' },
+  band: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', color: reporterTerrain.onHeader, flexShrink: 1 },
+  light: { ...typography.bodyMd, fontSize: 13, color: reporterTerrain.onHeader, flexShrink: 1 },
+  strong: { fontFamily: 'Roboto-Medium' },
+  inline: { flexDirection: 'row', gap: 6, alignItems: 'center' },
+  row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  card: { ...operatorAppearance.card, borderRadius: 18, marginBottom: 12, paddingHorizontal: 16, paddingVertical: 10 },
+  action: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48, paddingVertical: 9 },
+  mapIcon: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 13, backgroundColor: '#E5F4EB' },
+  icon: { width: 42, height: 42, alignItems: 'center', justifyContent: 'center', borderRadius: 13, backgroundColor: colors.accentSoft },
+  copy: { flexGrow: 1, flexShrink: 1, flexBasis: 140, gap: 2 },
+  title: { ...typography.bodyMd, fontFamily: 'Roboto-Medium', fontSize: 15, color: colors.neutral },
+  note: { ...typography.caption, fontSize: 13, lineHeight: 19, color: colors.secondary },
+  rule: { borderTopWidth: 1, borderTopColor: colors.border },
+  metrics: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginVertical: 12 },
+  metric: { flexGrow: 1, flexBasis: 126, gap: 2, padding: 10, borderRadius: 12, backgroundColor: colors.shell },
+  value: { ...typography.titleMd, fontSize: 17, color: colors.neutral, fontVariant: ['tabular-nums'] },
+  details: { gap: 5, padding: 12, marginBottom: 8, backgroundColor: colors.shell, borderRadius: 12 },
+  detail: { ...typography.bodyMd, color: colors.neutral, fontVariant: ['tabular-nums'] },
 });

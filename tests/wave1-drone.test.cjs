@@ -75,7 +75,7 @@ test('W1-06 accuracy is a position precision, including zero and unavailable val
  const source=fs.readFileSync('app/(drone)/work-package.tsx','utf8');assert.match(source,/Độ chính xác vị trí/);assert.doesNotMatch(source,/Bán kính an toàn|Theo quy định an toàn hiện trường/);
  for(const accuracyMeters of [0,3.5,null,-1,NaN]){
  const f={s:scopedDrone('work-package',{getOperatorWorkPackageReal:async()=>({data:{task:task(1),geometryRefs:[],accessPoint:{point:{latitude:10,longitude:106},accuracyMeters}}})})};
- f.s.render();await f.s.flush();assert.match(text(f.s),new RegExp(Number.isFinite(accuracyMeters)&&accuracyMeters>=0?String(accuracyMeters)+' m':'Chưa có dữ liệu độ chính xác'));f.s.unmount();
+ f.s.render();await f.s.flush();f.s.nodes().find(n=>n.props.accessibilityLabel==='Thông tin kỹ thuật').props.onPress();await f.s.flush();assert.match(text(f.s),new RegExp(Number.isFinite(accuracyMeters)&&accuracyMeters>=0?String(accuracyMeters)+' m':'Chưa có dữ liệu độ chính xác'));f.s.unmount();
  }
 });
 function pagesHarness(read){
