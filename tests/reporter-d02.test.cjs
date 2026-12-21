@@ -8,6 +8,8 @@ function setup(opts={}){
  h=harness({modules:{'./reporterVerification':{...real,waitForReporterVerification:(options)=>real.waitForReporterVerification({...options,clock:{now:()=>time,sleep:async ms=>{sleeps.push(ms);time+=ms;}}})}, ...(opts.modules??{})}});
  h.login();const store=h.load('src/store/reporter.ts').useReporterStore;
  const uploads=h.load('src/store/uploads.ts');
+ const metadata = h.transport.getFileMetadata;
+ h.transport.getFileMetadata=async(...args)=>({...await metadata(...args),mediaType:'image/png'});
  uploads.uploadTransport.getFileMetadata=(...args)=>h.transport.getFileMetadata(...args);
  return {h,sleeps,store,uploads};
 }

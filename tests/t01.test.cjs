@@ -38,17 +38,17 @@ function harness(options = {}) {
     return hook;
   };
   const transport = {
-    async createSession(body, key) { calls.push(['create', body, key]); return { id: 'session', fileId: 'file', status: 'UPLOADING', version: 'v1', partSizeBytes: 2 }; },
-    async getSession() { calls.push(['session']); return { id: 'session', fileId: 'file', status: 'UPLOADING', version: 'v2', partSizeBytes: 2 }; },
+    async createSession(body, key) { calls.push(['create', body, key]); return { id: 'session', fileId: 'file', status: 'UPLOADING', version: 'v1', partSizeBytes: 2, expiresAt: new Date(Date.now()+60000).toISOString() }; },
+    async getSession() { calls.push(['session']); return { id: 'session', fileId: 'file', status: 'UPLOADING', version: 'v2', partSizeBytes: 2, expiresAt: new Date(Date.now()+60000).toISOString() }; },
     async requestPartUrls(id, body, key) { calls.push(['urls', body, key]); return { parts: body.partNumbers.map(partNumber => ({ partNumber, url: 'signed' })) }; },
     async putPart(part, bytes) { calls.push(['put', [...bytes]]); return { eTag: 'etag' + part.partNumber }; },
-    async completeUpload(id, body, version, key) { calls.push(['complete', body, version, key]); return { version: 'v3', status: 'VERIFYING' }; },
-    async getFileMetadata() { calls.push(['metadata']); return { id: 'file', status: 'VERIFIED', version: 'fv', checksumSha256: createHash('sha256').update(Buffer.from([1,2,3])).digest('hex'), sizeBytes: 3 }; },
+    async completeUpload(id, body, version, key) { calls.push(['complete', body, version, key]); return { id, fileId: 'file', partSizeBytes: 2, version: 'v3', status: 'VERIFYING' }; },
+    async getFileMetadata() { calls.push(['metadata']); return { id: 'file', status: 'VERIFIED', version: 'fv', mediaType:'image/jpeg', checksumSha256: createHash('sha256').update(Buffer.from([1,2,3])).digest('hex'), sizeBytes: 3 }; },
   };
   const api = {
     async submitReportReal(body, key) { calls.push(['report', body, key]); return { report: { id: 'report' } }; },
     async getOwnReportReal(id) { calls.push(['readback', id]); return { report: { id, evidence: [{ fileId: 'file', fileVersion: 'fv' }] } }; },
-    async submitReportSupplementReal(id, body, key, version) { calls.push(['supplement', body, key, version]); return { report: { id } }; },
+    async submitReportSupplementReal(id, body, key, version) { calls.push(['supplement', body, key, version]); return { report: { id, supplements:[{id:'supp',description:body.description.trim()}], evidence:body.evidence.map((file,index)=>({...file,id:'e'+index,supplementId:'supp'})) } }; },
   };
   function load(relative) {
     const file = path.resolve(root, relative);

@@ -245,11 +245,23 @@ export function canShowReportPages(query: { isError: boolean; isFetchNextPageErr
  */
 export async function getOwnReportReal(reportId: string, signal?: AbortSignal, request?: AxiosRequestConfig): Promise<OwnReportResult> {
   const response = await apiClient.get<OwnReportDto>(`/reports/${encodeURIComponent(reportId)}`, { ...request, signal });
-  const etag =
-    (response.headers as Record<string, string | undefined>)['etag'] ??
-    response.data.version ??
-    '';
+  if (response.data?.id !== reportId) throw { code: 'source_not_ready' };
+  const etag = reportETag(response);
   return { report: response.data, etag };
+}
+
+// ReportsController.MapLifecycle / TryVersion use the report's 8-byte SQL rowversion.
+function reportETag(response: AxiosResponse<{ version: string | null }>): string {
+  const version = response.data?.version;
+  const header = response.headers?.etag ?? response.headers?.ETag;
+  if (typeof version !== 'string' || !/^[A-Za-z0-9+/]{10}[AEIMQUYcgkosw048]=$/.test(version) ||
+      header !== `"${version}"`) throw { code: 'source_not_ready' };
+  return `"${version}"`;
+}
+
+function reportGuid(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value) &&
+    value !== '00000000-0000-0000-0000-000000000000';
 }
 
 export interface ReporterEvidencePreview {
@@ -280,10 +292,7 @@ export async function downloadPublicationEvidenceReal(
   onProgress?: PreviewProgress,
   trace?: CrewEvidencePreviewTrace,
 ): Promise<ReporterEvidencePreview> {
-  const validId = (value: unknown): value is string => typeof value === 'string' &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value) &&
-    value !== '00000000-0000-0000-0000-000000000000';
-  if (!validId(report?.id) || !validId(publicationId) || !validId(evidenceId) ||
+  if (!reportGuid(report?.id) || !reportGuid(publicationId) || !reportGuid(evidenceId) ||
     !report.publicUpdates?.some(update => update.id === publicationId && update.evidenceIds?.includes(evidenceId))) {
     throw new Error('publication_source_unavailable');
   }
@@ -413,10 +422,12 @@ export async function submitReportReal(
     request,
     { headers: { 'Idempotency-Key': idempotencyKey } },
   );
-  const etag =
-    (response.headers as Record<string, string | undefined>)['etag'] ??
-    response.data.version ??
-    '';
+  const ids = response.data?.evidenceIds;
+  if (response.status !== 201 || !reportGuid(response.data?.id) || !Array.isArray(ids) ||
+      !ids.length || ids.length !== request.evidence?.length || !ids.every(reportGuid) ||
+      new Set(ids).size !== ids.length || response.data.description !== request.description?.trim())
+    throw { code: 'source_not_ready' };
+  const etag = reportETag(response);
   return { report: response.data, etag };
 }
 
@@ -430,7 +441,8 @@ export async function submitReportReal(
  *
  * Mã lỗi quan trọng:
  *   400 `validation_error`  — body hoặc If-Match format không hợp lệ
- *   409 `concurrency_conflict` / `idempotency_key_reused`
+ *   409 `source_not_ready` / `idempotency_key_reused`
+ *   412 `concurrency_conflict`
  *   428 `precondition_required` — thiếu Idempotency-Key hoặc If-Match
  */
 export async function submitReportSupplementReal(
@@ -439,6 +451,8 @@ export async function submitReportSupplementReal(
   idempotencyKey: string,
   ifMatch: string,
 ): Promise<OwnReportResult> {
+  if (!reportGuid(reportId) || !/^"[A-Za-z0-9+/]{10}[AEIMQUYcgkosw048]="$/.test(ifMatch))
+    throw { code: 'precondition_required' };
   const response = await apiClient.post<OwnReportDto>(
     `/reports/${reportId}/supplements`,
     request,
@@ -449,9 +463,9 @@ export async function submitReportSupplementReal(
       },
     },
   );
-  const etag =
-    (response.headers as Record<string, string | undefined>)['etag'] ??
-    response.data.version ??
-    '';
+  const etag = reportETag(response);
+  if (response.status !== 200 || response.data.id !== reportId || etag === ifMatch ||
+      !Array.isArray(response.data.supplements) || !Array.isArray(response.data.evidence))
+    throw { code: 'source_not_ready' };
   return { report: response.data, etag };
 }

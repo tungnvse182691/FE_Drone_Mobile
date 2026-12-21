@@ -20,6 +20,8 @@ import {
 import { useAuthStore } from './auth';
 import type {
   CompletedUploadPartDto,
+  UploadSessionResponseDto,
+  FileMetadataResponseDto,
   LocationSource,
   UploadPartUrlResponseDto,
   UploadTransport,
@@ -421,20 +423,47 @@ async function loadItems(partitionId: string): Promise<UploadQueueItem[]> {
 type ItemPatch = Partial<UploadQueueItem>;
 type ItemUpdater = (patch: ItemPatch) => Promise<UploadQueueItem>;
 
+function checkUploadBinding(item: UploadQueueItem, session: UploadSessionResponseDto) {
+  if (!item.uploadId || !item.fileId || session.id !== item.uploadId || session.fileId !== item.fileId ||
+      session.partSizeBytes !== item.partSizeBytes) throw { code: 'upload_validation_failed' };
+}
+
+function checkOpenSession(item: UploadQueueItem, session: UploadSessionResponseDto, replay = false) {
+  checkUploadBinding(item, session);
+  if (!session.version || (replay && item.sessionVersion !== session.version) ||
+      parseFileStatus(session.status) !== 'UPLOADING' || !(Date.parse(session.expiresAt) > Date.now())) {
+    throw { code: 'source_not_ready' };
+  }
+}
+
+function verifiedPhoto(item: UploadQueueItem, metadata: FileMetadataResponseDto) {
+  return metadata.id === item.fileId && parseFileStatus(metadata.status) === 'VERIFIED' && !!metadata.version &&
+    (!item.verifiedVersion || item.verifiedVersion === metadata.version) && metadata.mediaType === item.mediaType &&
+    metadata.checksumSha256 === item.checksumSha256 && metadata.sizeBytes === item.sizeBytes;
+}
+
 /** Bước 2→6 của 03_Private-Photo-Upload.md. Idempotent: chạy lại sẽ resume từ part còn thiếu. */
 async function runPipeline(item: UploadQueueItem, update: ItemUpdater, transport: UploadTransport): Promise<UploadQueueItem> {
   if (item.mediaState === 'COMPLETE_REQUESTED' || item.mediaState === 'VERIFYING') {
     const checked = await pollVerification(item, update, transport);
     if (checked.mediaState === 'VERIFIED' || checked.mediaState === 'FAILED') return checked;
     const session = await transport.getSession(item.uploadId!);
-    if (session.id !== item.uploadId || session.fileId !== item.fileId) throw { code: 'upload_validation_failed' };
-    if (['VERIFYING', 'VERIFIED', 'COMPLETED'].includes(session.status?.toUpperCase() ?? '')) return checked;
+    checkUploadBinding(item, session);
+    const status = parseFileStatus(session.status);
+    if (status === 'VERIFYING' || status === 'VERIFIED') return checked;
+    if (status === 'FAILED') return update({
+      mediaState: 'FAILED', serverStatus: session.status, lastErrorCode: 'upload_validation_failed',
+      lastErrorMessage: 'Phiên tải ảnh đã thất bại. Ảnh trên thiết bị vẫn được giữ.', lastErrorStage: 'upload_verify',
+    });
+    checkOpenSession(item, session, true);
     // Unknown complete outcome: replay the frozen command, never adopt a new precondition.
     const parts = planUploadParts(item.sizeBytes, item.partSizeBytes).map(part => ({
       partNumber: part.partNumber, eTag: item.partETags[String(part.partNumber)],
     }));
-    await transport.completeUpload(item.uploadId!, { parts, checksumSha256: item.checksumSha256 },
+    if (!parts.length || parts.some(part => !part.eTag)) throw { code: 'upload_validation_failed' };
+    const receipt = await transport.completeUpload(item.uploadId!, { parts, checksumSha256: item.checksumSha256 },
       item.sessionVersion!, `complete:${item.id}:${item.checksumSha256}`);
+    checkUploadBinding(item, receipt);
     return update({ mediaState: 'VERIFYING' });
   }
   const context=reporterContext();
@@ -469,6 +498,10 @@ async function runPipeline(item: UploadQueueItem, update: ItemUpdater, transport
       },
       `create:${current.id}:${checksum}`,
     );
+    if (!created.id || !created.fileId || !Number.isSafeInteger(created.partSizeBytes) || created.partSizeBytes <= 0 ||
+        !['PENDING', 'UPLOADING'].includes(parseFileStatus(created.status)) || !(Date.parse(created.expiresAt) > Date.now())) {
+      throw { code: 'upload_validation_failed' };
+    }
     current = await update({
       uploadId: created.id,
       fileId: created.fileId,
@@ -573,7 +606,7 @@ async function runPipeline(item: UploadQueueItem, update: ItemUpdater, transport
   }
 
   const session = await transport.getSession(uploadId);
-  if (!session.version) throw { code: 'precondition_required', status: 428 };
+  checkOpenSession(current, session);
   current = await update({ sessionVersion: session.version, mediaState: 'COMPLETE_REQUESTED' });
   const completed = await transport.completeUpload(
     uploadId,
@@ -581,6 +614,7 @@ async function runPipeline(item: UploadQueueItem, update: ItemUpdater, transport
     current.sessionVersion ?? '',
     `complete:${current.id}:${checksum}`,
   );
+  checkUploadBinding(current, completed);
   return update({
     mediaState: 'COMPLETE_REQUESTED',
     serverStatus: completed.status,
@@ -594,10 +628,8 @@ async function pollVerification(item: UploadQueueItem, update: ItemUpdater, tran
   }
   const metadata = await transport.getFileMetadata(item.fileId);
   const status = parseFileStatus(metadata.status);
-  if (status === 'VERIFIED' && metadata.id === item.fileId && metadata.version &&
-      (!item.verifiedVersion || item.verifiedVersion === metadata.version) &&
-      (metadata.mediaType == null || metadata.mediaType === item.mediaType) &&
-      metadata.checksumSha256 === item.checksumSha256 && metadata.sizeBytes === item.sizeBytes) {
+  if (metadata.id !== item.fileId) throw { code: 'upload_validation_failed' };
+  if (verifiedPhoto(item, metadata)) {
     return update({
       mediaState: 'VERIFIED',
       serverStatus: metadata.status,
@@ -861,18 +893,15 @@ export const useUploadsStore = create<UploadsState>()((set, get) => ({
     const readback = async () => {
       const observed = await uploadTransport.getSession(item.uploadId!);
       assertReporterContext(context);
-      if (observed.id !== item.uploadId) throw { code: 'upload_cancel_readback_invalid' };
-      if (observed.status?.toUpperCase() === 'FAILED' && observed.failureCode === 'upload_cancelled') {
-        await save({ cancelState: 'CONFIRMED', mediaState: 'FAILED', serverStatus: observed.status,
-          lastErrorCode: 'upload_cancelled', lastErrorMessage: null });
-        return;
+      // GET UploadSessionResponseDto has no failureCode. Only POST cancel proves cancellation.
+      if (observed.id !== item.uploadId || !item.fileId || observed.fileId !== item.fileId) {
+        throw { code: 'upload_cancel_readback_invalid' };
       }
       let verified: Partial<UploadQueueItem> = {};
       if (observed.status?.toUpperCase() === 'VERIFIED' && item.fileId && observed.fileId === item.fileId) {
         const metadata = await uploadTransport.getFileMetadata(item.fileId);
         assertReporterContext(context);
-        if (metadata.id === item.fileId && metadata.status?.toUpperCase() === 'VERIFIED' && metadata.version &&
-            metadata.checksumSha256 === item.checksumSha256 && metadata.sizeBytes === item.sizeBytes) {
+        if (verifiedPhoto(item, metadata)) {
           verified = { mediaState: 'VERIFIED', verifiedVersion: metadata.version };
         }
       }

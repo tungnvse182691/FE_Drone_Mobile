@@ -41,7 +41,7 @@ test('T03 retains only authorized versioned private bytes and discards them on a
       sha256HexOfBytes:async value=>require('node:crypto').createHash('sha256').update(value).digest('hex'),
     },
   });
-  h.respond(async path=>path==='/reports/r' ? {data:{id:'r',evidence:[{id:'e',...source}]},headers:{}} :
+  h.respond(async path=>path==='/reports/r' ? {data:{id:'r',version:'AAAAAAAAAAE=',evidence:[{id:'e',...source}]},headers:{etag:'"AAAAAAAAAAE="'}} :
     {status:200,data:bytes.buffer,headers:{'content-type':'image/jpeg'}});
   let cache = restartCache();
   const open=()=>cache.openPrivateReportPreview('r','e',source);
@@ -107,7 +107,7 @@ test('T03 uses the enrolled app-private original only after both current permiss
   });
   let allowed = true;
   h.respond(async path => path === '/reports/r' ?
-    { data: { id: 'r', evidence: allowed ? [{ id: 'e', fileId, fileVersion }] : [] }, headers: {} } :
+    { data: { id: 'r', version: 'AAAAAAAAAAE=', evidence: allowed ? [{ id: 'e', fileId, fileVersion }] : [] }, headers: {etag:'"AAAAAAAAAAE="'} } :
     { status: 200, data: bytes.buffer, headers: { 'content-type': mediaType } });
   const open = () => cache.openPrivateReportPreview('r', 'e', { scope, fileId, fileVersion, localPreview });
   const local = await open();
@@ -144,9 +144,9 @@ test('T03 repeated cursor fails closed instead of offering an endless next page'
 });
 test('T03 API217 preserves actual ETag and cancellation signal',async()=>{
   const h=harness(),signal=new AbortController().signal;
-  h.respond(async()=>({data:{id:'report',version:'wire'},headers:{etag:'"strong"'}}));
+  h.respond(async()=>({data:{id:'report',version:'AAAAAAAAAAE='},headers:{etag:'"AAAAAAAAAAE="'}}));
   const result=await h.api.getOwnReportReal('report',signal);
-  assert.equal(result.etag,'"strong"');assert.equal(h.calls[0][1].signal,signal);
+  assert.equal(result.etag,'"AAAAAAAAAAE="');assert.equal(h.calls[0][1].signal,signal);
 });
 test('T03 API218 downloads binary through authenticated client, never a public URL',async()=>{
   const h=harness(),signal=new AbortController().signal;
@@ -418,4 +418,28 @@ for(const file of ['home','track','profile'])test('T03 '+file+' keeps loaded rep
   const text=h.nodes().filter(n=>typeof n==='string').join(' ');assert.match(text,/đã tải/);
   if(file!=='profile')assert.ok(h.nodes().includes(' ảnh hiện trường'));
   else assert.ok(!h.nodes().includes('—'));
+});
+
+test('T03 report rowversion must match the strong ETag and requested report',async()=>{
+  const h=harness();
+  for(const [id,etag] of [['other','"AAAAAAAAAAE="'],['r','W/"AAAAAAAAAAE="'],['r','"AAAAAAAAAAI="']]) {
+    h.respond(async()=>({data:{id,version:'AAAAAAAAAAE='},headers:{etag}}));
+    await assert.rejects(h.api.getOwnReportReal('r'),e=>e.code==='source_not_ready');
+  }
+  h.respond(async()=>({data:{id:'r',version:'AAAAAAAAAAE='},headers:{}}));
+  await assert.rejects(h.api.getOwnReportReal('r'),e=>e.code==='source_not_ready');
+});
+test('T03 report commands verify status, evidence receipt, report identity and rowversion advancement',async()=>{
+  const h=harness(),id='ae36c62a-67d0-4e70-94d7-72682f5d303d',evidenceId='ee36c62a-67d0-4e70-94d7-72682f5d303d';
+  const body={description:'fixture',evidence:[{fileId:'file'}]};
+  const data={id,version:'AAAAAAAAAAI=',description:'fixture',evidenceIds:[evidenceId],evidence:[],supplements:[]};
+  let response={status:201,data,headers:{etag:'"AAAAAAAAAAI="'}};
+  h.modules['./client'].apiClient.post=async()=>response;
+  assert.equal((await h.api.submitReportReal(body,'key')).report.id,id);
+  response={...response,status:200};
+  await assert.rejects(h.api.submitReportReal(body,'key'),e=>e.code==='source_not_ready');
+  await assert.rejects(h.api.submitReportSupplementReal(id,body,'key','"AAAAAAAAAAI="'),e=>e.code==='source_not_ready');
+  assert.equal((await h.api.submitReportSupplementReal(id,body,'key','"AAAAAAAAAAE="')).report.id,id);
+  response={...response,status:201,data:{...data,evidenceIds:[]}};
+  await assert.rejects(h.api.submitReportReal(body,'key'),e=>e.code==='source_not_ready');
 });

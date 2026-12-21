@@ -33,3 +33,39 @@ test('a locally expired capability without server proof cannot rotate, send byte
  assert.equal(store.getState().items[0].lastErrorCode,'upload_storage_unavailable');
  assert.notEqual(store.getState().items[0].mediaState,'VERIFIED');
 });
+
+for (const change of [{id:'other'}, {fileId:'other'}, {status:'FAILED'}, {status:'PENDING'}, {status:'UNKNOWN'},
+  {version:'different'}, {partSizeBytes:4}, {expiresAt:'2000-01-01T00:00:00Z'}]) {
+  test('lost complete response never replays against an incompatible session '+JSON.stringify(change),async()=>{
+    const {h,store,id}=await setup(h=>{
+      const get=h.transport.getSession;
+      let first=true;
+      h.transport.getSession=async()=>{const value=await get(); if(first){first=false;return value;}return {...value,...change};};
+      h.transport.getFileMetadata=async()=>({id:'file',status:'UPLOADING'});
+      h.transport.completeUpload=async()=>{h.calls.push(['complete']);throw {code:'ERR_NETWORK'};};
+    });
+    await store.getState().advanceItem(id);
+    await store.getState().retryItem(id);
+    assert.equal(h.calls.filter(c=>c[0]==='complete').length,1);
+    if (change.status === 'FAILED') {
+      assert.equal(store.getState().items[0].mediaState,'FAILED');
+      assert.notEqual(store.getState().items[0].cancelState,'CONFIRMED');
+    }
+    assert.equal(store.getState().items[0].sessionVersion,'v2');
+    assert.equal(store.getState().items[0].uploadId,'session');
+    assert.notEqual(store.getState().items[0].mediaState,'VERIFIED');
+  });
+}
+test('foreign file on the first session read cannot authorize complete',async()=>{
+  const {h,store,id}=await setup(h=>{const get=h.transport.getSession;h.transport.getSession=async()=>({...await get(),fileId:'other'});});
+  await store.getState().advanceItem(id);
+  assert.equal(h.calls.filter(c=>c[0]==='complete').length,0);
+  assert.equal(store.getState().items[0].sessionVersion,'v1');
+});
+for (const change of [{mediaType:null},{mediaType:'image/png'},{id:'other',status:'FAILED'}]) {
+  test('unbound file metadata cannot verify or retire a Reporter photo '+JSON.stringify(change),async()=>{
+    const {store,id}=await setup(h=>{const get=h.transport.getFileMetadata;h.transport.getFileMetadata=async()=>({...await get(),...change});});
+    await store.getState().advanceItem(id);
+    assert.ok(['COMPLETE_REQUESTED','VERIFYING'].includes(store.getState().items[0].mediaState));
+  });
+}

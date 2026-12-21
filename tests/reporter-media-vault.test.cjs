@@ -16,7 +16,7 @@ function fixture(){
   'expo-file-system':{File:class{get exists(){return true;}get size(){return state.plainBytes.length;}async arrayBuffer(){state.plainReads++;return state.plainBytes.slice().buffer;}}},
  };
  const h=harness({modules});h.client.defaults.baseURL='http://localhost:18181/api/v1';h.login('REPORTER',actor);
- h.transport.getFileMetadata=async()=>({id:'file',status:'VERIFIED',version:'fv',checksumSha256,sizeBytes:bytes.length});
+ h.transport.getFileMetadata=async()=>({id:'file',status:'VERIFIED',version:'fv',mediaType:'image/jpeg',checksumSha256,sizeBytes:bytes.length});
  const savedVault=()=>{const assetId=randomUUID();vaults.set(assetId,bytes);return {version:1,role:'REPORTER',actor,environment:h.client.defaults.baseURL,assetId,sizeBytes:bytes.length,checksumSha256};};
  return {h,state,savedVault,api:()=>h.load('src/api/reporterMediaVault.ts')};
 }

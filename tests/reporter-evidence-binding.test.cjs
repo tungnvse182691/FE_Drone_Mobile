@@ -78,7 +78,7 @@ for(const supplement of [false,true])for(const first of [0,1])test(`submission b
   photos:[0,1].map(i=>({uri:`file://photo-${i}.jpg`,fileName:`photo-${i}.jpg`,mediaType:'image/jpeg',capturedAt:`2026-11-30T01:00:0${i}Z`})),
   submitRequested:true,...(supplement?{targetReportId:'report',ifMatch:'"v1"'}:{})});
  await store.getState().savePendingDraft(input);
- h.api.getOwnReportReal=async()=>({report:{id:'report',evidence:[{fileId:'file-1',fileVersion:'v-1'},{fileId:'file-0',fileVersion:'v-0'}]}});
+ h.api.getOwnReportReal=async()=>({report:{id:'report',supplements:[{id:'supp',description:input.description}],evidence:[1,0].map(i=>({id:'e'+i,supplementId:supplement?'supp':null,fileId:'file-'+i,fileVersion:'v-'+i}))}});
  const pending=store.getState().submitPendingDraft();
  for(let i=0;i<30&&begun.length<2;i++)await new Promise(r=>setImmediate(r));
  assert.equal(begun.length,2);gates[first].resolve();await new Promise(r=>setImmediate(r));gates[1-first].resolve();

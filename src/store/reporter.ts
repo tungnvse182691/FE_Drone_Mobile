@@ -2,7 +2,7 @@ import { reportDescriptionError, reporterCaptureError, REPORTER_CAPTURE_POLICY }
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { appStorage } from './storage';
-import type { CreateReporterReportRequestDto } from '../types/reporterReport';
+import type { CreateReporterReportRequestDto, OwnReportDto } from '../types/reporterReport';
 import { openDatabase, initDatabase, saveDraft, getDraft } from '../offline/database';
 import { readReporterPhotoBytes } from '../api/reporterMediaVault';
 import type { MediaVaultReference } from '../offline/mediaVaultAccess';
@@ -48,10 +48,25 @@ export interface ReporterDraft {
   ifMatch?: string;
   request?: CreateReporterReportRequestDto;
   resultReportId?: string;
+  resultEvidenceIds?: string[];
+  resultSupplementId?: string;
   commandOutcome?: 'PREPARED' | 'UNKNOWN_OUTCOME' | 'REJECTED';
   rejection?: { status: 412; code: 'concurrency_conflict' };
   retired?: boolean;
   submitRequested: boolean;
+}
+
+// A report includes originals and every supplement. Never join evidence across rounds.
+function matchingSupplement(report: OwnReportDto, request: CreateReporterReportRequestDto, knownId?: string) {
+  const expected = request.evidence;
+  if (!expected?.length || !Array.isArray(report.supplements) || !Array.isArray(report.evidence)) return;
+  const matches = report.supplements.filter(s => {
+    if (!s.id || (knownId && knownId !== s.id) || s.description !== request.description?.trim()) return false;
+    const group = report.evidence.filter(e => e.supplementId === s.id);
+    return group.length === expected.length && expected.every(file =>
+      group.some(e => e.fileId === file.fileId && e.fileVersion === file.fileVersion));
+  });
+  return matches.length === 1 ? matches[0].id : undefined;
 }
 
 type DraftInput = Pick<ReporterDraft, 'photos' | 'coords'> & { capturePolicy: typeof REPORTER_CAPTURE_POLICY } &
@@ -536,7 +551,13 @@ export const useReporterStore = create<ReporterSessionState>()(
               // Retain the original request/key as unknown for exact reconciliation.
               throw { code: 'source_not_ready', stage: 'submitSupplement' };
             }
-            await putDraft({ ...draft, resultReportId: result.report.id });
+            const resultSupplementId = 'supplements' in result.report
+              ? matchingSupplement(result.report, draft.request!) : undefined;
+            if (draft.targetReportId && !resultSupplementId) throw { code: 'source_not_ready', stage: 'submitSupplement' };
+            const resultEvidenceIds = 'evidence' in result.report
+              ? result.report.evidence.filter(e => e.supplementId === resultSupplementId).map(e => e.id)
+              : result.report.evidenceIds;
+            await putDraft({ ...draft, resultReportId: result.report.id, resultSupplementId, resultEvidenceIds });
           }
           assertOwner();
           let found;
@@ -547,9 +568,14 @@ export const useReporterStore = create<ReporterSessionState>()(
           catch (error) { assertOwner(); throw { ...(error as object), stage: 'readback' }; }
           finally { timing.readbackMs = Date.now() - readbackStarted; }
           assertOwner();
-          if ((draft.targetReportId && draft.resultReportId !== draft.targetReportId) ||
-            found.report.id !== draft.resultReportId || !draft.request!.evidence?.every(expected =>
-            found.report.evidence.some(actual => actual.fileId === expected.fileId && actual.fileVersion === expected.fileVersion))) {
+          const supplementId = draft.targetReportId
+            ? matchingSupplement(found.report, draft.request!, draft.resultSupplementId) : undefined;
+          const expectedFiles = draft.request!.evidence;
+          if ((draft.targetReportId && (draft.resultReportId !== draft.targetReportId || !supplementId)) ||
+            found.report.id !== draft.resultReportId || !expectedFiles?.length || !expectedFiles.every(expected =>
+            found.report.evidence.some(actual => (actual.supplementId ?? undefined) === supplementId &&
+              (!draft!.resultEvidenceIds || draft!.resultEvidenceIds.includes(actual.id)) &&
+              actual.fileId === expected.fileId && actual.fileVersion === expected.fileVersion))) {
             throw { code: 'source_not_ready', stage: 'readback' };
           }
           const reportId = found.report.id;

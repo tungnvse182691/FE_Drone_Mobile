@@ -112,3 +112,18 @@ test('A3 disk reopen preserves unknown command; GET matching evidence and new ac
   assert.deepEqual(immutable(f.native.prepare('SELECT * FROM local_draft ORDER BY id').all()), immutable(rows));
   f.native.close();
 }));
+
+test('supplement readback requires its own receipt even if the original contains the same file', async () => {
+  const {h,st}=await fixture();
+  const evidence={id:'e0',fileId:'file',fileVersion:'fv',supplementId:'supp'};
+  const report={id:'report',supplements:[{id:'supp',description:input.description}],evidence:[]};
+  h.api.getOwnReportReal=async()=>({report});
+  for (const item of [{...evidence,supplementId:null},{...evidence,id:'other'}]) {
+    report.evidence=[item];
+    await assert.rejects(st.getState().submitPendingDraft(),e=>e.stage==='readback');
+    assert.equal(st.getState().pendingDraft.resultSupplementId,'supp');
+  }
+  report.evidence=[evidence];
+  assert.equal(await st.getState().submitPendingDraft(),'report');
+  assert.equal(h.calls.filter(c=>c[0]==='supplement').length,1);
+});

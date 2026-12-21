@@ -100,15 +100,15 @@ test('Reporter 409 cancel race reads session and never reports cancelled',withTe
   s.sqlite.close();
 }));
 
-test('Reporter 409 readback recognizes the same session already cancelled',withTestFixture('reporter-cancel', async temp => {
+test('Reporter 409 and FAILED session alone do not prove cancellation',withTestFixture('reporter-cancel', async temp => {
   const s=runtime(temp, path.join(temp.root,'already-cancelled.db'));s.h.login();await s.queue.getState().hydrate();
   const id=await s.queue.getState().enqueuePhoto(photo);
   s.sqlite.prepare('UPDATE upload_ledger SET upload_id=?,file_id=?,media_state=? WHERE id=?').run('session-old','file-old','UPLOADING',id);
   await s.queue.getState().hydrate();
   s.uploads.uploadTransport.cancelUpload=async()=>{throw {status:409,code:'upload_not_cancellable'};};
-  s.uploads.uploadTransport.getSession=async()=>({id:'session-old',status:'FAILED',failureCode:'upload_cancelled'});
+  s.uploads.uploadTransport.getSession=async()=>({id:'session-old',fileId:'file-old',status:'FAILED'});
   await s.queue.getState().cancelItem(id);
-  assert.equal(s.row(id).cancel_state,'CONFIRMED');
+  assert.equal(s.row(id).cancel_state,'BLOCKED');
   s.sqlite.close();
 }));
 
@@ -118,7 +118,7 @@ test('Reporter blocked cancel readback is GET-only and keeps server verification
   s.sqlite.prepare('UPDATE upload_ledger SET upload_id=?,file_id=?,media_state=?,cancel_state=? WHERE id=?')
     .run('session-old','file-old','UPLOADING','BLOCKED',id);
   await s.queue.getState().hydrate();
-  let gets=0;s.uploads.uploadTransport.getSession=async()=>{gets++;return {id:'session-old',status:'VERIFYING'};};
+  let gets=0;s.uploads.uploadTransport.getSession=async()=>{gets++;return {id:'session-old',fileId:'file-old',status:'VERIFYING'};};
   s.uploads.uploadTransport.cancelUpload=async()=>{assert.fail('readback must not POST cancel again');};
   await s.queue.getState().cancelItem(id);
   assert.equal(gets,1);assert.equal(s.row(id).cancel_state,'BLOCKED');

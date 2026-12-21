@@ -88,7 +88,12 @@ export interface UploadSessionResponseDto {
   partSizeBytes: number;
   expiresAt: string;
   version: string | null;
-  failureCode?: string | null;
+}
+
+export interface ReporterUploadCancelResponseDto {
+  id: string;
+  status: 'FAILED';
+  failureCode: 'upload_cancelled';
 }
 
 /** `## Schema UploadPartUrlsRequestDto` — body API-214. */
@@ -289,7 +294,7 @@ export interface UploadTransport {
     idempotencyKey: string,
   ): Promise<UploadSessionResponseDto>;
   getFileMetadata(fileId: string): Promise<FileMetadataResponseDto>;
-  cancelUpload(uploadId: string): Promise<UploadSessionResponseDto>;
+  cancelUpload(uploadId: string): Promise<ReporterUploadCancelResponseDto>;
 }
 
 /** Lỗi transport đọc được mã nghiệp vụ để cập nhật ledger. */
@@ -414,7 +419,7 @@ export const httpUploadTransport: UploadTransport = {
   getFileMetadata: getReporterFileMetadata,
 
   async cancelUpload(uploadId) {
-    const response = await apiClient.post<UploadSessionResponseDto>(
+    const response = await apiClient.post<ReporterUploadCancelResponseDto>(
       `/reporter-evidence/uploads/${encodeURIComponent(uploadId)}/cancel`,
     );
     return response.data;
