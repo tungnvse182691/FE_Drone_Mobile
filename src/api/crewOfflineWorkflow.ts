@@ -231,7 +231,11 @@ export async function dispatchOfflineIntent(record:OfflineJournalRecord,authorit
     crewReadGuard(authority);
     onDispatch?.();
     crewReadGuard(authority);
-    const r=await apiClient.post(record.path,record.body,{headers:{'Content-Type':'application/json','Idempotency-Key':record.key},transformRequest:[data=>data]});
+    // An explicit offline sync must return control promptly when transport is
+    // unavailable. The journal remains UNKNOWN_OUTCOME and the user can run
+    // the existing reconciliation action, so axios retries do not hold the
+    // screen for multiple 30-second windows.
+    const r=await apiClient.post(record.path,record.body,{headers:{'Content-Type':'application/json','Idempotency-Key':record.key},transformRequest:[data=>data],...{ skipTransportRetry: true }});
     crewReadGuard(authority);
     if(record.proof.kind==='admission-upload'&&record.proof.restartUploadId&&r.status!==201)
       throw Error('offline_evidence_restart_receipt_invalid');

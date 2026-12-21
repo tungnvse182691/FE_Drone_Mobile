@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { radius, spacing, warmColors as colors, warmTypography as typography } from '../../design-tokens';
@@ -11,10 +11,16 @@ interface Props {
   expanded?: boolean;
   onToggle?: () => void;
   onDismiss?: () => void;
+  /** Keeps long operational copy closed until the user asks for it. */
+  collapsible?: boolean;
+  defaultExpanded?: boolean;
   children?: React.ReactNode;
 }
 
-export function CrewOfflineNotice({ title, summary, tone = 'info', detail, expanded, onToggle, onDismiss, children }: Props) {
+export function CrewOfflineNotice({ title, summary, tone = 'info', detail, expanded, onToggle, onDismiss, children, collapsible = false, defaultExpanded = false }: Props) {
+  const [localExpanded, setLocalExpanded] = useState(defaultExpanded);
+  const isExpanded = onToggle ? !!expanded : collapsible ? localExpanded : true;
+  const toggle = onToggle ?? (collapsible ? () => setLocalExpanded(value => !value) : undefined);
   const icon = tone === 'error' ? 'error-outline' : tone === 'success' ? 'check-circle' : 'info-outline';
   const color = tone === 'error' ? colors.error : tone === 'success' ? colors.success : colors.primaryDark;
   return <View style={[styles.notice, tone === 'info' && styles.attention]}>
@@ -22,18 +28,18 @@ export function CrewOfflineNotice({ title, summary, tone = 'info', detail, expan
       <MaterialIcons name={icon} size={20} color={color} accessible={false} />
       <View style={styles.copy} accessibilityLiveRegion="polite">
         <Text style={styles.title}>{title}</Text>
-        {summary ? <Text style={styles.body}>{summary}</Text> : null}
+        {summary ? <Text numberOfLines={collapsible && !isExpanded ? 2 : undefined} style={styles.body}>{summary}</Text> : null}
       </View>
-      {detail && onToggle ? <Pressable accessibilityRole="button" accessibilityLabel={expanded ? 'Ẩn chi tiết thông báo' : 'Xem chi tiết thông báo'}
-        accessibilityState={{ expanded: !!expanded }} onPress={onToggle} style={styles.control}>
-        <MaterialIcons name={expanded ? 'expand-less' : 'expand-more'} size={22} color={colors.secondary} />
+      {toggle ? <Pressable accessibilityRole="button" accessibilityLabel={isExpanded ? 'Thu gọn thông báo' : 'Mở chi tiết thông báo'}
+        accessibilityState={{ expanded: isExpanded }} onPress={toggle} style={styles.control}>
+        <MaterialIcons name={isExpanded ? 'expand-less' : 'expand-more'} size={22} color={colors.secondary} />
       </Pressable> : null}
       {onDismiss ? <Pressable accessibilityRole="button" accessibilityLabel="Đóng thông báo" onPress={onDismiss} style={styles.control}>
         <MaterialIcons name="close" size={20} color={colors.secondary} />
       </Pressable> : null}
     </View>
-    {expanded && detail ? <Text selectable style={[styles.body, styles.detail]}>{detail}</Text> : null}
-    {children}
+    {isExpanded && detail ? <Text selectable style={[styles.body, styles.detail]}>{detail}</Text> : null}
+    {isExpanded ? children : null}
   </View>;
 }
 

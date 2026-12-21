@@ -1,3 +1,4 @@
+import { CrewWorkHeader, PointOverview } from '../../src/components/crew/PointScreen';
 import { crewTaskDisplayCode } from '../../src/utils/display-code';
 import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { CrewOfflineNotice } from '../../src/components/crew/CrewOfflineNotice';
@@ -53,6 +54,8 @@ import {
   fieldEvidenceStatus,
   fieldMeasurementTitle,
   fieldMissingReasonLabels,
+  fieldSubmissionMissingReasonLabels,
+  fieldSubmissionStatusLabel,
   fieldNoticeModel,
   fieldPhotoFeedback,
   fieldSubmissionLinked,
@@ -70,6 +73,7 @@ export {
   fieldNoticeModel,
   fieldPhotoFeedback,
   fieldSubmissionReadinessLabel,
+  fieldSubmissionStatusLabel,
   fieldTaskReadOnly,
   fieldTaskStatusLabel,
 };
@@ -238,7 +242,7 @@ type SubmittedPreview = { photo: SubmittedPhoto; request: AbortController; conte
 function SubmittedEvidence({ submission, projectId, busy }: {
   submission: FieldSubmissionViewFact; projectId: string; busy: boolean;
 }) {
-  const rows = fieldEvidenceForReadback(submission);
+  const rows = useMemo(() => fieldEvidenceForReadback(submission), [submission]);
   const [cache] = useState(createCrewEvidencePreviewCache);
   const [activePreview, setPreview] = useState<SubmittedPreview | null>(null);
   const request = useRef<AbortController | null>(null);
@@ -261,8 +265,58 @@ function SubmittedEvidence({ submission, projectId, busy }: {
       cache.release(true);
     };
   }, [contextKey, cache, close]));
+  const [thumbs, setThumbs] = useState<Record<string,string>>({});
+  const thumbRequest = useRef<AbortController | null>(null);
+  const loadedThumbs = useRef(new Set<string>());
+  const decodingThumb = useRef<{ key: string; uri: string; finish: () => void } | null>(null);
+  const showingPhoto = !!preview;
+  // Read the authorized reference for this submission. Never substitute a draft by its position.
+  useFocusEffect(useCallback(() => {
+    loadedThumbs.current.clear();
+    setThumbs({});
+    return () => { thumbRequest.current?.abort(); setThumbs({}); };
+  }, [contextKey, rows]));
+  useFocusEffect(useCallback(() => {
+    if (!contextKey || busy || showingPhoto) return;
+    const current = currentFieldContext(projectId, submission.taskId);
+    if (!current || JSON.stringify([current, submission.id]) !== contextKey) return;
+    const controller = new AbortController();
+    thumbRequest.current = controller;
+    const { signal } = controller;
+    // One transfer at a time. A tap on the full viewer always takes priority.
+    void Promise.resolve().then(async () => {
+      for (const { declaration, reference, fileId } of rows) {
+        if (signal.aborted || request.current) return;
+        if (!fileId) continue;
+        const key = JSON.stringify([contextKey, declaration.captureOriginId, fileId, declaration.checksumSha256]);
+        if (loadedThumbs.current.has(key)) continue;
+        try {
+          const uri = await cache.open(current, { ...declaration, fileId, originalActorId: reference?.originalActorId }, signal);
+          if (signal.aborted) return;
+          // The private cache retains only two files. Let Android decode this one before advancing.
+          await new Promise<void>(resolve => {
+            const finish = () => {
+              clearTimeout(timeout);
+              signal.removeEventListener('abort', finish);
+              if (decodingThumb.current?.finish === finish) decodingThumb.current = null;
+              resolve();
+            };
+            const timeout = setTimeout(finish, 5000);
+            decodingThumb.current = { key, uri, finish };
+            signal.addEventListener('abort', finish);
+            setThumbs(previous => ({ ...previous, [key]: uri }));
+          });
+        } catch {
+          if (signal.aborted) return;
+          setThumbs(previous => ({ ...previous, [key]: '' }));
+        }
+      }
+    });
+    return () => controller.abort();
+  }, [contextKey, busy, showingPhoto, rows, cache, projectId, submission.id, submission.taskId]));
   const openPhoto = async (photo: SubmittedPhoto) => {
     if (!context || !contextKey || busy || fetchingPhoto.current === photo.fileId) return;
+    thumbRequest.current?.abort();
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
@@ -279,6 +333,9 @@ function SubmittedEvidence({ submission, projectId, busy }: {
       if (request.current !== controller) return;
       trace?.log('open-error');
       cache.discard(photo.fileId);
+      const key = JSON.stringify([contextKey, photo.captureOriginId, photo.fileId, photo.checksumSha256]);
+      loadedThumbs.current.delete(key);
+      setThumbs(previous => ({ ...previous, [key]: '' }));
       setPreview({ ...loading, phase: 'error', message: crewEvidencePreviewMessage(error) });
     } finally {
       if (request.current === controller) fetchingPhoto.current = null;
@@ -292,9 +349,23 @@ function SubmittedEvidence({ submission, projectId, busy }: {
     {rows.map(({ declaration: evidence, reference, fileId }, index) => {
       const label = evidence.purpose === 'AFTER' ? 'Sau sửa chữa' : evidence.purpose === 'BEFORE' ? 'Hiện trạng' : 'Đo kiểm';
       const caption = `Ảnh ${index + 1} · ${label}`;
+      const key = JSON.stringify([contextKey, evidence.captureOriginId, fileId, evidence.checksumSha256]);
+      const uri = thumbs[key];
       const row = <>
         <View style={styles.submissionPhotoThumb}>
-          <MaterialIcons name="image" size={24} color={colors.secondary} accessible={false} />
+          {uri ? <Image source={{uri}} resizeMode="cover" resizeMethod="resize" style={StyleSheet.absoluteFill}
+            accessibilityLabel={`Ảnh thu nhỏ ${index+1}`}
+            onLoad={() => { if (decodingThumb.current?.key === key && decodingThumb.current.uri === uri) loadedThumbs.current.add(key); }}
+            onLoadEnd={() => {
+              const pending = decodingThumb.current;
+              if (pending?.key === key && pending.uri === uri) pending.finish();
+            }}
+            onError={() => {
+              loadedThumbs.current.delete(key);
+              setThumbs(prev => prev[key] === uri ? { ...prev, [key]: '' } : prev);
+            }}/>
+            : fileId && contextKey && uri === undefined && !busy ? <ActivityIndicator color={colors.primaryDark}/> :
+              <MaterialIcons name="image-not-supported" size={24} color={colors.secondary} accessible={false} />}
         </View>
         <View style={styles.flex}>
           <Text style={styles.submissionPhotoOrdinal}>Ảnh {index + 1}</Text>
@@ -401,18 +472,23 @@ function SubmittedRevisionScreen({ task, submissionId, latest = false }: { task:
       {loading?<ActivityIndicator color={colors.brandGold}/>:null}
       {error?<Card style={styles.card}><Text accessibilityLiveRegion="polite" style={styles.errorTitle}>{error}</Text>
         <Button appearance="warm" variant="secondary" title="Tải lại hồ sơ" disabled={loading} onPress={()=>void load()}/></Card>:null}
-      {result?<Card style={styles.card}>
+      {result?<>
+        <Card style={styles.card}>
         <View style={styles.resultHeading}>
           <Text accessibilityRole="header" style={styles.submissionTitle}>Hồ sơ đã gửi</Text>
           <Text style={styles.submissionRevision}>Lần nộp {result.revision}</Text>
         </View>
         {latest ? <Chip label={linked && fieldAwaitingRepairLink(result.readiness, result.missingReasons)
-          ? 'Đã liên kết lượt sửa chữa' : fieldSubmissionReadinessLabel(result.readiness, result.missingReasons)}
+          ? 'Đã liên kết lượt sửa chữa' : fieldSubmissionStatusLabel(result)}
           variant={result.readiness === 'READY' ? 'approved' : 'status-pending'} uppercase={false} /> : null}
         <SubmissionMeasurements submission={result} awaitingReview={latest && task.status === 'Submitted' && !linked}/>
-        <SubmissionPosition proof={result.locationProof}/>
-        {result.missingReasons?.length ? <View style={styles.missingBox}><Text style={typography.labelLg}>Thông tin còn thiếu</Text>{fieldMissingReasonLabels(result.missingReasons).map(reason => <Text style={styles.muted} key={reason}>• {reason}</Text>)}</View> : null}
-        <SubmittedEvidence key={result.id} submission={result} projectId={task.projectId} busy={loading}/>
+        </Card>
+        <Card style={styles.card}><SubmissionPosition proof={result.locationProof}/></Card>
+        {fieldSubmissionMissingReasonLabels(result).length ? <View style={styles.missingBox} accessibilityLiveRegion="polite">
+          <View style={styles.missingHeader}><MaterialIcons name="info-outline" size={18} color={colors.primaryDark}/><Text style={styles.missingTitle}>{Array.isArray(result.currentRepair?.missingReasons) ? 'Trạng thái hiện tại' : 'Thông tin còn thiếu'}</Text></View>
+          <Text style={styles.missingSummary} numberOfLines={2}>{fieldSubmissionMissingReasonLabels(result).join(' · ')}</Text>
+        </View> : null}
+        <Card style={styles.card}><SubmittedEvidence key={result.id} submission={result} projectId={task.projectId} busy={loading}/></Card>
         <EarlierSubmissionLink task={task} parentId={result.parentId === result.id ? null : result.parentId}/>
         {latest && repair ? <Button appearance="warm" variant="secondary"
           title={linked || repairDecided ? 'Xem hồ sơ hoàn tất' : 'Kiểm tra và gửi hồ sơ hoàn tất'}
@@ -420,7 +496,7 @@ function SubmittedRevisionScreen({ task, submissionId, latest = false }: { task:
             if (request.current?.signal.aborted || verified?.scope !== JSON.stringify(currentFieldContext(task.projectId, task.id))) return;
             router.push({ pathname: '/(crew)/complete', params: { id: task.id, projectId: task.projectId } });
           }} /> : null}
-      </Card>:null}
+      </>:null}
     </View>
   </SafeAreaScreen>;
 }
@@ -694,7 +770,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   const repairAccepted=repairContext?.attempt?.review?.decision==='ACCEPT';
   const linkedSubmission=!!latest?.id&&!!repairContext?.attempt?.attemptId&&repairContext.attempt.effectiveSubmissionId===latest.id;
   const displayedLink=!!latest&&fieldSubmissionLinked(latest,repairContext);
-  const unlinkedIntake=!!latest&&serverLoaded&&!displayedLink&&fieldAwaitingRepairLink(latest.readiness,latest.missingReasons);
+  const unlinkedIntake=!!latest&&serverLoaded&&!latest.currentRepair&&!displayedLink&&fieldAwaitingRepairLink(latest.readiness,latest.missingReasons);
   const frozen=!!draft?.command;
   const measurementFrozen=frozen||!!draft?.offlineRepair;
   const normalCaptureAvailable=!draft?.offlineRepair||draft.offlineRepair.operations.length===(draft.offlineRepair.fastTrack?2:3);
@@ -1072,7 +1148,7 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
     title:finalConfirmed?'Đã nghiệm thu':'Hồ sơ đã được chấp nhận',
     tone:'success' as const,
     summary:finalConfirmed?'Hạng mục đã có xác nhận cuối từ người có thẩm quyền.':'Đang chờ xác nhận cuối của người có thẩm quyền.',
-    detail:['Kết quả kiểm tra tại thời điểm nộp hồ sơ:',...fieldMissingReasonLabels(latest?.missingReasons),'Tiến độ sửa chữa hiện tại được đọc riêng từ nhiệm vụ.'].join('\n'),
+        detail:['Kết quả kiểm tra tại thời điểm nộp hồ sơ:',...fieldSubmissionMissingReasonLabels(latest),'Tiến độ sửa chữa hiện tại được đọc riêng từ nhiệm vụ.'].join('\n'),
   }:showLinkedSubmission?{
     title:'Đã nộp hồ sơ sửa chữa',tone:linkedReview==='SUPPLEMENT'?'pending' as const:'success' as const,
     summary:linkedReview==='SUPPLEMENT'?'Quản lý yêu cầu bổ sung':linkedReview?'Xem kết quả đánh giá':'Chờ quản lý đánh giá',
@@ -1150,24 +1226,71 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
       </Card>
     </View>
   </SafeAreaScreen>;
-  return <SafeAreaScreen appearance="crew" scroll keyboardAware header={<><AppHeader subtitle="Hồ sơ hiện trường" showBack onBack={()=>router.back()} />
+  const fieldWorkMode = verifiedTask?.mode ?? task.detail?.mode ?? task.rawMode;
+  const workMode = fieldWorkMode === 'NORMAL' ? 'Theo kế hoạch' : fieldWorkMode === 'CONDITIONAL_FT' ? 'Fast Track' : fieldWorkMode === 'MEASURE_ONLY' ? 'Đo kiểm' : 'Hiện trường';
+  const after = !!draft?.repairClaim || supplementMode;
+  const hasMeasurements = measurements.some(m => measurementStatus(m.type));
+  const hasPhotos = !!draft?.captures.length || !!latest?.evidence?.length;
+  let visitComplete = false;
+  if (visitObservation && visitAllowed) {
+    try { validateFieldVisitObservation(visitObservation); visitComplete = true; }
+    catch { /* A partial observation stays on the entry step. */ }
+  }
+  const reviewStep = after && repairMeasurement ? 5 : visitObservation ? (visitComplete ? 3 : 2)
+    : hasMeasurements && hasPhotos ? 3 : hasMeasurements || hasPhotos ? 2 : 1;
+  const submittedReview = serverLoaded && verifiedTask?.status === 'Submitted' ? latest : null;
+  const reviewValues = submittedReview?.measurements ?? (localRecoveryBlocked ? [] : measurements);
+  const reviewVisit = submittedReview?.visitObservation ?? (localRecoveryBlocked ? null : visitObservation);
+  const reviewThumbnails = draft && !localRecoveryBlocked && (serverLoaded || localOnly) ? draft.captures.slice(0,5).map((photo,index)=><View key={photo.id} style={styles.thumb}>
+            {failedLocalPhotos.includes(photo.id) ? <MaterialIcons name="image-not-supported" size={22} color={colors.secondary}/> : <Image resizeMode="cover" source={{uri:photo.uri}} style={StyleSheet.absoluteFill} onError={()=>setFailedLocalPhotos(ids=>ids.includes(photo.id)?ids:[...ids,photo.id])}/>}
+            {index===4 && draft.captures.length>5 ? <Text style={styles.morePhotos}>+{draft.captures.length-5}</Text> : photo.verified ? <View style={styles.thumbCheck}><MaterialIcons name="check-circle" size={16} color={colors.success}/></View> : null}
+          </View>) : null;
+  const sendingIndex = draft?.captures.findIndex(photo => photo.id === uploadingCaptureId) ?? -1;
+  const sending = draft?.captures[sendingIndex];
+  const feedback = sending && busy ? fieldPhotoFeedback(sending, true,
+    transferProgress?.captureId === sending.id ? transferProgress.percent : undefined) : null;
+  const percent = feedback?.busy ? (feedback.percent ?? 0) : null;
+  const sendingLabel = feedback?.busy ? `${feedback.label === 'Đang kiểm tra' ? 'Đang xác minh' : 'Đang gửi'} ảnh ${sendingIndex+1}/${draft?.captures.length}`
+    : busyAction === 'submit' && draft?.captures.length ? (draft.captures.every(c=>c.verified) ? 'Đang gửi hồ sơ…' : 'Đang chuẩn bị ảnh…') : null;
+  const workFooter = draft && (serverLoaded || localOnly) && !localRecoveryBlocked && !taskReadOnly && !frozen && (normalMeasurement || !signedMode) ? (
+    <View style={styles.workFooter}>
+      {normalMeasurement ? <Button appearance="warm" variant="primary" title="Mở theo dõi thi công" disabled={busy} onPress={()=>router.push({pathname:'/(crew)/progress',params:{id:task.id,projectId:task.projectId}})}/> : <Button appearance="warm" variant="primary" title={visitObservation?'Gửi kết quả chuyến kiểm tra':supplementMode?'Gửi bản bổ sung và liên kết lượt sửa chữa':draft.repairClaim?'Gửi hồ sơ đo kiểm sau sửa':latest?'Gửi bổ sung đo kiểm':'Gửi hồ sơ đo kiểm'} loading={busy&&busyAction==='submit'} disabled={submitDisabled||(!visitObservation&&!fastTrack&&(!measurements.length||(!draft.captures.length&&!latest?.evidence?.length)))} onPress={()=>{if(visitObservation)setVisitTouched({area:true,detail:true});void run('submit');}}/>}
+    </View>
+  ) : null;
+  return <SafeAreaScreen appearance="crew" scroll keyboardAware footer={workFooter} header={<>
+    <CrewWorkHeader title={after ? 'Hồ sơ sau sửa' : 'Đo kiểm'} mode={workMode} back={()=>router.back()}
+      refreshOnly sync={()=>void load(true)} busy={busy||cancelling||loading} />
     {showNotice||showRepairDecision||showLinkedSubmission||showUnlinkedIntake?<FieldNotice model={noticeModel} revision={noticeRevision} expanded={showErrorDetail} onToggle={()=>setShowErrorDetail(v=>!v)}/>:null}
   </>}>
     <View style={styles.content}>
-      <Card style={[styles.card,styles.taskSummary]}>
-        {task.wo_code ? <View style={styles.identity}><DisplayCodeText value={task.wo_code || task.id} style={styles.taskCode} label={crewTaskDisplayCode(task)} /></View> : null}
-        <Text style={styles.taskTitle}>{task.title||'Nhiệm vụ hiện trường'}</Text>
-        <View style={styles.taskStatusRow}>
-          <Text style={styles.resultLabel}>Trạng thái nhiệm vụ</Text>
-          <CrewTaskStatus status={verifiedTask?.status ?? task.status} label={fieldTaskStatusLabel(verifiedTask?.status ?? task.status)} />
-        </View>
+      <View style={styles.workOverview}>
+        <PointOverview step={verifiedTask?.status==='Submitted' ? (repairMeasurement ? 5 : 3) : draft && !localRecoveryBlocked ? reviewStep : 0} key={task.id} reviews={[
+            {title:'Vị trí hiện trường', detail:[task.route_code,task.chainage,task.section_name].filter(Boolean).join(' · ') || task.title || workMode},
+            {title:reviewVisit ? 'Kết quả chuyến kiểm tra' : 'Đo kiểm và hình ảnh',
+              detail:reviewVisit ? [reviewVisit.outcome==='SITE_INACCESSIBLE' ? 'Không tiếp cận được' : 'Không thấy lỗi',
+                reviewVisit.inspectedArea, reviewVisit.detail, formatVietnamDateTime(reviewVisit.occurredAt)].filter(Boolean).join('\n')
+                : reviewValues.length ? reviewValues.map(m=>`${fieldMeasurementTitle(m.type)} · ${formatMeasurementDisplay(m.value,m.unit)}`).join('\n') : 'Chưa có số đo trên thiết bị.',
+              content:reviewThumbnails?.length ? <View style={styles.thumbnails}>{reviewThumbnails}</View> : null},
+            ...(repairMeasurement ? [
+              {title:'Đánh giá trước sửa', detail:serverLoaded && latest ? `Hồ sơ gần nhất · ${fieldSubmissionStatusLabel(latest)}` : 'Chưa có kết quả đánh giá trên thiết bị.'},
+              {title:'Thi công', detail:after ? 'Đang lập hồ sơ sau sửa.' : fieldTaskStatusLabel(verifiedTask?.status ?? task.status)},
+            ] : []),
+            {title:'Gửi hồ sơ', detail:fieldTaskStatusLabel(verifiedTask?.status ?? task.status)},
+          ]}
+          complete={taskReadOnly} finished={taskReadOnly && verifiedTask?.status==='Submitted'}
+          status={<CrewTaskStatus status={verifiedTask?.status ?? task.status} label={fieldTaskStatusLabel(verifiedTask?.status ?? task.status)} />}
+          location={task.chainage || task.route_code || workMode} title={task.title || 'Nhiệm vụ hiện trường'}
+          subtitle={[task.chainage && task.route_code, task.section_name].filter(Boolean).join(' · ')}
+          code={<DisplayCodeText value={task.wo_code || task.id} label={crewTaskDisplayCode(task)} style={styles.workCode}/>} />
+      </View>
+      {serverLoaded && latest || supplementMode || draft?.repairClaim ? <Card style={[styles.card,styles.taskSummary]}>
         <View style={styles.summaryHeader}>
-          {serverLoaded&&latest?<Chip label={displayedLink&&fieldAwaitingRepairLink(latest.readiness,latest.missingReasons)?'Lần gửi trước: Đã liên kết lượt sửa chữa':`Lần gửi trước: ${fieldSubmissionReadinessLabel(latest.readiness,latest.missingReasons)}`} variant={latest.readiness==='READY'?'approved':'status-pending'} uppercase={false}/>:null}
-          <CrewPressable accessibilityRole="button" accessibilityLabel="Tải lại hồ sơ hiện trường" style={({pressed})=>[styles.refreshAction,pressed&&styles.refreshPressed,{opacity:busy||cancelling||loading?0.5:1}]} disabled={busy||cancelling||loading} onPress={()=>void load(true)}><MaterialIcons name="refresh" size={18} color={colors.secondary}/><Text style={styles.actionLabel}>Tải lại</Text></CrewPressable>
+          {serverLoaded&&latest?<Chip label={displayedLink&&fieldAwaitingRepairLink(latest.readiness,latest.missingReasons)?'Lần gửi trước: Đã liên kết lượt sửa chữa':`Lần gửi trước: ${fieldSubmissionStatusLabel(latest)}`} variant={latest.readiness==='READY'?'approved':'status-pending'} uppercase={false}/>:null}
+
         </View>
         {serverLoaded&&latest&&(finalConfirmed||repairAccepted)?<Chip label={finalConfirmed?"Sửa chữa: Đã nghiệm thu":"Sửa chữa: Chờ xác nhận cuối"} variant={finalConfirmed?"approved":"status-pending"} uppercase={false}/>:null}
         {supplementMode||draft?.repairClaim?<Text style={styles.muted}>{supplementMode?'Bổ sung hồ sơ sửa chữa':'Đo kiểm sau sửa chữa'}</Text>:null}
-      </Card>
+      </Card> : null}
       {serverLoaded&&verifiedTask?.status==='SupplementRequired'&&!verifiedTask.repairContext?<Card style={styles.card}>
         <Text style={styles.sectionTitle}>Quản lý yêu cầu bổ sung</Text>
         <Text style={styles.muted} accessibilityLiveRegion="polite">{fieldSupplementReason??'Chưa xác minh được nội dung yêu cầu hiện hành. Tải lại hồ sơ để kiểm tra trước khi bổ sung.'}</Text>
@@ -1208,7 +1331,10 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
         <SubmissionMeasurements submission={latest}
           awaitingReview={verifiedTask?.status === 'Submitted' && !unlinkedIntake && !displayedLink && !finalConfirmed && !repairAccepted} />
         <SubmissionPosition proof={latest.locationProof}/>
-        {!showNotice&&!showRepairDecision&&!showLinkedSubmission&&!showUnlinkedIntake&&latest.missingReasons?.length?<View style={styles.missingBox}><Text style={typography.labelLg}>Thông tin còn thiếu</Text>{fieldMissingReasonLabels(latest.missingReasons).map(reason=><Text style={styles.muted} key={reason}>• {reason}</Text>)}</View>:null}
+        {!showNotice&&!showRepairDecision&&!showLinkedSubmission&&!showUnlinkedIntake&&fieldSubmissionMissingReasonLabels(latest).length?<View style={styles.missingBox} accessibilityLiveRegion="polite">
+          <View style={styles.missingHeader}><MaterialIcons name="info-outline" size={18} color={colors.primaryDark}/><Text style={styles.missingTitle}>{Array.isArray(latest.currentRepair?.missingReasons) ? 'Trạng thái hiện tại' : 'Thông tin còn thiếu'}</Text></View>
+          <Text style={styles.missingSummary} numberOfLines={2}>{fieldSubmissionMissingReasonLabels(latest).join(' · ')}</Text>
+        </View>:null}
         <SubmittedEvidence key={latest.id} submission={latest} projectId={task.projectId} busy={busy||loading}/>
         <EarlierSubmissionLink task={task} parentId={latest.parentId === latest.id ? null : latest.parentId}/>
       </Card>:serverLoaded&&!loading?<Card style={styles.card}><Text style={styles.sectionTitle}>Hồ sơ đã gửi</Text><Text style={styles.muted}>Chưa có hồ sơ đã gửi.</Text></Card>:null}
@@ -1254,7 +1380,10 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
         </Card>:null}
         {!visitObservation?<>
         <Card style={styles.card}>
-          <View style={styles.summaryHeader}><Text style={styles.sectionTitle}>Số đo hiện trường</Text><MaterialIcons name="straighten" size={24} color={colors.primaryDark}/></View>
+          <View style={styles.workRow}><View style={[styles.workIcon,hasMeasurements&&styles.workReady]}><MaterialIcons name="straighten" size={22} color={hasMeasurements?colors.success:colors.accentText}/></View>
+            <View style={styles.flex}><Text style={styles.sectionTitle}>Số đo hiện trường</Text><Text style={styles.muted}>{hasMeasurements ? `${measurements.length} số đo` : 'Nhập kích thước thực tế'}</Text></View>
+            <Button appearance="warm" variant="text" title="Chỉnh số đo" disabled={busy||cancelling} onPress={()=>{if(!busy&&!cancelling){setShowMeasurements(true);setEditingSampleId(null);}}} style={styles.workArrow}><MaterialIcons name="chevron-right" size={24} color={colors.secondary}/></Button>
+          </View>
           {compactSignedMeasurements ? <View>
             {signedMeasurementCodes.map(code => {
               const samples = measurements.filter(m => m.type === code);
@@ -1290,7 +1419,6 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           {showFastTrackRequirements && !policyRules ? <Text style={styles.muted} accessibilityLiveRegion="polite">
             {signedMode?'Chưa đọc được tiêu chí sửa nhanh từ nhiệm vụ đã tải. Nháp vẫn được giữ.':measurementPolicy.state === 'loading' ? 'Đang đọc tiêu chí đo sửa nhanh…' : 'Chưa đọc được đầy đủ tiêu chí đo sửa nhanh. Mở Chỉnh số đo để thử lại.'}
           </Text> : null}
-          <Button appearance="warm" variant="secondary" style={styles.compactAction} title="Chỉnh số đo" disabled={busy||cancelling} onPress={()=>{if(!busy&&!cancelling){setShowMeasurements(true);setEditingSampleId(null);}}}/>
         </Card>
         <Modal visible={showMeasurements} presentationStyle="fullScreen" animationType="none" onRequestClose={()=>void closeMeasurements()}>
           <SafeAreaProvider>
@@ -1449,13 +1577,14 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
         </Modal>
         </>:null}
         <Card style={styles.card}>
-          <View style={styles.summaryHeader}><Text style={styles.sectionTitle}>Vị trí quan sát</Text><MaterialIcons name="place" size={24} color={colors.primaryDark}/></View>
+          <View style={styles.workRow}><View style={[styles.workIcon,!!draft.locationProof&&styles.workReady]}><MaterialIcons name="place" size={22} color={draft.locationProof?colors.success:colors.accentText}/></View>
+            <Text style={[styles.sectionTitle,styles.flex]}>Vị trí quan sát</Text><Button appearance="warm" variant="text" style={styles.workArrow} title={taskReadOnly?'Xem vị trí':'Chỉnh vị trí'} disabled={busy||cancelling} onPress={()=>{setNotice('');setShowErrorDetail(false);setShowPosition(true);}}><MaterialIcons name="chevron-right" size={24} color={colors.secondary}/></Button></View>
           <CrewChainageCard view={pmChainage} comparison={positionComparison}/>
           <View style={styles.positionSummary}><MaterialIcons name={draft.locationProof?"location-on":"location-off"} size={22} color={colors.secondary}/><View style={styles.flex}>
             <Text style={typography.labelLg}>{positionSources.choices.find(c=>c.value===draft.locationProof?.checklist)?.label??'Chưa bổ sung vị trí'}</Text>
             <Text style={styles.positionHintText}>{draft.locationProof?.observedChainageMeters!=null?`Khoảng cách từ đầu tuyến: ${draft.locationProof.observedChainageMeters} m`:draft.locationProof?.observedSlabId?`Ký hiệu tấm: ${draft.locationProof.observedSlabId}`:draft.locationProof?'Chưa có dấu mốc quan sát':visitObservation?'Không bắt buộc với kết quả chuyến kiểm tra':'Cần bổ sung vị trí hiện trường'}</Text>
           </View></View>
-          <Button appearance="warm" variant="secondary" style={styles.compactAction} title={taskReadOnly?'Xem vị trí':'Chỉnh vị trí'} disabled={busy||cancelling} onPress={()=>{setNotice('');setShowErrorDetail(false);setShowPosition(true);}}/>
+
         </Card>
         <Modal visible={showPosition} presentationStyle="fullScreen" animationType="none" onRequestClose={()=>{if(!busy){if(measurementFrozen||taskReadOnly)setShowPosition(false);else void run('save');}}}>
           <SafeAreaProvider>
@@ -1485,12 +1614,17 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
           </SafeAreaProvider>
         </Modal>
         <CrewPressable accessibilityRole="button" accessibilityLabel="Mở ảnh bằng chứng" style={({pressed})=>[styles.card,styles.evidenceSummary,pressed&&styles.refreshPressed]} onPress={()=>setShowEvidenceSection(true)}>
-          <View style={styles.evidenceSummaryIcon}><MaterialIcons name="photo-library" size={24} color={colors.primaryDark}/></View>
-          <View style={styles.evidenceSummaryCopy}>
-            <Text style={styles.sectionTitle}>Ảnh bằng chứng</Text>
-            <Text style={styles.muted} accessibilityLiveRegion="polite">{draft.captures.length?`${draft.captures.filter(c=>c.verified).length}/${draft.captures.length} ảnh đã xác minh`:latest?.evidence?.some(e=>e.fileId)?'Ảnh đã gửi được giữ lại · Chưa thêm ảnh mới':'Chưa có ảnh · Thêm ảnh hiện trường'}</Text>
+          <View style={styles.workRow}>
+            <View style={styles.evidenceSummaryIcon}><MaterialIcons name="photo-library" size={22} color={colors.primaryDark}/></View>
+            <View style={styles.evidenceSummaryCopy}>
+              <Text style={styles.sectionTitle}>Ảnh bằng chứng</Text>
+              <Text style={styles.muted} accessibilityLiveRegion="polite">{sendingLabel ?? (draft.captures.length?`${draft.captures.filter(c=>c.verified).length}/${draft.captures.length} ảnh đã xác minh`:latest?.evidence?.some(e=>e.fileId)?'Ảnh đã gửi được giữ lại · Chưa thêm ảnh mới':'Chưa có ảnh · Thêm ảnh hiện trường')}</Text>
+            </View>
+            {percent !== null ? <Text style={styles.transferPercent}>{percent}%</Text> : sendingLabel ? <ActivityIndicator color={colors.primaryDark}/> : <MaterialIcons name="chevron-right" size={24} color={colors.secondary}/>}
           </View>
-          <MaterialIcons name="chevron-right" size={24} color={colors.secondary}/>
+          {percent !== null ? <View style={styles.transferTrack} accessibilityRole="progressbar" accessibilityLabel={sendingLabel ?? 'Tiến độ gửi ảnh'} accessibilityValue={{min:0,max:100,now:percent}}>
+            <View style={[styles.transferBar,{width:`${percent}%`}]}/>
+          </View> : null}
         </CrewPressable>
         {showEvidenceSection?<Modal visible presentationStyle="fullScreen" animationType={reduced?'none':'slide'} onRequestClose={()=>{if(!busy&&!cancelling)setShowEvidenceSection(false);}}>
           <SafeAreaProvider><FieldEvidenceScreen header={<><AppHeader subtitle="Ảnh bằng chứng" showBack onBack={()=>{if(!busy&&!cancelling)setShowEvidenceSection(false);}}/>
@@ -1514,10 +1648,8 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
         {normalMeasurement?<Card style={styles.card}>
           <View style={styles.helpHeading}><MaterialIcons name="fact-check" size={22} color={colors.primaryDark}/><Text style={styles.helpTitle}>Đánh giá trước sửa</Text><CrewPressable accessibilityRole="button" accessibilityLabel="Hướng dẫn đánh giá trước sửa" accessibilityState={{expanded:showAssessmentHelp}} style={({pressed})=>[styles.helpToggle,pressed&&styles.refreshPressed]} onPress={()=>setShowAssessmentHelp(v=>!v)}><MaterialIcons name={showAssessmentHelp?"expand-less":"help-outline"} size={22} color={colors.secondary}/></CrewPressable></View>
           {showAssessmentHelp?<Text style={styles.muted}>Sau khi lưu số đo và tải ảnh, mở theo dõi thi công để gửi đánh giá trước sửa.</Text>:null}
-          <Button appearance="warm" variant="primary" title="Mở theo dõi thi công" disabled={busy} onPress={()=>router.push({pathname:'/(crew)/progress',params:{id:task.id,projectId:task.projectId}})}/>
         </Card>:null}
-        {!signedMode&&!taskReadOnly&&!frozen&&!normalMeasurement?<View style={styles.submitActions}>
-          <Button appearance="warm" variant="primary" title={visitObservation?'Gửi kết quả chuyến kiểm tra':supplementMode?'Gửi bản bổ sung và liên kết lượt sửa chữa':draft.repairClaim?'Gửi hồ sơ đo kiểm sau sửa':latest?'Gửi bổ sung đo kiểm':'Gửi hồ sơ đo kiểm'} loading={busy&&busyAction==='submit'} disabled={submitDisabled||(!visitObservation&&!fastTrack&&(!measurements.length||(!draft.captures.length&&!latest?.evidence?.length)))} onPress={()=>{if(visitObservation)setVisitTouched({area:true,detail:true});void run('submit');}}/>
+        {!signedMode&&!taskReadOnly&&!frozen&&!normalMeasurement&&submitIssue?<View style={styles.submitActions}>
           {submitIssue?<View>
             <Text style={styles.errorText} accessibilityLiveRegion="polite">{submitIssueSample?`${fieldMeasurementTitle(submitIssueSample.type)} · `:''}{submitIssue.message}</Text>
             <Button appearance="warm" variant="text" title={submitIssue.section==='measurements'?'Mở số đo':submitIssue.section==='position'?'Mở vị trí':'Mở ảnh bằng chứng'} onPress={()=>openSubmitIssue(submitIssue)}/>
@@ -1568,6 +1700,16 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
 }
 
 const styles = StyleSheet.create({
+  workCode:{...typography.labelSm,color:colors.surface},
+  workOverview:{gap:14,marginBottom:12},
+  workFooter:{paddingHorizontal:16,paddingVertical:12,backgroundColor:colors.surface,borderTopWidth:1,borderTopColor:colors.border},
+  workRow:{flexDirection:'row',alignItems:'center',gap:10},workArrow:{width:48,height:48,paddingHorizontal:0},
+  workIcon:{width:42,height:42,borderRadius:13,alignItems:'center',justifyContent:'center',backgroundColor:colors.accentSubtle},
+  workReady:{backgroundColor:'#E5F4EB'},
+  thumbnails:{flexDirection:'row',gap:6,marginBottom:12,paddingHorizontal:4},
+  thumb:{width:'18%',aspectRatio:1,overflow:'hidden',alignItems:'center',justifyContent:'center',borderRadius:10,backgroundColor:colors.surfaceWarm},
+  morePhotos:{...typography.labelLg,color:colors.surface,backgroundColor:colors.neutral,paddingHorizontal:6,borderRadius:8},
+  thumbCheck:{position:'absolute',bottom:2,right:2,borderRadius:10,backgroundColor:colors.surface},
   visitTimestamp:{flexDirection:'row',flexWrap:'wrap',alignItems:'center',gap:spacing.sm,paddingVertical:spacing.sm,borderBottomWidth:1,borderBottomColor:colors.border},
   visitTimeValue:{...typography.labelLg,color:colors.neutral},
   visitTimeAction:{minHeight:48,flexDirection:'row',alignItems:'center',gap:spacing.xs,paddingHorizontal:spacing.sm,borderRadius:radius.md},
@@ -1580,7 +1722,10 @@ const styles = StyleSheet.create({
   photoGroup:{gap:spacing.sm},
   photoGroupHeading:{flexDirection:'row',alignItems:'center',gap:spacing.sm,paddingVertical:spacing.sm,borderBottomWidth:1,borderBottomColor:colors.border},
   photoGroupTitle:{...typography.titleMd,color:colors.neutral,flex:1},
-  evidenceSummary:{minHeight:80,flexDirection:'row',alignItems:'center',backgroundColor:colors.surface},
+  evidenceSummary:{minHeight:76,justifyContent:'center',backgroundColor:colors.surface},
+  transferPercent:{...typography.labelLg,color:colors.primaryDark,fontVariant:['tabular-nums']},
+  transferTrack:{height:7,borderRadius:4,backgroundColor:colors.divider,overflow:'hidden'},
+  transferBar:{height:7,borderRadius:4,backgroundColor:colors.primary},
   evidenceSummaryIcon:{width:48,height:48,borderRadius:radius.md,backgroundColor:colors.accentSubtle,alignItems:'center',justifyContent:'center'},
   evidenceSummaryCopy:{flex:1,gap:spacing.xs},
   measurementItem: {borderWidth:1,borderColor:colors.border,borderRadius:radius.lg,backgroundColor:colors.surface,overflow:'hidden'},
@@ -1641,7 +1786,7 @@ const styles = StyleSheet.create({
   previewStatus: {alignSelf:'center',position:'absolute',alignItems:'center',gap:spacing.md,padding:spacing.md},
   previewCaption: {...typography.labelLg,color:colors.surface,textAlign:'center'},
   submissionTitle: {...typography.titleLg,color:colors.neutral},
-  submissionSection: {gap:spacing.sm,marginTop:spacing.sm,paddingTop:spacing.md,borderTopWidth:StyleSheet.hairlineWidth,borderColor:colors.border},
+  submissionSection: {gap:spacing.sm},
   submissionSectionTitle: {...typography.titleMd,color:colors.neutral,flexShrink:1},
   submissionRevision: {...typography.labelSm,color:colors.secondary,backgroundColor:colors.shell,borderRadius:radius.sm,paddingHorizontal:spacing.sm,paddingVertical:spacing.xs},
   submissionFact: {gap:spacing.xs / 2,flexGrow:1,flexShrink:1,minWidth:120},
@@ -1661,13 +1806,13 @@ const styles = StyleSheet.create({
   resultMeasureValue: {...typography.headlineLg,color:colors.primaryDark,fontVariant:['tabular-nums']},
   measurementMetadata: {flexDirection:'row',flexWrap:'wrap',gap:spacing.md,marginTop:spacing.xs},
   resultHeading: {flexDirection:'row',alignItems:'center',justifyContent:'space-between',gap:spacing.sm,flexWrap:'wrap'},
-  resultValue: {...typography.titleMd,color:colors.neutral,flexShrink:1,fontVariant:['tabular-nums']},
+  resultValue: {...typography.titleLg,color:colors.primaryDark,flexShrink:1,fontVariant:['tabular-nums']},
   resultLabel: {...typography.bodyMd,color:colors.secondary,minWidth:96,flexShrink:1},
-  submissionPhotoItem: {backgroundColor:colors.surfaceAlt,borderRadius:radius.lg,overflow:'hidden',marginTop:spacing.sm},
+  submissionPhotoItem: {backgroundColor:colors.surface,borderRadius:radius.lg,overflow:'hidden',marginTop:spacing.sm},
   submissionPhoto: {flexDirection:'row',minHeight:88,alignItems:'center',gap:spacing.md,padding:spacing.sm + spacing.xs},
   submissionPhotoOrdinal: {...typography.caption,color:colors.secondary},
   submissionPhotoMetadata: {borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.border,paddingHorizontal:spacing.sm + spacing.xs},
-  submissionPhotoThumb: {width:64,height:64,borderRadius:radius.md,overflow:'hidden',alignItems:'center',justifyContent:'center',backgroundColor:colors.shell},
+  submissionPhotoThumb: {width:72,height:72,borderRadius:radius.md,overflow:'hidden',alignItems:'center',justifyContent:'center',backgroundColor:colors.shell},
   removeMeasurement: {width:48,minHeight:48,alignItems:'center',justifyContent:'center',borderRadius:radius.md,backgroundColor:colors.surfaceAlt},
   noticeContainer: {marginHorizontal:spacing.screenMargin,marginVertical:spacing.xs,borderRadius:radius.md,backgroundColor:colors.surface,overflow:'hidden'},
   content: {
@@ -1742,6 +1887,9 @@ const styles = StyleSheet.create({
     borderLeftColor: colors.warning,
     gap: spacing.sm,
   },
+  missingHeader:{flexDirection:'row',alignItems:'center',gap:spacing.xs},
+  missingTitle:{...typography.labelLg,color:colors.neutral},
+  missingSummary:{...typography.caption,color:colors.secondary,lineHeight:18},
   evidenceActions: { gap: spacing.xs },
   localPhotoList: { gap: spacing.md },
   localPhotoItem: { gap: spacing.sm },

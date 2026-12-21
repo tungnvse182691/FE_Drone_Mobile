@@ -19,6 +19,13 @@ import { readCrewPhotoBytes, sealCrewPhoto } from './crewMediaVault';
 
 const photoKind = 'crew_field_point_online_photos';
 const uploading = new Set<string>();
+const processing = new Set<string>();
+const captureListeners = new Set<() => void>();
+export function subscribeFieldPointCaptures(listener: () => void) {
+  captureListeners.add(listener);
+  return () => captureListeners.delete(listener);
+}
+function notifyCaptureChange() { captureListeners.forEach(listener => listener()); }
 const uploadPurpose = {
   BEFORE: 'FIELD_OBSERVATION_BEFORE', MEASUREMENT: 'FIELD_POINT_MEASUREMENT', AFTER: 'FIELD_POINT_AFTER',
 };
@@ -26,6 +33,8 @@ type Part = { partNumber: number; eTag: string };
 export interface PointCapture {
   id: string; uri: string; purpose: FieldPointPhotoPurpose; mediaType: string; size: number;
   checksum: string; capturedAt: string; coordinates: FieldPointPhoto['captureFacts'];
+  /** Visible after the native copy. Only LOCAL_READY captures may be sent. */
+  localState?: 'LOCAL_SAVING' | 'LOCAL_READY' | 'LOCAL_FAILED';
   vault?: MediaVaultReference;
   createKey: string; upload?: { id: string; fileId: string };
   parts: Part[]; issuance: Record<number, { key: string; expiresAt?: string }>;
@@ -71,36 +80,87 @@ export function captureFieldPointPhoto(owner: QueueIdentity, scope: FieldPointSc
       throw Error('field_point_evidence_incomplete');
     const source = new File(uri);
     if (!source.size || source.size > MAX_PHOTO_BYTES) throw Error('field_point_capture_invalid');
-    const bytes = new Uint8Array(await source.arrayBuffer());
-    checkFieldPointSession(owner);
-    const mediaType = bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 ? 'image/jpeg' :
-      [137, 80, 78, 71, 13, 10, 26, 10].every((value, index) => bytes[index] === value) ? 'image/png' : null;
-    if (!mediaType) throw Error('field_point_capture_invalid');
-    const checksum = await sha256HexOfBytes(bytes);
-    checkFieldPointSession(owner);
-    if (captures.some(photo => photo.checksum === checksum)) throw Error('field_point_evidence_incomplete');
     const id = uuidv4();
-    const vault = await sealCrewPhoto(owner, { uri, size: bytes.length, checksum }, () => sameQueueIdentity(owner));
-    checkFieldPointSession(owner);
-    let durableUri = '';
-    if (!vault) {
-      const directory = new Directory(Paths.document, 'crew-field-point-online');
-      directory.create({ idempotent: true, intermediates: true });
-      const file = new File(directory, `${id}.${mediaType === 'image/jpeg' ? 'jpg' : 'png'}`);
+    // Native copy first. Hashing and vault sealing continue after the draft is
+    // visible, so the shutter is not held by JS SHA work. The small fallback
+    // keeps the API usable in the legacy test/native shim where File.copy is
+    // unavailable.
+    const extension = /\.png(?:\?|$)/i.test(uri) ? 'png' : 'jpg';
+    const mediaType = extension === 'png' ? 'image/png' : 'image/jpeg';
+    const directory = new Directory(Paths.document, 'crew-field-point-online');
+    directory.create({ idempotent: true, intermediates: true });
+    const file = new File(directory, `${id}.${extension}`);
+    if (typeof (source as File & { copy?: unknown }).copy !== 'function') {
+      const bytes = new Uint8Array(await source.arrayBuffer());
+      const actual = bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 ? 'image/jpeg' :
+        [137, 80, 78, 71, 13, 10, 26, 10].every((value, index) => bytes[index] === value) ? 'image/png' : null;
+      if (!actual) throw Error('field_point_capture_invalid');
+      const checksum = await sha256HexOfBytes(bytes);
+      if (captures.some(photo => photo.checksum === checksum)) throw Error('field_point_evidence_incomplete');
       file.write(bytes);
-      durableUri = file.uri;
+      captures.push({ id, uri: file.uri, purpose, mediaType: actual, size: bytes.length, checksum, localState: 'LOCAL_READY', capturedAt,
+        coordinates: coordinates ? { latitude: coordinates.latitude, longitude: coordinates.longitude } : null,
+        createKey: uuidv4(), parts: [], issuance: {} });
+      await persist();
+      return;
     }
-    captures.push({ id, uri: durableUri, vault, purpose, mediaType, size: bytes.length, checksum, capturedAt,
+    await source.copy(file);
+    checkFieldPointSession(owner);
+    captures.push({ id, uri: file.uri, purpose, mediaType, size: source.size, checksum: '', localState: 'LOCAL_SAVING', capturedAt,
       coordinates: coordinates ? { latitude: coordinates.latitude, longitude: coordinates.longitude } : null,
       createKey: uuidv4(), parts: [], issuance: {} });
     await persist();
+    const draftId = captureId(owner, scope, pointId);
+    const processingId = `${draftId}:${id}`;
+    if (!processing.has(processingId)) {
+      processing.add(processingId);
+      void finalizeLocalCapture(owner, scope, pointId, id).finally(() => processing.delete(processingId));
+    }
   });
+}
+
+async function finalizeLocalCapture(owner: QueueIdentity, scope: FieldPointScope, pointId: string, id: string) {
+  const draftId = captureId(owner, scope, pointId);
+  try {
+    const current = await readFieldPointCaptures(owner, scope, pointId);
+    const capture = current.find(value => value.id === id);
+    if (!capture || capture.localState !== 'LOCAL_SAVING') return;
+    const bytes = new Uint8Array(await new File(capture.uri).arrayBuffer());
+    const mediaType = bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 ? 'image/jpeg' :
+      [137, 80, 78, 71, 13, 10, 26, 10].every((value, index) => bytes[index] === value) ? 'image/png' : null;
+    if (!mediaType || bytes.length !== capture.size) throw Error('field_point_capture_invalid');
+    const checksum = await sha256HexOfBytes(bytes);
+    checkFieldPointSession(owner);
+    if (current.some(photo => photo.id !== id && photo.localState !== 'LOCAL_FAILED' && photo.checksum === checksum))
+      throw Error('field_point_evidence_incomplete');
+    const vault = await sealCrewPhoto(owner, { uri: capture.uri, size: bytes.length, checksum }, () => sameQueueIdentity(owner));
+    checkFieldPointSession(owner);
+    const latest = await readFieldPointCaptures(owner, scope, pointId);
+    const target = latest.find(value => value.id === id);
+    if (!target || target.localState !== 'LOCAL_SAVING') return;
+    Object.assign(target, { mediaType, checksum, vault, localState: 'LOCAL_READY' as const });
+    await writePointDraft(owner, draftId, photoKind, { captures: latest });
+    notifyCaptureChange();
+  } catch (error) {
+    const latest = await readFieldPointCaptures(owner, scope, pointId).catch(() => [] as PointCapture[]);
+    const target = latest.find(value => value.id === id);
+    if (target) {
+      target.localState = 'LOCAL_FAILED';
+      await writePointDraft(owner, draftId, photoKind, { captures: latest }).catch(() => undefined);
+      notifyCaptureChange();
+    }
+    // The draft exposes LOCAL_FAILED. Never surface an unhandled background
+    // promise rejection from custody processing.
+    void error;
+  }
 }
 
 export function uploadFieldPointPhotos(owner: QueueIdentity, scope: FieldPointScope, pointId: string,
   purposes: FieldPointPhotoPurpose[], serverPhotoIds: ReadonlySet<string> = new Set()) {
   return withCaptures(owner, scope, pointId, async (captures, persist) => {
     const selected = captures.filter(photo => purposes.includes(photo.purpose) && !serverPhotoIds.has(photo.id));
+    if (selected.some(photo => photo.localState === 'LOCAL_SAVING')) throw Error('field_point_capture_pending');
+    if (selected.some(photo => photo.localState === 'LOCAL_FAILED')) throw Error('field_point_capture_invalid');
     for (const capture of selected) {
       if (capture.verified) continue;
       const current = await readFieldPoint(owner, scope, pointId);

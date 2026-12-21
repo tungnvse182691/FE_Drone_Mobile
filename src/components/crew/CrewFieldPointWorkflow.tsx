@@ -25,7 +25,7 @@ import {
   type FieldPointPhoto, type FieldPointPhotoPurpose, type FieldPointScope,
 } from '../../api/crewFieldRepairPointActions';
 import {
-  captureFieldPointPhoto, pointCaptureAllowed, readFieldPointCaptures, uploadFieldPointPhotos, type PointCapture,
+  captureFieldPointPhoto, pointCaptureAllowed, readFieldPointCaptures, subscribeFieldPointCaptures, uploadFieldPointPhotos, type PointCapture,
 } from '../../api/crewFieldPointPhotos';
 import { readCrewPhotoBytes } from '../../api/crewMediaVault';
 import { subscribeOfflineJournal } from '../../api/crewOfflineJournal';
@@ -96,6 +96,7 @@ function message(error: unknown) {
   if (code === 'field_point_before_required') return 'Chụp ít nhất một ảnh hiện trạng để gửi ghi nhận.';
   if (code === 'field_point_stop_condition') return 'Cần xác nhận đủ điều kiện an toàn trước khi sửa nhanh.';
   if (code === 'field_point_capture_invalid') return 'Không lưu được ảnh chụp. Kiểm tra định dạng, dung lượng và giờ thiết bị.';
+  if (code === 'field_point_capture_pending') return 'Ảnh vừa chụp đang hoàn tất lưu trên máy. Thử gửi lại sau giây lát.';
   if (code === 'field_verification_pending') return 'Máy chủ đang xác minh ảnh. Thử lại sau khi xác minh xong.';
   if (code === 'field_policy_facts_missing') return 'Hồ sơ chính sách chưa đủ dữ liệu đo hoặc vị trí. Tải lại điểm rồi bổ sung đúng thông tin máy chủ yêu cầu.';
   if (code === 'field_point_photo_locked') return 'Bộ ảnh này đã khóa theo hồ sơ của điểm.';
@@ -352,6 +353,10 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
     },
   });
   const refreshLocal = local.refetch;
+  useEffect(() => {
+    const unsubscribe = subscribeFieldPointCaptures(() => { void refreshLocal(); });
+    return () => { unsubscribe(); };
+  }, [refreshLocal]);
   useEffect(() => subscribeOfflineJournal(owner, row => {
     if (row.projectId === scope.projectId) void refreshLocal();
   }, true), [owner, scope.projectId, refreshLocal]);
@@ -921,7 +926,9 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
         {local.map((photo, index) => <View key={photo.id} style={styles.photoItem}>
           <CrewFieldPointPhotoPreview owner={owner} capture={photo} />
           <Text style={styles.body}>{photoTitle[purpose]} {index + 1} · {
-            photo.verified ? 'Đã xác minh' : photo.upload ? 'Cần đối chiếu tải lên' : 'Đã lưu trên máy'}</Text>
+            photo.localState === 'LOCAL_SAVING' ? 'Đang hoàn tất lưu trên máy' :
+              photo.localState === 'LOCAL_FAILED' ? 'Lưu ảnh chưa hoàn tất' :
+                photo.verified ? 'Đã xác minh' : photo.upload ? 'Cần đối chiếu tải lên' : 'Đã lưu trên máy'}</Text>
           <Action title={excluded.includes(photo.id) ? `Dùng lại ảnh ${index + 1}` : `Bỏ chọn ảnh ${index + 1}`}
             busy={busy || (excluded.includes(photo.id) && count >= 5)} onPress={() => togglePhoto(photo.id)} />
         </View>)}

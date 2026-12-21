@@ -6,6 +6,7 @@ import { ActivityIndicator, AppState, StyleSheet, Text, View } from 'react-nativ
 import { CrewPressable as Pressable } from './CrewMotion';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
+import { syncStageFailure } from '../../utils/crew-normal-offline-presentation';
 import { offlineRepairDossierTaskId } from '../../api/crewNormalOfflineState';
 import { normalOfflineCloseoutConfirmed, syncNormalOfflineDossier, type NormalDossierSyncStage } from '../../api/crewNormalOffline';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -91,10 +92,17 @@ const recoveryTimeoutMs = 8_000;
 const recoveryRetryMs = [5_000,10_000,20_000,30_000];
 type ProgressStage = NormalDossierSyncStage | 'preparing';
 const syncStageText: Record<ProgressStage,string> = {
+  assignment:'Đang kiểm tra phân công với máy chủ…',
   preparing:'Đang chuẩn bị hồ sơ…', upload_recover:'Đang phục hồi lượt tải ảnh…', upload_urls:'Đang chuẩn bị tải ảnh…',
   upload_put:'Đang tải ảnh bằng chứng…', upload_complete:'Đang xác nhận ảnh đã tải…',
   upload_verify:'Đang chờ máy chủ xác minh ảnh…', batch_receipt:'Đang gửi gói đã ký…',
   reconcile:'Đang đối soát biên nhận…', closeout:'Đang hoàn tất hồ sơ sửa chữa…',
+};
+const syncStages: ProgressStage[] = ['assignment','preparing','upload_urls','upload_put','upload_complete','upload_verify','batch_receipt','reconcile','closeout'];
+const syncStageLabel: Record<ProgressStage,string> = {
+  assignment:'Phân công', preparing:'Chuẩn bị', upload_recover:'Phục hồi ảnh', upload_urls:'Chuẩn bị ảnh',
+  upload_put:'Tải ảnh', upload_complete:'Xác nhận ảnh', upload_verify:'Xác minh ảnh',
+  batch_receipt:'Gửi gói', reconcile:'Đối soát', closeout:'Hoàn tất',
 };
 type RecoveryStatus = 'checking' | 'ready' | RecoveryFailure;
 const recoveryMessage: Record<Exclude<RecoveryStatus,'ready'>,string> = {
@@ -244,6 +252,14 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
     });
     return ()=>{active=false;cleanups.forEach(stop=>stop());};
   },[focused,foreground,identity,recoveryPlan,recoveryRevision]);
+  // Network recovery is not guaranteed to emit an AppState event. Keep the
+  // authority preflight fresh while this screen is visible so a connection
+  // that returns after the bounded retry window can enable sending again.
+  useEffect(()=>{
+    if(!focused||!foreground||!recoveryPlan)return;
+    const timer=setInterval(()=>recheckRecovery(revision=>revision+1),15_000);
+    return ()=>clearInterval(timer);
+  },[focused,foreground,recoveryPlan]);
   const signedStatus=(r:OfflineJournalRecord):RecoveryStatus=>{
     const target=signedRecoveryTarget(r,identity);
     if(!target)return 'failed';
@@ -373,7 +389,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
       if(typeof __DEV__!=='undefined'&&__DEV__)console.warn('[CrewOfflinePanel:send] failed',{stage,reason:failure?.reason??'unclassified'});
       if(n===sequence.current&&sameQueueIdentity(identity)&&!rememberEvidenceFailure(record,error)){
         const e=error as {response?:{status?:number;data?:{code?:unknown}};code?:string;uploadStage?:string;message?:string};
-        setError({recordId:record.id,title:'Chưa hoàn tất gửi hồ sơ',summary:failure?.summary??fieldErrorMessage({
+        setError({recordId:record.id,title:'Chưa hoàn tất gửi hồ sơ',summary:failure?.summary??syncStageFailure(stage,error)??fieldErrorMessage({
           response:{status:e?.response?.status,data:{code:e?.response?.data?.code}},code:e?.code,uploadStage:e?.uploadStage,
           message:['field_assignment_changed','field_assignment_reassigned','normal_offline_source_changed',
             'repair_claim_source_changed','repair_claim_readback_invalid','repair_finish_required'].includes(e?.message??'')?e.message:undefined,
@@ -400,11 +416,14 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
     (sameQueueIdentity(record.identity, identity) || (sameOfflinePartition(record.identity, identity) && confirmedSnapshots.has(record.id)));
   const downloaded = preparation.filter(record => record.proof.kind === 'snapshot' && record.phase === 'RECONCILED');
   const taskCount = (snapshots: OfflineJournalRecord[]) => new Set(snapshots.map(record => JSON.stringify([record.projectId, (record.receipt as {taskId?: string})?.taskId ?? record.id]))).size;
-  const renderRecord = (r: OfflineJournalRecord, commonSnapshotNotice = false) => {
+  const renderRecord = (r: OfflineJournalRecord, commonSnapshotNotice = false, ordinal?: number) => {
     const signed = r.proof.kind==='signed-field-batch';
     const fieldSource = signed ? signedFieldTaskSource(r, identity) : undefined;
     const taskReference = signed ? crewOfflineTaskReference(r, preparation, identity) : undefined;
     const taskId = taskReference?.taskId ?? fieldSource?.taskId;
+    const localRepair = taskId && !fastTrackExpiryCheckpoint(r) && canSendSignedRecord(r) &&
+      offlineRepairDossierTaskId(r) === taskId && downloaded.some(row => row.projectId === r.projectId &&
+        (row.receipt as {taskId?:string})?.taskId === taskId && canOpenSnapshot(row));
     const metadata = taskPresentation[r.id];
     const dossier = expandedRecords.includes(r.id) ? crewSignedDossierPresentation(r,preparation,identity) : undefined;
     const canSend = canSendSignedRecord(r);
@@ -435,11 +454,14 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
         <Text style={styles.description}>Hồ sơ đã ký được giữ nguyên trên thiết bị.</Text>
       </View> : null}
     </> : null;
+    const genericSnapshot = r.proof.kind === 'snapshot' && !metadata?.taskCode && !snapshotCode(r);
+    const recordName = genericSnapshot ? `Bản tải ${ordinal ?? ''}`.trim() : metadata?.taskCode ? displayCode(metadata.taskCode,{peers:Object.values(taskPresentation).map(value=>value.taskCode)}) : recordHeading(r, preparation, identity);
     return <View key={r.id} style={styles.record}>
     <View style={styles.recordTitle}>
       <View style={styles.recordHeading}>
-        <Text style={styles.recordName}>{metadata?.taskCode ? displayCode(metadata.taskCode,{peers:Object.values(taskPresentation).map(value=>value.taskCode)}) : recordHeading(r, preparation, identity)}</Text>
-        {taskReference ? <Text style={styles.description}>{metadata?.taskKind ?? taskReference.label}</Text> : null}
+        <Text style={styles.recordName}>{recordName}</Text>
+        {taskReference ? <Text style={styles.description}>{metadata?.taskKind ?? taskReference.label}</Text> :
+          r.proof.kind === 'snapshot' ? <Text style={styles.description}>Bản dữ liệu nhiệm vụ đã lưu</Text> : null}
       </View>
       {!activeStage&&!checking&&!recordError?<View style={[styles.phaseBadge,confirmed&&styles.confirmedBadge]}>
         {confirmed?<MaterialIcons name="check-circle" size={16} color={colors.success} accessible={false}/>:null}
@@ -449,9 +471,16 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
             : expiry?'Kiểm tra khai báo muộn':closeoutPending(r)?'Chờ hoàn tất hồ sơ':closedDossiers.has(r.id)?'Đã nộp hồ sơ':phaseLabel(r)}</Text>
       </View>:null}
     </View>
-    {activeStage||checking?<View style={styles.progressRow}><ActivityIndicator color={colors.brandGold} accessibilityLabel="Đang xử lý hồ sơ"/>
-      <Text accessibilityLiveRegion="polite" style={styles.progressText}>{activeStage?syncStageText[activeStage]:recoveryMessage.checking}</Text></View>:null}
-    {recordError&&!activeStage?<CrewOfflineNotice tone="error" title={recordError.title} summary={recordError.summary}/>:null}
+    {activeStage||checking?<View style={styles.syncCard} accessibilityLiveRegion="polite">
+      <View style={styles.progressRow}><ActivityIndicator color={colors.brandGold} accessibilityLabel="Đang xử lý hồ sơ"/>
+        <View style={styles.progressCopy}><Text style={styles.syncTitle}>{activeStage?'Đang đồng bộ hồ sơ':'Đang kiểm tra kết nối'}</Text>
+          <Text style={styles.progressText}>{activeStage?syncStageText[activeStage]:recoveryMessage.checking}</Text></View></View>
+      {activeStage?<View style={styles.syncSteps}>{syncStages.map((step,index)=>{
+        const current=step===activeStage, done=syncStages.indexOf(activeStage)>index;
+        return <View key={step} style={styles.syncStep}><View style={[styles.syncDot,done&&styles.syncDotDone,current&&styles.syncDotCurrent]}>{done?<MaterialIcons name="check" size={12} color={colors.surface}/>:null}</View><Text style={[styles.syncStepLabel,current&&styles.syncStepCurrent]}>{syncStageLabel[step]}</Text></View>;
+      })}</View>:null}
+    </View>:null}
+    {recordError&&!activeStage?<CrewOfflineNotice collapsible tone="error" title={recordError.title} summary={recordError.summary}/>:null}
     {r.proof.kind === 'enrollment' ? <>
       {typeof (r.receipt as {registeredAt?: string})?.registeredAt === 'string' && Number.isFinite(Date.parse((r.receipt as {registeredAt: string}).registeredAt))
         ? <Text style={styles.description}>Đăng ký lúc {new Date((r.receipt as {registeredAt: string}).registeredAt).toLocaleString('vi-VN')}</Text> : null}
@@ -476,11 +505,21 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
     {r.terminalItems?.length?<Text style={styles.description}>{terminalMessage(r)}</Text>:null}
     {!activeStage&&!checking&&!recordError&&!r.terminalItems?.length&&r.phase === 'RECEIVED' && pendingEvidence(r) ? <Text style={styles.description}>{evidenceLabel(r) === 'Chờ tải ảnh'
       ? 'Máy chủ còn chờ ảnh của hồ sơ.' : 'Máy chủ đang kiểm tra ảnh đã tải.'}</Text> : null}
+    {!activeStage&&!checking&&!recordError&&!r.terminalItems?.length&&r.phase === 'RECEIVED'&&!pendingEvidence(r) ? <CrewOfflineNotice collapsible
+      title="Đã gửi, đang chờ xác nhận"
+      summary="Máy chủ đã nhận gói. FE vẫn giữ hồ sơ trên máy cho đến khi có biên nhận bền vững và đọc lại khớp theo từng thao tác."
+      tone="info" /> : null}
+    {!activeStage&&!checking&&!recordError&&!r.terminalItems?.length&&['UNKNOWN_OUTCOME','IN_FLIGHT'].includes(r.phase) ? <CrewOfflineNotice collapsible
+      title="Chưa rõ kết quả lần gửi"
+      summary="Kết nối bị ngắt trước khi nhận đủ biên nhận. Không tạo gói mới, hãy đối soát đúng lệnh đã lưu."
+      tone="info" /> : null}
     {r.proof.kind === 'handover-import' && r.phase !== 'RECONCILED' ? <Text style={styles.description}>Hồ sơ cũ được giữ trên thiết bị. Liên hệ người phụ trách để đối soát.</Text> : null}
     {!activeStage&&!checking&&!recordError&&closeoutPending(r)?<Text style={styles.description}>Máy chủ đã xác nhận các bước thi công. Tiếp tục đồng bộ ảnh và hồ sơ sửa chữa.</Text>:null}
     {!recordError&&status!=='ready'&&status!=='checking'?<Text accessibilityLiveRegion="polite" style={styles.progressText}>{recoveryMessage[status]}</Text>:null}
     {canSend?<Button appearance="warm" title={closeoutPending(r)?'Tiếp tục gửi hồ sơ':r.phase==='PREPARED'?'Gửi gói đã ký':r.phase==='RECEIVED'?(r.terminalItems?.length?'Tiếp tục tải ảnh còn chờ':'Tiếp tục tải ảnh và đồng bộ'):'Đối soát và gửi lại đúng gói'} variant="primary"
       disabled={busy||!signedReady} onPress={()=>void send(r)}/>:null}
+    {status==='checking'?<Button appearance="warm" title="Kiểm tra lại quyền gửi" variant="text"
+      disabled={busy} onPress={()=>recheckRecovery(revision=>revision+1)}/>:null}
     {expiry?<Button appearance="warm" title="Kiểm tra lại gói đã ký" variant="text"
       disabled={busy||!signedReady} onPress={()=>void send(r,true)}/>:null}
     {canReconcile&&(signed||sameQueueIdentity(r.identity,identity))?<Button appearance="warm" title="Đối soát kết quả" variant={canSend?'text':'secondary'}
@@ -488,7 +527,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
     {status!=='ready'&&status!=='checking'&&status!=='forbidden'&&!revoked(r)&&signedRecoveryTarget(r,identity)?
       <Button appearance="warm" title="Thử lại" variant="text" disabled={busy} onPress={()=>recheckRecovery(revision=>revision+1)}/>:null}
     {taskId ? <Button appearance="warm" title={expiry?'Mở khai báo muộn':'Mở chi tiết nhiệm vụ'} variant={expiry?'primary':'text'} disabled={busy} onPress={() => {
-      if (sameQueueIdentity(identity)) router.push({pathname:'/(crew)/wo-detail',params:{id:taskId,projectId:r.projectId,...(expiry?{lateClaim:'1'}:{})}});
+      if (sameQueueIdentity(identity)) router.push({pathname:'/(crew)/wo-detail',params:{id:taskId,projectId:r.projectId,...(expiry?{lateClaim:'1'}:localRepair?{offline:'1'}:{})}});
     }} /> : null}
     {details}
     </View>;
@@ -501,13 +540,13 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
       <MaterialIcons name="chevron-right" size={24} color={colors.secondary}/>
     </Pressable>;
   const notices = <>
-    {error&&!error.recordId ? <CrewOfflineNotice tone="error" title={error.title} summary={error.summary} /> : null}
+    {error&&!error.recordId ? <CrewOfflineNotice collapsible tone="error" title={error.title} summary={error.summary} /> : null}
     {progress && !error ? <Text accessibilityLiveRegion="polite" style={styles.description}>{progress}</Text> : null}
     {!loaded && busy ? <Text accessibilityLiveRegion="polite" style={styles.description}>Đang đọc hàng đợi…</Text> : null}
   </>;
   const nativeBlock = probe?.capability ? offlineNativeBlock(identity,probe.capability,true) : 'MODULE_UNAVAILABLE';
   const qaWrapped = probe?.capability?.securityProfile==='WRAPPED_SOFTWARE' && !nativeBlock && offlineQaWrappedSoftwareAllowed(identity);
-  const securityNotice = nativeBlock ? <CrewOfflineNotice
+  const securityNotice = nativeBlock ? <CrewOfflineNotice collapsible
     title="Ký ngoại tuyến chưa khả dụng"
     summary={nativeBlock==='KEY_LOST'
       ? 'Không tìm thấy khóa ngoại tuyến đã dùng trước đây. Hồ sơ trên máy vẫn được giữ.'
@@ -566,7 +605,7 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
         </Pressable>
         {expandedTasks.includes(key) ? <>
           {versions.some(r => r.phase === 'RECONCILED' && !canOpenSnapshot(r)) ? <Text style={styles.groupNotice}>Với các bản “Cần xác nhận lại”: mở nhiệm vụ gốc khi có mạng để xác nhận lại phiên hoặc cập nhật dữ liệu.</Text> : null}
-          {versions.map(r => renderRecord(r, true))}
+          {versions.map((r, index) => renderRecord(r, true, index + 1))}
         </> : null}
       </View>)}
     </>;
@@ -608,6 +647,16 @@ export function CrewOfflinePanel({identity, refreshSignal=0, section='all', reco
 const styles = StyleSheet.create({
   progressRow: {flexDirection:'row',alignItems:'center',gap:spacing.sm},
   progressText: {...typography.bodyMd,color:colors.secondary,flex:1},
+  progressCopy:{flex:1,gap:spacing.xs},
+  syncCard:{backgroundColor:colors.accentSubtle,borderRadius:radius.md,padding:spacing.sm,gap:spacing.sm},
+  syncTitle:{...typography.labelLg,color:colors.neutral},
+  syncSteps:{flexDirection:'row',flexWrap:'wrap',gap:spacing.xs,borderTopWidth:StyleSheet.hairlineWidth,borderTopColor:colors.accentBorder,paddingTop:spacing.sm},
+  syncStep:{flexDirection:'row',alignItems:'center',gap:4,paddingVertical:2},
+  syncDot:{width:16,height:16,borderRadius:radius.full,backgroundColor:colors.border,alignItems:'center',justifyContent:'center'},
+  syncDotDone:{backgroundColor:colors.success},
+  syncDotCurrent:{backgroundColor:colors.brandGold},
+  syncStepLabel:{...typography.caption,color:colors.secondary},
+  syncStepCurrent:{...typography.labelSm,color:colors.neutral},
   overview: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, padding: spacing.md, borderRadius: radius.lg, gap: spacing.md, marginBottom: spacing.lg },
   overline: { ...typography.labelSm, color: colors.primaryDark, letterSpacing: 1 },
   summaryTop: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.md },
@@ -639,7 +688,7 @@ const styles = StyleSheet.create({
   stateCell: { flexBasis:'26%', flexGrow:1, gap:spacing.xs, alignItems:'center' },
   value: { ...typography.titleLg, fontSize:28, lineHeight:36, fontVariant:['tabular-nums'], color: colors.primaryDark },
   label: { ...typography.caption, color: colors.secondary, textAlign:'center' },
-  record: { gap: spacing.sm, backgroundColor:colors.surfaceAlt, borderRadius:radius.lg, padding:spacing.md },
+  record: { gap: spacing.sm, backgroundColor:colors.surfaceWarm, borderWidth:1, borderColor:colors.divider, borderRadius:radius.md, padding:spacing.sm },
   recordTitle: { flexDirection:'row', flexWrap:'wrap', alignItems:'flex-start', justifyContent:'space-between', gap: spacing.sm },
   recordHeading: { flexGrow:1, flexShrink:1, gap:spacing.xs },
   phaseBadge: { flexDirection:'row', alignItems:'center', gap:spacing.xs, backgroundColor:colors.surface, borderWidth:1, borderColor:colors.border, borderRadius:radius.md, paddingHorizontal:spacing.sm, paddingVertical:spacing.xs, flexShrink:1, maxWidth:'100%' },

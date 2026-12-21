@@ -393,7 +393,7 @@ test('each retained draft opens its own exact read-only presentation; current wo
  assert.equal(s.nodes().find(n=>n.props.value===rows[0].taskCode).props.value,rows[0].taskCode);
  s.nodes().find(n=>n.props.accessibilityLabel==='Xem 2 bản lưu').props.onPress();s.render();
  for(let i=0;i<2;i++){s.press(`Xem bản lưu ${i+1}`);s.render();const preview=s.nodes().find(n=>n.type==='CrewDraftPreview');assert.equal(preview.props.row.id,rows[i].id);preview.props.onClose();s.render();}
- s.press('Mở hồ sơ');assert.equal(s.nav[0].pathname,'/(crew)/field-review');assert.equal(s.nav[0].params.id,'task');s.unmount();
+ s.press('Mở hồ sơ');assert.equal(s.nav[0].pathname,'/(crew)/wo-detail');assert.equal(JSON.stringify(s.nav[0].params),JSON.stringify({id:'task',projectId:'project',offline:'1'}));s.unmount();
 });
 function reader(db,current=()=>true){
  const file='src/components/crew/CrewDraftPreview.tsx',source=ts.createSourceFile(file,fs.readFileSync(file,'utf8'),ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);

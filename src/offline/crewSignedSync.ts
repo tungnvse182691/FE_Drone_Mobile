@@ -14,7 +14,7 @@ import { fastTrackP1Authority, hasFastTrackP1Snapshot, p1BatchParts } from '../a
 /** Explicit Sync action. Reload durable state; stale screen data never supplies
  * new bytes/key. After process death, inspect origins before exact replay.
  */
-export type SignedSyncStage=import('../api/crewFieldDraft').FieldUploadStage|'batch_receipt'|'reconcile';
+export type SignedSyncStage=import('../api/crewFieldDraft').FieldUploadStage|'assignment'|'batch_receipt'|'reconcile';
 export async function sendSignedFieldIntent(record:OfflineJournalRecord,authority:QueueIdentity=record.identity,onStage?:(stage:SignedSyncStage)=>void,recheckExpiry=false):Promise<OfflineJournalRecord> {
   if(authority!==record.identity&&!sameOfflinePartition(record.identity,authority))throw Error('offline_session_changed');
   crewReadGuard(authority);
@@ -48,8 +48,7 @@ export async function sendSignedFieldIntent(record:OfflineJournalRecord,authorit
     if(task.data.mode!=='CONDITIONAL_FT'||ctx?.mode!=='FAST_TRACK'||ctx.status!=='Assigned'||
       task.data.status!=='InProgress'||task.data.assignmentId!==admission.assignmentId)throw Error('field_assignment_changed');
     const binding={taskId:admission.taskId,assignmentId:admission.assignmentId,packageId:ctx.packageId,itemId:ctx.itemId,bindingId:ctx.bindingId};
-    onStage?.('batch_receipt');
-    const received=await dispatchOfflineIntent(original,authority,()=>assertSignedAssignments(original,authority),{originId:checkpoint.originId,binding});
+    const received=await dispatchSigned(original,authority,onStage,{originId:checkpoint.originId,binding});
     return continueReceivedBatch(received,authority,onStage);
   }
   if(current.phase==='RECEIVED')return continueReceivedBatch(current,authority,onStage);
@@ -59,8 +58,15 @@ export async function sendSignedFieldIntent(record:OfflineJournalRecord,authorit
   }
   if(!['PREPARED','UNKNOWN_OUTCOME'].includes(current.phase))throw Error('offline_batch_source_phase_invalid');
   const sending=current;
-  onStage?.('batch_receipt');const received=await dispatchOfflineIntent(sending,authority,()=>assertSignedAssignments(sending,authority));crewReadGuard(authority);
+  const received=await dispatchSigned(sending,authority,onStage);crewReadGuard(authority);
   return continueReceivedBatch(received,authority,onStage);
+}
+
+function dispatchSigned(record: OfflineJournalRecord, owner: QueueIdentity, onStage?: (stage: SignedSyncStage) => void,
+  replay?: Parameters<typeof dispatchOfflineIntent>[3]) {
+  onStage?.('assignment');
+  return dispatchOfflineIntent(record, owner, () => assertSignedAssignments(record, owner), replay,
+    () => onStage?.('batch_receipt'));
 }
 
 async function continueReceivedBatch(record:OfflineJournalRecord,authority:QueueIdentity=record.identity,onStage?:(stage:SignedSyncStage)=>void):Promise<OfflineJournalRecord> {
@@ -78,7 +84,7 @@ async function continueReceivedBatch(record:OfflineJournalRecord,authority:Queue
   if(reconciled.terminalItems?.length||items.some(i=>!i.durableAcknowledgment&&i.state!=='PENDING_DEPENDENCY'))return reconciled;
   // The original journal row still owns body/signature/key. Transport only changed
   // capture mapping and upload state, so dispatch exactly these persisted bytes.
-  onStage?.('batch_receipt');const received=await dispatchOfflineIntent(reconciled,authority,()=>assertSignedAssignments(reconciled,authority));crewReadGuard(authority);
+  const received=await dispatchSigned(reconciled,authority,onStage);crewReadGuard(authority);
   onStage?.('reconcile');return reconcileSignedBatch(received,authority);
 }
 
@@ -266,7 +272,7 @@ async function assertSignedAssignments(record:OfflineJournalRecord,authority:Que
   }
   for (const [taskId, assignmentId] of assignments) {
     crewReadGuard(authority);
-    const task = await getFieldInspectionTaskDetailReal(record.projectId,taskId);
+    const task = await getFieldInspectionTaskDetailReal(record.projectId,taskId,undefined,true);
     crewReadGuard(authority);
     validateCrewTaskDetail(task.data,task.etag,record.projectId,taskId,authority.actor);
     if(task.data.assignmentId!==assignmentId)throw Error('field_assignment_changed');

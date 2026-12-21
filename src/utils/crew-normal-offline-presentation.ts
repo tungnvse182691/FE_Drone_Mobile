@@ -9,10 +9,19 @@ export const normalOfflineSyncProgress: Record<NormalDossierSyncStage | 'prepari
   upload_put: 'Đang tải ảnh bằng chứng.',
   upload_complete: 'Đang xác nhận ảnh đã tải.',
   upload_verify: 'Đang chờ máy chủ xác minh ảnh.',
+  assignment: 'Đang kiểm tra phân công với máy chủ.',
   batch_receipt: 'Đang gửi gói đã ký.',
   reconcile: 'Đang đối soát biên nhận.',
   closeout: 'Đang hoàn tất nộp hồ sơ sửa chữa.',
 };
+
+export function syncStageFailure(stage: NormalDossierSyncStage | 'preparing', error: unknown) {
+  const e = error as { code?: string; response?: unknown };
+  if (e?.response || !['ERR_NETWORK','ETIMEDOUT','ECONNABORTED'].includes(e?.code ?? '')) return;
+  if (stage === 'assignment') return 'Chưa kết nối được để kiểm tra phân công. Lần này chưa gửi gói. Hồ sơ vẫn được lưu trên máy.';
+  if (stage === 'batch_receipt') return 'Chưa nhận được biên nhận của gói đã gửi. Hãy đối soát trước khi gửi lại.';
+  if (stage === 'reconcile') return 'Chưa đọc được kết quả từng thao tác. Hồ sơ vẫn được giữ để đối soát.';
+}
 
 /** Presentation only. Existing workflow handlers validate authority and evidence. */
 export function normalOfflinePresentation(input: {

@@ -53,7 +53,9 @@ export function signedPointCaptures(photos: PointCapture[], excluded: ReadonlySe
     const selected = photos.filter(p => p.purpose === purpose && !excluded.has(p.id));
     if (selected.length < min || selected.length > 5) throw Error(min === 1 ? 'field_point_before_required' : 'field_point_evidence_incomplete');
     for (const photo of selected) {
-      if (photo.upload || photo.verified || (photo.mediaType !== 'image/jpeg' && photo.mediaType !== 'image/png'))
+      if (photo.localState === 'LOCAL_SAVING') throw Error('field_point_capture_pending');
+      if (photo.localState === 'LOCAL_FAILED' || !photo.checksum || photo.upload || photo.verified ||
+          (photo.mediaType !== 'image/jpeg' && photo.mediaType !== 'image/png'))
         throw Error('offline_point_media_mismatch');
       captures.push({ captureOriginId: photo.id, purpose, checksumSha256: photo.checksum, mediaType: photo.mediaType,
         sizeBytes: photo.size, capturedAt: photo.capturedAt, ...(photo.coordinates ? { facts: photo.coordinates } : {}) });
