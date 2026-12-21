@@ -40,6 +40,8 @@ export const radius = {
 // aliases above remain stable until their own UI checkpoint is authorized.
 export const warmColors = {
   ...colors,
+  completedSurface: '#E2F4EB', completedText: '#176343',
+  inProgressSurface: '#E3F4F2', inProgressText: '#126262',
   background: '#FEFAF7', shell: '#FEF5EF', surfaceWarm: '#FEFDFC',
   surfaceHover: '#FFF3E9', accentSoft: '#FEE9D5', accentSubtle: '#FFF2E7',
   accent: '#F47C20', primary: '#C44D0A', primaryDark: '#A83E08',
