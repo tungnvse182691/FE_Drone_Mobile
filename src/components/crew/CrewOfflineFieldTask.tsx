@@ -79,6 +79,8 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
   const [record,setRecord]=useState<OfflineJournalRecord|null>(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
   const [normalSyncStage,setNormalSyncStage]=useState<NormalDossierSyncStage|'preparing'|null>(null);
   const [normalSyncIssue,setNormalSyncIssue]=useState('');
+  const [normalSyncRetry,setNormalSyncRetry]=useState(0);
+  const [normalRetryExhausted,setNormalRetryExhausted]=useState(false);
   const live=useRef(true),running=useRef(false);
   useFocusEffect(useCallback(()=>{
     let active=true;
@@ -318,18 +320,27 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
     if(running.current||!sameQueueIdentity(identity))return;
     running.current=true;setBusy(true);setNotice('');
     setNormalSyncIssue('');
+    setNormalSyncRetry(0);
+    setNormalRetryExhausted(false);
     const syncFeedback=action==='sync'&&repair?.mode==='Normal';
     let lastStage: NormalDossierSyncStage | 'preparing' = 'preparing';
+    let lastRetry=0;
     setNormalSyncStage(syncFeedback?'preparing':null);
     try {
       if(action==='sync') {
-        const result=await syncNormalOfflineDossier(identity,projectId,taskId,undefined,syncFeedback?stage=>{
+        const result=await syncNormalOfflineDossier(identity,projectId,taskId,undefined,syncFeedback?(stage,retry)=>{
           lastStage=stage;
+          if(retry!=null)lastRetry=retry;
+          if(live.current&&sameQueueIdentity(identity)&&retry!=null)setNormalSyncRetry(retry);
           if(live.current&&sameQueueIdentity(identity))setNormalSyncStage(stage);
         }:undefined);
         if(live.current&&sameQueueIdentity(identity)){
           setRecord(result.record);setNormalSubmitted(result.submitted);
-          if(syncFeedback&&!result.submitted)setNormalSyncIssue('Hồ sơ vẫn được giữ. Mở Đồng bộ để kiểm tra biên nhận và bước cần tiếp tục.');
+          if(syncFeedback&&!result.submitted){
+            const exhausted=lastRetry>=10;
+            setNormalRetryExhausted(exhausted);
+            setNormalSyncIssue(exhausted?'Đã thử lại 10 lần nhưng chưa hoàn tất. Bấm Gửi lại hồ sơ khi kết nối ổn định.':'Hồ sơ vẫn được giữ. Mở Đồng bộ để kiểm tra biên nhận và bước cần tiếp tục.');
+          }
           if(!syncFeedback)setNotice(result.submitted?'Máy chủ đã nhận hồ sơ sửa chữa. Theo dõi kết quả đánh giá từ quản lý.':'Hồ sơ chưa đồng bộ đầy đủ. Dữ liệu và lệnh gốc được giữ; kiểm tra biên nhận tại Đồng bộ rồi tiếp tục khi có mạng.');
         }
       } else if(action==='seal') {
@@ -520,7 +531,7 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
           {!assessmentSynced?<Text style={styles.caption}>Cần đồng bộ đánh giá và tải bản mới để máy chủ xác nhận đủ điều kiện trước khi bắt đầu.</Text>:null}
           <Button appearance="warm" title="Mở quy trình khi có mạng" variant={!executionReady&&(assessmentSynced||repair.currentExecutionStartId!=null)?'primary':'secondary'} disabled={busy} onPress={()=>router.push({pathname:'/(crew)/progress',params:{id:taskId,projectId}})}/>
         </View>:null}
-        {!normalContinuity&&repair.currentExecutionFinishId!=null?<CrewOfflineNotice title="Đã ghi nhận kết thúc thi công" summary="Đây chưa phải nghiệm thu. Hồ sơ ảnh sau sửa và số đo thuộc bước nộp riêng khi có nguồn hợp lệ." />:null}
+        {!normalContinuity&&repair.currentExecutionFinishId!=null?<CrewOfflineNotice title="Đã ghi nhận kết thúc thi công" summary="Kết thúc thi công không phải nghiệm thu. Hồ sơ ảnh sau sửa và số đo thuộc bước nộp riêng khi có nguồn hợp lệ." />:null}
         <View style={styles.finalActions}>
         {repair.currentExecutionStartId==null&&(!normalContinuity||normalView.action==='start')&&
           (!fastTrackContinuity||fastTrackView.action==='start')?<CrewChainageNotice comparison={pmComparison}/>:null}
@@ -554,11 +565,11 @@ function CrewOfflineFieldTaskSession({identity,projectId,taskId}:{identity:Queue
              </View>;
            })}</View>
            {normalShowSyncNotice?<CrewOfflineNotice
-             title={normalSyncProgress?'Đang đồng bộ hồ sơ':!normalSubmitted&&normalSyncIssue?'Chưa đồng bộ xong':normalView.status}
+             title={normalSyncProgress?(normalSyncRetry>0?`Đang thử lại lần ${normalSyncRetry}/10`:'Đang đồng bộ hồ sơ'):!normalSubmitted&&normalSyncIssue?(normalRetryExhausted?'Gửi lại hồ sơ':'Chưa đồng bộ xong'):normalView.status}
              summary={normalSyncProgress||(!normalSubmitted&&normalSyncIssue)||normalView.summary}
              tone={normalSubmitted?'success':!normalSyncProgress&&(normalSyncIssue||record?.phase==='REJECTED')?'error':'info'}
            />:<Text style={styles.body}>{normalView.summary}</Text>}
-           {normalView.action?<Button appearance="warm" variant="primary" title={normalSyncProgress?'Đồng bộ hồ sơ':normalView.title} loading={busy} disabled={busy||reading} onPress={()=>{
+           {normalView.action?<Button appearance="warm" variant="primary" title={normalSyncProgress?'Đồng bộ hồ sơ':!normalSubmitted&&normalRetryExhausted?'Gửi lại hồ sơ':normalView.title} loading={busy} disabled={busy||reading} onPress={()=>{
             const action=normalView.action;
             if(action==='before'||action==='after')router.push({pathname:'/(crew)/field-review',params:{id:taskId,projectId,signed:'1',local:'1'}});
             else if(action)void normalAction(action);

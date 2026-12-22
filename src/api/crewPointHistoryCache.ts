@@ -39,6 +39,7 @@ function validate(detail: Detail, owner: QueueIdentity, scope: FieldPointScope, 
   authority: OfflinePointAuthority | OfflinePolicyPointAuthority, id: string) {
   const { source, point, entries } = detail;
   validateFieldPoint(point, owner, scope, id);
+  requireCache(matchingPointPin(authority, point, task));
   const assignedPolicy = authority.schemaVersion === 4 && point.subjectKind === 'ASSIGNED_DEFECT';
   if (assignedPolicy) {
     requireCache(source === null && point.sourceVersion === null && point.sourceState === null);
@@ -59,11 +60,11 @@ function validate(detail: Detail, owner: QueueIdentity, scope: FieldPointScope, 
 function projectDetail({ point, source, entries }: Detail): Detail {
   const { id, projectId, parentTaskId, assignmentId, crewId, state, sourceState, version, sourceVersion, flowVersion,
     subjectKind, subjectVersion, assignmentMode, policySetId, policySetRevisionId, evaluation, measurement, normalReferral,
-    latestAssessmentId, latestSubmissionId, startedAt, finishedAt, windowExpiresAt, executionTimeBasis } = point;
+    startOriginId, finishOriginId, latestAssessmentId, latestSubmissionId, startedAt, finishedAt, windowExpiresAt, executionTimeBasis } = point;
   const claimedStartedAt = (point as {claimedStartedAt?: string}).claimedStartedAt;
   const cachedPoint = { id, projectId, parentTaskId, assignmentId, crewId, state, sourceState, version, sourceVersion,
     flowVersion, subjectKind, subjectVersion, assignmentMode, policySetId, policySetRevisionId, evaluation, measurement, normalReferral,
-    latestAssessmentId, latestSubmissionId, startedAt, finishedAt, windowExpiresAt, executionTimeBasis, claimedStartedAt };
+    startOriginId, finishOriginId, latestAssessmentId, latestSubmissionId, startedAt, finishedAt, windowExpiresAt, executionTimeBasis, claimedStartedAt };
   const payload = (value: Record<string, unknown>) => Object.fromEntries(Object.entries(value).filter(([key, v]) =>
     ['reason','dependencyId','decision','submissionId','description','defectTypeCode','observedAt','severity'].includes(key) &&
     (typeof v === 'string' || typeof v === 'number')));

@@ -12,6 +12,44 @@ import { getFieldInspectionTaskDetailReal, validateCrewTaskDetail } from './crew
 export { validateFieldPoint, listFieldPointGrants, listFieldPoints, readFieldPoint, readFieldPointHistory } from './crewFieldRepairPoints';
 export type { FieldPoint, FieldPointScope, FieldPointPhoto, FieldPointPhotoPurpose } from './crewFieldRepairPoints';
 
+export function canRecordAssignedPoint(mode: string | null, points: readonly {
+  subjectKind?: string | null; subjectVersion?: { kind: string } | null;
+}[]) {
+  return mode !== 'NORMAL' && points.every(p => (p.subjectKind ?? p.subjectVersion?.kind) === 'DISCOVERED_SOURCE');
+}
+
+type AssessmentEvidence = Pick<FieldPointEntry, 'id' | 'reasonCodes'>;
+
+export function needsPolicyMeasurement(point: FieldPoint, assessment: AssessmentEvidence) {
+  // READY can carry reasons against repair while the measurements are ready for PM.
+  return point.evaluation?.measurementReadiness === 'NEEDS_SUPPLEMENT' ||
+    (point.evaluation?.measurementReadiness !== 'READY' && assessment.reasonCodes.length > 0);
+}
+
+function eligibleOnlinePoint(point: FieldPoint) {
+  // Coverage is offline-only. Only an acknowledged START permits execution.
+  return point.flowVersion === 3 && point.state === 'ASSESSED' && point.assignmentMode === 'POLICY_CONDITIONAL_REPAIR' &&
+    !point.startedAt && !point.startOriginId && point.executionTimeBasis === 'NOT_STARTED' &&
+    isCrewResourceId(point.latestAssessmentId) &&
+    point.evaluation?.measurementReadiness === 'READY' && point.evaluation.fastTrackDisposition === 'ELIGIBLE' &&
+    point.evaluation.executionAdmission === 'NOT_GRANTED_UNTIL_START' &&
+    (point.evaluation.reasonCodes ?? []).every(code => code === 'FIELD_COVERAGE_UNVERIFIED');
+}
+
+export function canRequestOnlineStart(point: FieldPoint, assessment: AssessmentEvidence) {
+  return eligibleOnlinePoint(point) && point.latestAssessmentId === assessment.id &&
+    assessment.reasonCodes.every(code => code === 'FIELD_COVERAGE_UNVERIFIED');
+}
+
+export function canReferPoint(point: FieldPoint) {
+  return point.flowVersion === 3 && ['ASSESSED', 'NORMAL_REFERRED'].includes(point.state) &&
+    !point.startOriginId && !point.startedAt && point.executionTimeBasis === 'NOT_STARTED' &&
+    isCrewResourceId(point.latestAssessmentId) && !!point.subjectVersion &&
+    point.normalReferral?.assessmentId !== point.latestAssessmentId &&
+    point.evaluation?.measurementReadiness === 'READY' &&
+    ['NORMAL_CANDIDATE', 'ELIGIBLE'].includes(point.evaluation.fastTrackDisposition ?? '');
+}
+
 export function pointParentAllowed(task: FieldTaskViewFact, owner: QueueIdentity, scope: FieldPointScope) {
   return [scope.projectId, scope.taskId, owner.actor].every(isCrewResourceId) &&
     owner.role === 'REPAIR_CREW' && task.assignedToUserId === owner.actor && task.id === scope.taskId &&
@@ -209,8 +247,15 @@ async function reconcile(owner: QueueIdentity, scope: FieldPointScope, command: 
   }
   const kind = actionKind[command.action as keyof typeof actionKind];
   const history = await readFieldPointHistory(owner, scope, command.pointId);
-  return history.entries.some(entry => entry.originId === command.body.originId && entry.actorId === owner.actor &&
-    entry.kind === kind && sameIntent(entry.payload, command.body));
+  return history.entries.some(entry => {
+    if (entry.originId !== command.body.originId || entry.actorId !== owner.actor || entry.kind !== kind) return false;
+    // PolicyAssessmentStored projects the input as facts + photos. The origin belongs to the entry.
+    if (scope.flowVersion === 3 && command.action === 'assessments') {
+      return command.body.source == null && !!command.body.policyFacts && Array.isArray(command.body.photos) &&
+        sameIntent(entry.payload.facts, command.body.policyFacts) && sameIntent(entry.payload.photos, command.body.photos);
+    }
+    return sameIntent(entry.payload, command.body);
+  });
 }
 
 async function pendingCommand(owner: QueueIdentity, scope: FieldPointScope, slot: string, tx?: ReturnType<typeof openDatabase>) {
@@ -242,11 +287,18 @@ async function authorizeCommand(owner: QueueIdentity, scope: FieldPointScope, co
     if (task.mode === 'MEASURE_ONLY' && command.body.grantId != null) throw Error('field_point_parent_locked');
     return;
   }
+  if (task.mode === 'MEASURE_ONLY' && scope.flowVersion !== 3) throw Error('field_point_parent_locked');
   if (command.action === 'normal-referrals') {
     const subject = command.body.subjectVersion as { kind?: unknown; id?: unknown; version?: unknown } | undefined;
     // R2 referral is a policy-point operation. NORMAL parents are valid when
     // the server created the point under the current policy authority.
     if (scope.flowVersion !== 3) throw Error('field_point_parent_locked');
+    const current = await readFieldPointHistory(owner, scope, command.pointId);
+    checkFieldPointSession(owner);
+    const p = current.point;
+    if (!canReferPoint(p) || command.ifMatch !== `"${p.version}"` || command.body.assessmentId !== p.latestAssessmentId ||
+        subject?.id !== p.subjectVersion?.id || subject?.kind !== p.subjectVersion?.kind ||
+        subject?.version !== p.subjectVersion?.version) throw Error('field_point_parent_locked');
     if (!isCrewResourceId(command.body.assessmentId) || !subject || typeof subject.kind !== 'string' ||
         !isCrewResourceId(subject.id) || typeof subject.version !== 'string' || !subject.version.trim())
       throw Error('field_point_lineage_invalid');
@@ -267,12 +319,11 @@ async function authorizeCommand(owner: QueueIdentity, scope: FieldPointScope, co
   // the server admitted for repair.
   if (task.mode === 'MEASURE_ONLY' && !policyFlow && command.action === 'starts')
     throw Error('field_point_parent_locked');
-  if (!assessment || assessment.reasonCodes.length || assessment.id !== command.body.dependencyId ||
+  if (!assessment || (!policyFlow && assessment.reasonCodes.length) || assessment.id !== command.body.dependencyId ||
       point.state !== 'ASSESSED' || (!policyFlow && !fieldPointSourcePublished(point)) || command.ifMatch !== `"${point.version}"` ||
       point.executionTimeBasis !== 'NOT_STARTED') throw Error('field_point_parent_locked');
   if (policyFlow) {
-    if (point.evaluation?.measurementReadiness !== 'READY' || point.evaluation?.fastTrackDisposition !== 'ELIGIBLE' ||
-        point.evaluation?.reasonCodes?.length || point.evaluation?.executionAdmission !== 'NOT_GRANTED_UNTIL_START')
+    if (!canRequestOnlineStart(point, assessment))
       throw Error('field_point_parent_locked');
     return;
   }
@@ -389,12 +440,13 @@ async function execute(owner: QueueIdentity, scope: FieldPointScope, slot: strin
 }
 
 export function recordFieldPoint(owner: QueueIdentity, scope: FieldPointScope, parentEtag: string) {
+  if (scope.flowVersion === 3 && !scope.subjectKind) throw Error('field_point_lineage_invalid');
   if (!/^"[A-Za-z0-9+/]{11}="$/.test(parentEtag)) throw Error('field_point_lineage_invalid');
   return execute(owner, scope, 'record', () => {
     const pointId = uuidv4();
     return { action: 'record', pointId, key: uuidv4(), ifMatch: parentEtag,
       body: { clientObservationId: pointId, assignmentId: scope.assignmentId,
-        ...(scope.flowVersion === 3 ? { flowVersion: 3, subjectKind: scope.subjectKind ?? 'ASSIGNED_DEFECT' } : {}) } };
+        ...(scope.flowVersion === 3 ? { flowVersion: 3, subjectKind: scope.subjectKind } : {}) } };
   });
 }
 
@@ -410,18 +462,18 @@ export function sendFieldPointAction(owner: QueueIdentity, scope: FieldPointScop
     assessments: ['RECORDED', 'ASSESSED', 'NORMAL_REFERRED'].includes(point.state) &&
       (point.state !== 'NORMAL_REFERRED' || ['SUPPLEMENT_REQUIRED', 'REJECTED'].includes(point.normalReferral?.state ?? '')),
     starts: point.state === 'ASSESSED' && (policyFlow || fieldPointSourcePublished(point)) && isCrewResourceId(point.latestAssessmentId) &&
-      (policyFlow ? point.evaluation?.measurementReadiness === 'READY' && point.evaluation?.fastTrackDisposition === 'ELIGIBLE' &&
-        !point.evaluation?.reasonCodes?.length && point.evaluation?.executionAdmission === 'NOT_GRANTED_UNTIL_START' : true),
+      (!policyFlow || eligibleOnlinePoint(point)),
     finishes: point.state === 'IN_PROGRESS',
     submissions: ['FINISHED', 'SUPPLEMENT_REQUIRED'].includes(point.state),
     incidents: ['IN_PROGRESS', 'FINISHED', 'PENDING_REVIEW', 'SUPPLEMENT_REQUIRED'].includes(point.state),
-    'normal-referrals': point.state === 'ASSESSED' && isCrewResourceId(point.latestAssessmentId) &&
-      (!point.normalReferral || ['SUPPLEMENT_REQUIRED', 'REJECTED'].includes(point.normalReferral.state ?? '')),
+    'normal-referrals': canReferPoint(point),
     reviews: ['PENDING_REVIEW', 'SUPPLEMENT_REQUIRED'].includes(point.state),
     'final-confirmation': point.state === 'PENDING_REVIEW',
     'stop-orders': ['IN_PROGRESS', 'FINISHED', 'PENDING_REVIEW', 'SUPPLEMENT_REQUIRED', 'INCIDENT_REVIEW'].includes(point.state),
     dispositions: point.state === 'INCIDENT_REVIEW',
   };
+  if (scope.flowVersion === 3 && point.assignmentMode !== 'POLICY_CONDITIONAL_REPAIR' &&
+      ['starts', 'finishes', 'submissions', 'incidents'].includes(action)) throw Error('field_point_parent_locked');
   if (!allowed[action]) throw Error('field_point_parent_locked');
   const version = action === 'source-submissions' ? point.sourceVersion : point.version;
   return execute(owner, scope, point.id, () => {

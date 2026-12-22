@@ -34,7 +34,7 @@ export interface OfflinePolicyPointAuthority extends Omit<OfflinePointAuthority,
   policySetRevisionId: string | null;
   policySet?: unknown;
   policies?: unknown[];
-  grants: [];
+  measurementScope?: unknown;
   executionPermission: 'REQUIRES_PINNED_POLICY_AND_ORIGINAL_WINDOW';
   parentStartOriginId: string | null;
   originalWindowStartedAt: string | null;
@@ -49,7 +49,7 @@ export function validatePolicyPointSnapshot(v: SourceSnapshot, identity: QueueId
   const auth = source?.fieldPolicyPointAuthority as OfflinePolicyPointAuthority;
   const instant = (x: unknown) => typeof x === 'string' && Number.isFinite(Date.parse(x));
   if (identity.role !== 'REPAIR_CREW' || ![projectId, v.taskId, v.deviceRegistrationId, identity.actor].every(isCrewResourceId) ||
-      source?.fastTrackOfflineAuthority != null || source?.id !== v.taskId || source.projectId !== projectId ||
+      source?.fieldPointAuthority != null || source?.fastTrackOfflineAuthority != null || source?.id !== v.taskId || source.projectId !== projectId ||
       source.assignmentId !== v.assignmentId || source.originalActorId !== identity.actor ||
       !['InProgress', 'SupplementRequired'].includes(String(source.status)) || auth?.schemaVersion !== 4 ||
       auth.snapshotId !== v.id || auth.projectId !== projectId || auth.taskId !== v.taskId || auth.assignmentId !== v.assignmentId ||
@@ -64,7 +64,7 @@ export function validatePolicyPointSnapshot(v: SourceSnapshot, identity: QueueId
       (auth.windowExpiresAt != null && auth.originalWindowStartedAt != null && Date.parse(auth.windowExpiresAt) <= Date.parse(auth.originalWindowStartedAt)) ||
       !Array.isArray(auth.points) || auth.points.length > 1000 ||
       auth.points.some(p => !isCrewResourceId(p?.id) || !isRepairItemVersion(p.version) || typeof p.state !== 'string' ||
-        !p.state.trim() || !p.subjectVersion || typeof p.subjectVersion.kind !== 'string' ||
+        !p.state.trim() || !p.subjectVersion || !['ASSIGNED_DEFECT', 'DISCOVERED_SOURCE'].includes(p.subjectVersion.kind) ||
         !isCrewResourceId(p.subjectVersion.id) || !isRepairItemVersion(p.subjectVersion.version) ||
         (p.startOriginId != null && !isCrewResourceId(p.startOriginId)) ||
         (p.finishOriginId != null && !isCrewResourceId(p.finishOriginId))) ||
@@ -81,7 +81,7 @@ export function validatePointSnapshot(v: SourceSnapshot, identity: QueueIdentity
   const auth = source?.fieldPointAuthority as OfflinePointAuthority;
   const instant = (x: unknown) => typeof x === 'string' && Number.isFinite(Date.parse(x));
   if (identity.role !== 'REPAIR_CREW' || ![projectId, v.taskId, v.deviceRegistrationId, identity.actor].every(isCrewResourceId) ||
-      source?.fastTrackOfflineAuthority != null || source?.id !== v.taskId || source.projectId !== projectId ||
+      source?.fieldPolicyPointAuthority != null || source?.fastTrackOfflineAuthority != null || source?.id !== v.taskId || source.projectId !== projectId ||
       source.assignmentId !== v.assignmentId || source.originalActorId !== identity.actor ||
       !['InProgress', 'SupplementRequired'].includes(String(source.status)) ||
       auth?.schemaVersion !== 3 || auth.snapshotId !== v.id || auth.projectId !== projectId ||

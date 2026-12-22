@@ -4,7 +4,7 @@ import { isCrewResourceId, isRepairItemVersion } from './crewApi';
 import { crewReadGuard } from './crewSafetyWorkflow';
 import type { QueueIdentity } from '../offline/upload-queue';
 
-// OfflineFieldPointProtocol at 9213841e. Transport bytes only. No execution, signing or queue transition here.
+// OfflineFieldPointProtocol V3 and OfflineFieldPolicyPointProtocol V4 at d29b4370. Transport bytes only. No execution, signing or queue transition here.
 const kinds = {
   record: 'POINT_RECORD', source: 'POINT_SOURCE', assess: 'POINT_ASSESSMENT', start: 'POINT_START',
   finish: 'POINT_FINISH', submit: 'POINT_SUBMISSION', incident: 'POINT_INCIDENT', 'normal-referral': 'POINT_NORMAL_REFERRAL',
@@ -134,11 +134,20 @@ export async function buildPointManifest(source: PointBatchSource, intents: Poin
     const { body, action } = intent;
     requirePoint(pointId === target && !origins.has(origin));
     origins.add(origin);
-    if (action === 'record') requirePoint(!i && body.assignmentId === assignmentId);
+    if (action === 'record') {
+      requirePoint(!i && body.assignmentId === assignmentId);
+      requirePoint(policy ? body.flowVersion === 3 : body.flowVersion == null && body.subjectKind == null);
+      if (authority.schemaVersion === 4 && body.subjectKind === 'ASSIGNED_DEFECT')
+        requirePoint(!authority.points.some(p => p.subjectVersion.kind === 'ASSIGNED_DEFECT'));
+    }
+    if (action === 'assess') requirePoint(policy ? body.policyFacts != null && body.source == null : body.policyFacts == null);
+    if (action === 'normal-referral') requirePoint(policy);
+    if (authority.schemaVersion === 4 && authority.assignmentMode === 'MEASURE_ONLY')
+      requirePoint(['record', 'source', 'assess', 'normal-referral'].includes(action));
     if (action === 'assess' || action === 'source') {
       const facts = action === 'source' ? body : body.policyFacts != null ? object(body.policyFacts) : object(body.source);
       const grantId = facts.grantId;
-      const grant = policy ? undefined : authority.grants.find(p => p.grant.id === grantId);
+      const grant = authority.schemaVersion === 4 ? undefined : authority.grants.find(p => p.grant.id === grantId);
       requirePoint(policy ? grantId == null : grantId == null || !!grant);
       if (action === 'assess') {
         assessment = origin;
@@ -181,7 +190,7 @@ export async function buildPointManifest(source: PointBatchSource, intents: Poin
   });
   const descriptors = [], operations: string[] = [];
   for (const { point, origin: originId, kind, dependencies } of chain) {
-    const corePayloadHash = await sha(json({ schemaVersion: policy ? 4 : 3, taskId, assignmentId, originalActorId }).slice(0, -1) + ',"point":' + point + '}');
+    const corePayloadHash = await sha(json({ ...(policy ? { schemaVersion: 4 } : {}), taskId, assignmentId, originalActorId }).slice(0, -1) + ',"point":' + point + '}');
     requirePoint(digest(corePayloadHash));
     const envelope = json({ schemaVersion: policy ? 4 : 3, originId, effectId: originId, kind, originalActorId, sourceDeviceId, snapshotId,
       taskId, assignmentId, taskVersion, corePayloadHash, dependencies, claimedFinishedAt: null, fieldStart: null,

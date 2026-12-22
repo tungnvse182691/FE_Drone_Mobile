@@ -114,7 +114,7 @@ export async function normalOfflineCloseoutConfirmed(identity: QueueIdentity, re
 }
 
 export type NormalDossierSyncStage = SignedSyncStage | 'closeout';
-type ProgressListener = (stage: NormalDossierSyncStage) => void;
+type ProgressListener = (stage: NormalDossierSyncStage, retry?: number) => void;
 type CloseoutFlight = {
   owner: QueueIdentity;
   recheckExpiry: boolean;
@@ -122,6 +122,7 @@ type CloseoutFlight = {
   result: ReturnType<typeof runCloseout>;
   listeners: Set<ProgressListener>;
   stage?: NormalDossierSyncStage;
+  retry?: number;
 };
 const closeoutLocks = new Map<string,CloseoutFlight>();
 
@@ -145,7 +146,7 @@ async function resolveCloseoutSource(identity: QueueIdentity, projectId: string,
 
 /** Both manual entry points resume the same batch and immutable closeout commands. */
 export async function syncNormalOfflineDossier(identity: QueueIdentity, projectId: string, taskId: string,
-  selected?: OfflineJournalRecord, onStage?: (stage: NormalDossierSyncStage) => void, recheckExpiry = false) {
+  selected?: OfflineJournalRecord, onStage?: ProgressListener, recheckExpiry = false) {
   crewReadGuard(identity);
   const context = currentFieldContext(projectId, taskId);
   if (!context || context.scope !== identity.scope || context.actor !== identity.actor || context.environment !== identity.environment)
@@ -160,7 +161,7 @@ export async function syncNormalOfflineDossier(identity: QueueIdentity, projectI
     assertSelected(record,selected);
     if (onStage) {
       active.listeners.add(onStage);
-      if (active.stage) onStage(active.stage);
+      if (active.stage) onStage(active.stage,active.retry);
     }
     const result = await active.result;crewReadGuard(identity);
     return result;
@@ -168,12 +169,64 @@ export async function syncNormalOfflineDossier(identity: QueueIdentity, projectI
   const source = resolveCloseoutSource(identity,projectId,taskId,selected);
   const listeners = new Set<ProgressListener>(onStage ? [onStage] : []);
   const flight: CloseoutFlight = {owner:identity,recheckExpiry,source,listeners,
-    result:source.then(({record,rows}) => runCloseout(identity,projectId,taskId,context,record,rows,stage => {
-      flight.stage = stage;
-      for (const listener of listeners) listener(stage);
-    },recheckExpiry))};
+    result:source.then(async initial => {
+      const original = initial.record;
+      const normal = !recheckExpiry && !original.proof.fastTrackP1 && !original.proof.fastTrackDossier;
+      let current = initial;
+      const report = (stage: NormalDossierSyncStage, retry?: number) => {
+        flight.stage = stage;
+        flight.retry = retry;
+        for (const listener of listeners) listener(stage,retry);
+      };
+      for (let attempt=0;;attempt++) {
+        try {
+          const result = await runCloseout(identity,projectId,taskId,context,current.record,current.rows,
+            stage => report(stage,attempt),recheckExpiry);
+          if (!normal || result.submitted || attempt >= 10 || !waitingForReceipt(result.record)) return result;
+        } catch (error) {
+          // Reconciliation is read-only after the original POST. These errors
+          // are safe to retry because they do not create a second packet.
+          if (!normal || attempt >= 10 || !temporarySyncFailure(error, current.record)) throw error;
+        }
+        crewReadGuard(identity);
+        report(flight.stage ?? 'assignment',attempt+1);
+        await new Promise<void>(resolve => {
+          if (typeof setTimeout === 'function') setTimeout(resolve,Math.min(1000 * 2 ** attempt,8000));
+          else resolve();
+        });
+        crewReadGuard(identity);
+        // Pin the original command even if the user switches screens during backoff.
+        current = await resolveCloseoutSource(identity,projectId,taskId,original);
+        if (current.record.phase==='REJECTED' || current.record.terminalItems?.length)
+          return {record:current.record,submitted:false};
+      }
+    })};
   closeoutLocks.set(lock,flight);
   try { return await flight.result; } finally { closeoutLocks.delete(lock); }
+}
+
+function temporarySyncFailure(error: unknown, record?: OfflineJournalRecord) {
+  const e = error as {message?:string; code?:string; response?:{status?:number;headers?:Record<string,unknown>;data?:{retryable?:boolean}}};
+  if (e?.response) {
+    return e.response.data?.retryable!==false && !e.response.headers?.['retry-after'] &&
+      [408,500,502,503,504].includes(e.response.status ?? 0);
+  }
+  if (['ERR_NETWORK','ETIMEDOUT','ECONNABORTED','ECONNRESET'].includes(e?.code ?? '')) return true;
+  if (record?.phase==='RECEIVED' && !record.terminalItems?.length && [
+    'offline_batch_readback_mismatch',
+    'offline_origin_readback_mismatch',
+    'repair_reconciliation_pending',
+    'field_verification_pending',
+  ].includes(e?.message ?? '')) return true;
+  return false;
+}
+
+function waitingForReceipt(record: OfflineJournalRecord) {
+  if (record.phase!=='RECEIVED' || record.terminalItems?.length) return false;
+  const items=(record.receipt as {items?:{state:string;durableAcknowledgment:boolean;originId:string}[]})?.items;
+  return !!items?.length && items.every(item=>item.durableAcknowledgment || item.state==='PENDING_DEPENDENCY') &&
+    items.some(item=>item.state==='PENDING_DEPENDENCY' && !item.durableAcknowledgment &&
+      !record.verifiedItems?.some(v=>v.originId===item.originId));
 }
 
 async function runCloseout(identity: QueueIdentity, projectId: string, taskId: string,

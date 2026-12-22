@@ -131,8 +131,8 @@ export async function downloadCrewOfflineTask(identity:QueueIdentity,projectId:s
   return (await downloadCrewOfflineTaskDetailed(identity,projectId,taskId,refresh)).snapshot;
 }
 
-export async function downloadCrewOfflineTaskDetailed(identity:QueueIdentity,projectId:string,taskId:string,refresh=false, mode:'task'|'field-points'='task'):Promise<OfflineTaskDownloadResult> {
-  const preparePoints = mode === 'field-points';
+export async function downloadCrewOfflineTaskDetailed(identity:QueueIdentity,projectId:string,taskId:string,refresh=false, mode:'task'|'field-points'|'policy-points'='task'):Promise<OfflineTaskDownloadResult> {
+  const preparePoints = mode !== 'task';
   if (preparePoints && identity.role !== 'REPAIR_CREW') throw Error('offline_point_authority_invalid');
   await requireOfflineNativeAcceptance(identity,undefined,true);crewReadGuard(identity);
   const journal=await openOfflineJournal(identity);
@@ -168,15 +168,16 @@ export async function downloadCrewOfflineTaskDetailed(identity:QueueIdentity,pro
   // A pending refresh resumes the same intent; confirmed history is immutable.
   const headConfirmed=!!head&&(owned(head)||confirmedSnapshots.has(head.id));
   const previousPointMode = !!head && (JSON.parse(head.body).prepareFieldPoints === true || JSON.parse(head.body).prepareFieldPolicyPoints === true);
-  const modeChanged = !!head && previousPointMode !== preparePoints;
+  const modeChanged = !!head && (previousPointMode !== preparePoints || (mode === 'policy-points' && JSON.parse(head.body).prepareFieldPolicyPoints !== true));
   if (modeChanged && head?.phase !== 'RECONCILED') throw Error('offline_snapshot_reconciliation_required');
   const next=(refresh||!headConfirmed||modeChanged)&&head?.phase==='RECONCILED'
-    ?await prepareDeviceSnapshot(identity,projectId,taskId,device.id,head.id,preparePoints)
-    :head??await prepareDeviceSnapshot(identity,projectId,taskId,device.id,undefined,preparePoints);
+    ?await prepareDeviceSnapshot(identity,projectId,taskId,device.id,head.id,mode === 'policy-points' ? mode : preparePoints)
+    :head??await prepareDeviceSnapshot(identity,projectId,taskId,device.id,undefined,mode === 'policy-points' ? mode : preparePoints);
   const downloaded=await finish(next);
   const snapshot=downloaded.receipt as SourceSnapshot;
   if (preparePoints) {
     const body = JSON.parse(downloaded.body) as { prepareFieldPoints?: boolean; prepareFieldPolicyPoints?: boolean };
+    if (mode === 'policy-points' && body.prepareFieldPolicyPoints !== true) throw Error('offline_point_authority_invalid');
     if (body.prepareFieldPoints !== true && body.prepareFieldPolicyPoints !== true) throw Error('offline_point_authority_invalid');
     if (body.prepareFieldPolicyPoints === true) validatePolicyPointSnapshot(snapshot, identity, projectId);
     else validatePointSnapshot(snapshot, identity, projectId);
@@ -194,7 +195,8 @@ export async function downloadCrewOfflineTaskDetailed(identity:QueueIdentity,pro
       const task=crewTaskFromWire({id:taskId,projectId,crewId:identity.actor,mode:detail.data.mode??'',
         status:detail.data.status??'',version:detail.data.version!,defectIds:[detail.data.defectId],policyVersionId:null},detail.data,detail.etag);
       if (preparePoints) {
-        await downloadPointHistoryCache(identity, { projectId, taskId, assignmentId: snapshot.assignmentId }, detail.data, snapshot);
+        await downloadPointHistoryCache(identity, { projectId, taskId, assignmentId: snapshot.assignmentId,
+          ...(JSON.parse(downloaded.body).prepareFieldPolicyPoints === true ? { flowVersion: 3 as const } : {}) }, detail.data, snapshot);
         crewReadGuard(identity);
         await retainCrewPointTaskSource(identity, task, snapshot.id);
         crewReadGuard(identity);

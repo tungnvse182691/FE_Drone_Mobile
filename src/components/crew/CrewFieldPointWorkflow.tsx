@@ -15,10 +15,10 @@ import { currentQueueIdentity, sameQueueIdentity, type QueueIdentity } from '../
 import { isCrewResourceId, type CrewTask, type FieldTaskViewFact } from '../../api/crewApi';
 import {
   buildDiscoveryBody, hasDiscoveryFieldErrors, validateDiscoveryForm, discoveryStates, discoveryError, discoveryMeasurementDimension, discoveryParentOpen, discoveryReason,
-  emptyDiscoveryMeasurement, newDiscoveryForm, type DiscoveryForm, type DiscoveryGrant,
+  discoveryMeasurementTypes, emptyDiscoveryMeasurement, newDiscoveryForm, type DiscoveryForm, type DiscoveryGrant,
 } from '../../api/crewFieldDiscovery';
 import {
-  pointParentAllowed, readPointParent, checkFieldPointSession, currentFieldPointGrant, fieldPointDraftId, fieldPointPending, fieldPointResultLabel,
+  canRecordAssignedPoint, canReferPoint, canRequestOnlineStart, needsPolicyMeasurement, pointParentAllowed, readPointParent, checkFieldPointSession, currentFieldPointGrant, fieldPointDraftId, fieldPointPending, fieldPointResultLabel,
   fieldPointFinishAllowed, fieldPointSourceEditable, fieldPointSourceEvidence, fieldPointSourcePublished, fieldPointWindowOpen, listFieldPointGrants,
   listFieldPoints, pointEvidenceSet, pointFailureStatus, readFieldPointHistory, readFieldPointSource,
   readPointDraft, recordFieldPoint, recoverFieldPointCommand, sendFieldPointAction, sendNormalReferral, writePointDraft,
@@ -84,9 +84,102 @@ function policyFactsFromPoint(point: { measurement?: { facts?: Record<string, un
   return objectValue(point.measurement?.facts);
 }
 
+export function pointPolicyForm(task: FieldTaskViewFact, point: import('../../api/crewFieldRepairPoints').FieldPoint,
+  form: DiscoveryForm, snapshot?: import('../../api/crewOfflineWorkflow').OfflinePolicyPointAuthority) {
+  const policyFacts = policyFactsFromPoint(point);
+  const policyConfig = (() => {
+    let value: unknown = task.measurementScope ?? snapshot?.measurementScope;
+    if (typeof value === 'string') { try { value = JSON.parse(value); } catch { return null; } }
+    return objectValue(value);
+  })();
+  const routeScope = objectValue(policyFacts?.scope) ?? objectValue(policyConfig?.scope) ?? policyConfig;
+  const segmentId = objectValue(policyFacts?.locationProof)?.observedSegmentId ?? routeScope?.segmentId;
+  const numberField = (value?: string) => value?.trim() ? Number(value.trim().replace(',', '.')) : NaN;
+  const actual = { fromMeters: numberField(form.scope?.fromMeters), toMeters: numberField(form.scope?.toMeters),
+    offsetFromMeters: numberField(form.scope?.offsetFromMeters), offsetToMeters: numberField(form.scope?.offsetToMeters) };
+  const setId = point.policySetId ?? point.policySetRevisionId ?? task.policySetRevisionId;
+  const policySet = objectValue(snapshot?.policySet);
+  const sameRevision = !!setId && (!task.policySetRevisionId || task.policySetRevisionId === setId) &&
+    (!snapshot || snapshot.policySetRevisionId === setId);
+  const matches = sameRevision && policySet?.id === setId && policySet.projectId === task.projectId &&
+    policySet.revokedAt == null && Array.isArray(policySet.rules) && Array.isArray(snapshot?.policies)
+    ? policySet.rules.flatMap(raw => {
+      const rule = objectValue(raw);
+      if (!rule || rule.routeVersionId !== routeScope?.routeVersionId || rule.segmentId !== segmentId ||
+          typeof rule.fromMeters !== 'number' || !(rule.fromMeters <= actual.fromMeters) ||
+          typeof rule.toMeters !== 'number' || !(rule.toMeters >= actual.toMeters) ||
+          typeof rule.offsetFromMeters !== 'number' || !(rule.offsetFromMeters <= actual.offsetFromMeters) ||
+          typeof rule.offsetToMeters !== 'number' || !(rule.offsetToMeters >= actual.offsetToMeters)) return [];
+      return snapshot.policies!.map(objectValue).filter((p): p is Record<string, unknown> =>
+        !!p && isCrewResourceId(p.id) && p.id === rule.policyRevisionId && p.defectTypeCode === form.defectTypeCode);
+    }) : [];
+  const revision = matches.length === 1 && matches[0].revoked === false ? matches[0] : null;
+  const previous = policyFacts && policyFacts.defectTypeCode === form.defectTypeCode && (!setId || (sameRevision && !snapshot))
+    ? policyFacts : null;
+  const schema = revision ?? previous;
+  // PolicyAdmission.cs uses the assigned defect's measurement type only when no set applies.
+  const assignedType = point.subjectKind === 'ASSIGNED_DEFECT' && point.assignmentMode === 'MEASURE_ONLY' &&
+    !setId && !!task.defectId && point.subjectVersion?.id === task.defectId ? discoveryMeasurementTypes[task.requiredMeasurementType - 1] : undefined;
+  const policyRules = assignedType ? [{ code: assignedType, unit: assignedType === 'Area' ? 'm²' : 'mm' }]
+    : policyMeasurementRules(schema);
+  const stops = schema?.stopConditions;
+  const policyStopCodes = Array.isArray(stops) ? stops.filter((v): v is string => typeof v === 'string' && !!v.trim())
+    : Object.keys(objectValue(stops) ?? {});
+  const prepare = () => {
+    const chainage = numberField(form.chainage);
+    const checklistVersion = schema?.checklistVersion;
+    if (!routeScope || !isCrewResourceId(routeScope.physicalRoadId) || !isCrewResourceId(task.routeVersionId) || routeScope.routeVersionId !== task.routeVersionId ||
+        !isCrewResourceId(segmentId) || !isCrewResourceId(routeScope.segmentSetId) ||
+        (task.segmentSetId && routeScope.segmentSetId !== task.segmentSetId) ||
+        !form.segmentConfirmed || !Object.values(actual).every(Number.isFinite) || !Number.isFinite(chainage) ||
+        actual.fromMeters >= actual.toMeters || actual.offsetFromMeters >= actual.offsetToMeters ||
+        chainage < actual.fromMeters || chainage > actual.toMeters || !form.defectTypeCode || !form.severity)
+      throw Error('field_policy_facts_missing');
+    if (!assignedType && (!policyRules.length || typeof checklistVersion !== 'string' || !checklistVersion.trim() ||
+        !stops || (Array.isArray(stops) ? policyStopCodes.length !== stops.length : !objectValue(stops))))
+      throw Error('field_policy_schema_missing');
+    const measurements = policyRules.map(rule => {
+      const code = rule.code;
+      const current = form.measurements[code];
+      if (!code || !current || (current.state === 'UNKNOWN' && !current.unknownReason.trim()) || (current.state !== 'KNOWN' && current.state !== 'UNKNOWN') || !current.instrument.trim() || !current.method.trim())
+        throw Error('discovery_measurement_invalid');
+      const parsed = current.state === 'KNOWN' ? numberField(current.value) : null;
+      if (current.state === 'KNOWN' && !Number.isFinite(parsed)) throw Error('discovery_measurement_invalid');
+      return { sampleId: uuidv4(),
+        type: code, unit: typeof rule.unit === 'string' ? rule.unit : '', value: parsed,
+        state: current.state, dimension: current.dimension, instrument: current.instrument.trim(),
+        method: current.method.trim(), unknownReason: parsed === null ? current.unknownReason.trim() : null,
+        locationReason: 'Đối chiếu mốc đoạn tuyến' };
+    });
+    if (!measurements.length) throw Error('field_policy_facts_missing');
+    const stopCodes = policyStopCodes;
+    const stopConditions = Object.fromEntries(stopCodes.map(code => [code, form.stopConditions[code] ?? null]));
+    if (stopCodes.some(code => typeof stopConditions[code] !== 'boolean')) throw Error('field_point_stop_condition');
+    return { source: null, policyFacts: {
+      defectTypeCode: form.defectTypeCode, severity: form.severity,
+      observedAt: new Date(form.observedAt).toISOString(), checklistVersion: assignedType ? null : checklistVersion,
+      scope: { physicalRoadId: routeScope.physicalRoadId, routeVersionId: task.routeVersionId, segmentSetId: routeScope.segmentSetId, ...actual },
+      locationProof: { kind: 'POSITION_CHECKLIST', checklist: 'SEGMENT_MARKINGS_CONFIRMED',
+        observedSegmentId: segmentId, observedRouteVersionId: task.routeVersionId, observedChainageMeters: chainage },
+      measurements, stopConditions,
+    } };
+  };
+  return { policyRules, policyStopCodes, prepare };
+}
+
 function message(error: unknown) {
   const status = pointFailureStatus(error);
   const response = (error as { response?: { data?: { code?: string; reasonCodes?: unknown } } } | null)?.response?.data;
+  if (status === 409) {
+    switch (response?.code) {
+      case 'assigned_point_already_recorded': return 'Lỗi được giao đã có điểm. Tải lại danh sách và mở điểm đã có.';
+      case 'policy_application_ambiguous': return 'Có nhiều chính sách cùng hiệu lực. Cần quản lý dự án kiểm tra trước khi thêm điểm.';
+      case 'point_subject_changed': return 'Nguồn của điểm đã thay đổi. Tải lại điểm và đối chiếu hồ sơ đo.';
+      case 'point_measurement_already_submitted': return 'Hồ sơ đo này đã gửi. Tải lại để xem kết quả.';
+      case 'point_measurement_incomplete': return 'Hồ sơ đo chưa đủ điều kiện. Kiểm tra lại số đo và ảnh trước khi gửi.';
+      case 'origin_content_conflict': return 'Nội dung khác với lần gửi trước. Đối chiếu lịch sử trước khi tiếp tục.';
+    }
+  }
   if (status === 409 && response?.code === 'point_admission_denied' && Array.isArray(response.reasonCodes)) {
     const reasons = response.reasonCodes.filter((value): value is string => typeof value === 'string')
       .map(discoveryReason).join(' · ');
@@ -105,6 +198,7 @@ function message(error: unknown) {
   if (code === 'field_point_capture_invalid') return 'Không lưu được ảnh chụp. Kiểm tra định dạng, dung lượng và giờ thiết bị.';
   if (code === 'field_point_capture_pending') return 'Ảnh vừa chụp đang hoàn tất lưu trên máy. Thử gửi lại sau giây lát.';
   if (code === 'field_verification_pending') return 'Máy chủ đang xác minh ảnh. Thử lại sau khi xác minh xong.';
+  if (code === 'field_policy_schema_missing') return 'Thiếu cấu hình đo hoặc bảng kiểm đúng phiên bản. Giữ bản nháp và tải lại dữ liệu điểm khi có mạng.';
   if (code === 'field_policy_facts_missing') return 'Hồ sơ chính sách chưa đủ dữ liệu đo hoặc vị trí. Tải lại điểm rồi bổ sung đúng thông tin máy chủ yêu cầu.';
   if (code === 'field_point_photo_locked') return 'Bộ ảnh này đã khóa theo hồ sơ của điểm.';
   if (code === 'field_point_window_closed') return 'Đã hết thời gian sửa nhanh. Dừng thi công và báo sự cố nếu đã bắt đầu.';
@@ -147,23 +241,29 @@ const Action = ({ title, onPress, busy, primary, style }: {
 type PointSection = 'field' | 'info' | 'sync';
 export function CrewFieldPointWorkflow({ task, offlineOnly = false, initialPointId, section }: { section?: PointSection; task: CrewTask; offlineOnly?: boolean; initialPointId?: string }) {
   const assignmentId = task.detail?.assignmentId;
+  const [policyAssignment, selectPolicy] = useState<string>();
+  const normalChoice = task.detail?.mode === 'NORMAL' && !task.detail.measurementExecutionMode;
+  const normalPolicy = normalChoice && !!assignmentId && policyAssignment === assignmentId;
   const session = currentQueueIdentity();
   const identity = useMemo(() => session, [session?.actor, session?.role, session?.partition, session?.scope, session?.environment]);
   const scope = useMemo<FieldPointScope | null>(() => {
     if (!identity || !assignmentId) return null;
-    const r2 = task.detail?.measurementExecutionMode === 'MEASURE_ONLY' ||
+    const r2 = normalPolicy || task.detail?.measurementExecutionMode === 'MEASURE_ONLY' ||
       task.detail?.measurementExecutionMode === 'POLICY_CONDITIONAL_REPAIR';
     return {
       projectId: task.projectId, taskId: task.id, assignmentId,
       ...(r2 ? { flowVersion: 3 as const } : {}),
     };
   },
-  [identity?.actor, identity?.scope, task.projectId, task.id, assignmentId, task.detail?.measurementExecutionMode,
+  [normalPolicy, identity?.actor, identity?.scope, task.projectId, task.id, assignmentId, task.detail?.measurementExecutionMode,
     task.detail?.policySetRevisionId, task.detail?.fieldDiscoveryId, task.detail?.sourceKind]);
   if (!scope || !identity || !task.detail || task.isHistory || task.assignmentStatus === 'REJECTED' ||
       task.rawMode !== task.detail.mode || !pointParentAllowed(task.detail, identity, scope)) return null;
-  return <PointList key={JSON.stringify([identity.partition, identity.scope, scope, task.detail.version, offlineOnly])}
-    owner={identity} scope={scope} task={task.detail} offlineOnly={offlineOnly} initialPointId={initialPointId} section={section} />;
+  return <>
+    {normalChoice && <Action title={normalPolicy ? 'Xem điểm cũ' : 'Điểm phát sinh theo chính sách dự án'}
+      onPress={() => selectPolicy(normalPolicy ? undefined : assignmentId ?? undefined)} />}
+    <PointList key={JSON.stringify([identity.partition, identity.scope, scope, task.detail.version, offlineOnly])}
+    owner={identity} scope={scope} task={task.detail} offlineOnly={offlineOnly} initialPointId={initialPointId} section={section} /></>;
 }
 
 interface ParentProps { owner: QueueIdentity; scope: FieldPointScope; task: FieldTaskViewFact }
@@ -171,7 +271,7 @@ function PointList({ owner, scope, task, offlineOnly, initialPointId, section }:
   const { run, busy, notice } = useFieldAction(owner);
   const [selected, setSelected] = useState<string | undefined>(initialPointId);
   const [useCache, setUseCache] = useState(offlineOnly);
-  const key = [owner.partition, owner.scope, scope.projectId, scope.taskId, scope.assignmentId];
+  const key = [owner.partition, owner.scope, scope.projectId, scope.taskId, scope.assignmentId, scope.flowVersion];
   const cache = useQuery({
     queryKey: ['crew-field-points-cache', ...key, task.version], networkMode: 'always', retry: false, gcTime: 0,
     queryFn: () => readPointHistoryCache(owner, scope, task),
@@ -195,13 +295,14 @@ function PointList({ owner, scope, task, offlineOnly, initialPointId, section }:
     select: rows => rows.some(row => (row.proof.descriptors as { kind: string }[]).some(d => d.kind === 'POINT_RECORD')),
   });
   const refreshSigned = signedRecord.refetch;
-  const addPoint = (recover = false, replay = false) => void run(async () => {
-    const existingAssigned = points.data?.some(point => point.subjectKind === 'ASSIGNED_DEFECT') ?? false;
+  const mayAssign = scope.flowVersion === 3 && points.isSuccess && canRecordAssignedPoint(task.mode, points.data);
+  const addPoint = (recover = false, replay = false, assigned = false) => void run(async () => {
+    if (assigned && !mayAssign) throw Error('field_point_parent_locked');
     // BE only permits discovered sources on NORMAL tasks. An assigned defect
     // belongs to the native repair assignment and must never be invented by
     // the mobile record button.
     const recordScope = scope.flowVersion === 3 ? { ...scope,
-      subjectKind: task.mode === 'NORMAL' || existingAssigned ? 'DISCOVERED_SOURCE' as const : 'ASSIGNED_DEFECT' as const,
+      subjectKind: assigned ? 'ASSIGNED_DEFECT' as const : 'DISCOVERED_SOURCE' as const,
     } : scope;
     const result = recover ? await recoverFieldPointCommand(owner, recordScope, 'record', replay) : await (async () => {
       const fresh = await readPointParent(owner, scope);
@@ -224,7 +325,7 @@ function PointList({ owner, scope, task, offlineOnly, initialPointId, section }:
           {source.isFetching ? <ActivityIndicator color={colors.primaryDark} /> : <MaterialIcons name="refresh" size={22} color={colors.neutral} />}
         </Pressable>
       </View>
-      {!section && task.mode === 'MEASURE_ONLY' && <Text style={styles.body}>Chỉ ghi nhận hiện trạng. Nhiệm vụ này không cho phép sửa chữa.</Text>}
+      {!section && task.mode === 'MEASURE_ONLY' && scope.flowVersion !== 3 && <Text style={styles.body}>Chỉ ghi nhận hiện trạng. Nhiệm vụ này không cho phép sửa chữa.</Text>}
       {!section && !!task.instructions && <Text style={styles.body}>{task.instructions}</Text>}
       {!offlineOnly && (useCache || (cache.isSuccess && cache.data.points.length > 0)) &&
         <Action title={useCache ? 'Xem danh sách trực tuyến' : 'Mở hồ sơ đã tải'} busy={busy} onPress={() => {
@@ -262,7 +363,11 @@ function PointList({ owner, scope, task, offlineOnly, initialPointId, section }:
       {signedRecord.data && <Text style={styles.body}>Có ghi nhận ngoại tuyến đang chờ đồng bộ.</Text>}
       {signedRecord.isError && <Action title="Đọc lại hàng đợi" busy={busy} onPress={() => void refreshSigned()} />}
       {points.isSuccess && recordPending.isSuccess && !recordPending.data && signedRecord.isSuccess && !signedRecord.data &&
-        <Action title={task.mode === 'MEASURE_ONLY' ? 'Ghi nhận hiện trạng' : 'Ghi nhận điểm mới'} primary busy={busy || points.isFetching} onPress={() => addPoint()} />}
+        <>
+          {mayAssign && <Action title="Đo lỗi được giao" primary busy={busy || points.isFetching} onPress={() => addPoint(false, false, true)} />}
+          <Action title={scope.flowVersion === 3 ? 'Ghi nhận lỗi mới' : task.mode === 'MEASURE_ONLY' ? 'Ghi nhận hiện trạng' : 'Ghi nhận điểm mới'}
+            primary={!mayAssign} busy={busy || points.isFetching} onPress={() => addPoint()} />
+        </>}
       {recordPending.isError && <Action title="Thử đọc lại lần ghi" busy={busy} onPress={() => void recordPending.refetch()} />}
       {recordPending.data ? <>
         <Action title="Kiểm tra điểm vừa ghi" busy={busy} onPress={() => addPoint(true)} />
@@ -380,7 +485,7 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
   }, true), [owner, scope.projectId, refreshLocal]);
   const grantQuery = useQuery({
     queryKey: ['crew-field-point-grants', owner.scope, owner.environment, scope.projectId, scope.taskId, scope.assignmentId],
-    queryFn: () => listFieldPointGrants(owner, scope), enabled: !cachedOnly && task.mode !== 'MEASURE_ONLY' && discoveryParentOpen(task.status), retry: false, gcTime: 0,
+    queryFn: () => listFieldPointGrants(owner, scope), enabled: scope.flowVersion !== 3 && !cachedOnly && task.mode !== 'MEASURE_ONLY' && discoveryParentOpen(task.status), retry: false, gcTime: 0,
   });
   const commandPending = useQuery({
     queryKey: ['crew-field-point-pending', draftId], retry: false, gcTime: 0, networkMode: 'always',
@@ -474,28 +579,20 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
   const policyFlow = scope.flowVersion === 3;
   const normalReferralNeedsSupplement = policyFlow && point.state === 'NORMAL_REFERRED' &&
     ['SUPPLEMENT_REQUIRED', 'REJECTED'].includes(point.normalReferral?.state ?? '');
-  const canEditAssessment = (preStart && (!assessment || needsRecheck || assessment.reasonCodes.length > 0 ||
+  const canEditAssessment = (preStart && (!assessment || needsRecheck ||
+    (policyFlow ? needsPolicyMeasurement(point, assessment) : assessment.reasonCodes.length > 0) ||
     fieldPointSourceEditable(point))) || normalReferralNeedsSupplement;
   // Policy MEASURE_ONLY still has an assessment/referral path. Only legacy measure-only
   // tasks use the source-only presentation and may skip assessment entirely.
   const sourceOnly = task.mode === 'MEASURE_ONLY' && !policyFlow;
-  const measureOnlyPolicy = policyFlow && point.assignmentMode === 'MEASURE_ONLY';
-  const policyConfig = useMemo(() => {
-    let value: unknown = task.measurementScope;
-    if (typeof value === 'string') { try { value = JSON.parse(value); } catch { value = null; } }
-    return objectValue(value);
-  }, [task.measurementScope]);
-  const policyFacts = policyFactsFromPoint(point);
-  const policyRules = useMemo(() => policyMeasurementRules(policyFacts?.measurements ?? policyConfig), [policyFacts, policyConfig]);
-  const policyStopCodes = useMemo(() => {
-    const fromFacts = policyFacts?.stopConditions;
-    if (fromFacts && typeof fromFacts === 'object' && !Array.isArray(fromFacts)) return Object.keys(fromFacts);
-    const configured = policyConfig?.stopConditions;
-    return Array.isArray(configured) ? configured.filter((item): item is string => typeof item === 'string' && !!item.trim()) : [];
-  }, [policyFacts, policyConfig]);
-  const pinnedGrants = authority?.grants.filter(g => g.parentStartOriginId === task.firstStartOriginId && !g.reasonCode &&
+  const measureOnlyPolicy = policyFlow && point.assignmentMode !== 'POLICY_CONDITIONAL_REPAIR';
+  // These calculations run after the loading returns, so they must not call hooks.
+  const policy = policyFlow ? pointPolicyForm(task, point, form, authority?.schemaVersion === 4 ? authority : undefined) : null;
+  const policyRules = policy?.policyRules ?? [];
+  const policyStopCodes = policy?.policyStopCodes ?? [];
+  const pinnedGrants = authority?.schemaVersion === 3 ? authority.grants.filter(g => g.parentStartOriginId === task.firstStartOriginId && !g.reasonCode &&
     !!g.windowExpiresAt && !!g.originalWindowStartedAt && Date.parse(g.originalWindowStartedAt) <= now &&
-    now >= Date.parse(authority.issuedAt) && now < Date.parse(g.windowExpiresAt)).map(g => g.grant);
+    now >= Date.parse(authority.issuedAt) && now < Date.parse(g.windowExpiresAt)).map(g => g.grant) : [];
   const activeGrants = sourceOnly || policyFlow ? [] : (signing ? pinnedGrants : grantQuery.data)?.filter(value => currentFieldPointGrant(value, task, now)) ?? [];
   const usableGrant = activeGrants.find(value => value.id === form.grantId && value.version === form.grantVersion);
   const assessmentGrantId = (assessment?.payload.source as { grantId?: string } | undefined)?.grantId;
@@ -503,11 +600,7 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
   // R2 policy tasks are admitted by the server policy evaluation, so they do
   // not carry the legacy discovery grant used by older Fast Track tasks.
   // Keep the same state, lineage and recheck guards in the UI as the API.
-  const policyStartReady = policyFlow && !measureOnlyPolicy && point.state === 'ASSESSED' &&
-    !!assessment && assessment.reasonCodes.length === 0 &&
-    point.evaluation?.measurementReadiness === 'READY' && point.evaluation?.fastTrackDisposition === 'ELIGIBLE' &&
-    !point.evaluation?.reasonCodes?.length && point.evaluation?.executionAdmission === 'NOT_GRANTED_UNTIL_START' &&
-    point.executionTimeBasis === 'NOT_STARTED' && !needsRecheck;
+  const policyStartReady = policyFlow && !!assessment && !needsRecheck && canRequestOnlineStart(point, assessment);
   const saveForm = () => writePointDraft(owner, draftId, formKind, { ...form });
   const togglePhoto = (id: string) => execute(() => writePointDraft(owner, selectionId, selectionKind, {
     ...selection,
@@ -520,55 +613,12 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
     if (history.point.version !== point.version || history.point.sourceVersion !== point.sourceVersion) throw Error('field_point_snapshot_changed');
     return history.point;
   };
-  const validatedSource = () => buildDiscoveryBody(form, usableGrant);
+  // A policy source submission is independent of its later assessment. Keep any measurement draft local.
+  const validatedSource = () => policyFlow
+    ? buildDiscoveryBody({ ...form, grantId: null, grantVersion: null, measurements: {}, stopConditions: {} })
+    : buildDiscoveryBody(form, usableGrant);
   const preparedAssessment = () => {
-    if (policyFlow) {
-      // A freshly recorded R2 point has no measurement.facts yet. Build the
-      // assessment from server-provided task configuration and entered values.
-      const baseline = policyFacts ?? {};
-      const configuredScope = objectValue(policyConfig?.scope);
-      const configuredLocation = objectValue(policyConfig?.locationProof);
-      const baselineScope = objectValue(baseline.scope) ?? configuredScope;
-      const baselineLocation = objectValue(baseline.locationProof) ?? configuredLocation;
-      const baselineMeasurements = Array.isArray(baseline?.measurements) ? baseline.measurements : [];
-      const configuredChecklist = typeof baseline?.checklistVersion === 'string' ? baseline.checklistVersion :
-        typeof policyConfig?.checklistVersion === 'string' ? policyConfig.checklistVersion : '';
-      const numeric = (value: string) => {
-        const parsed = Number(value.trim());
-        return Number.isFinite(parsed) ? parsed : null;
-      };
-      const scopeValues = { fromMeters: numeric(form.scope.fromMeters), toMeters: numeric(form.scope.toMeters),
-        offsetFromMeters: numeric(form.scope.offsetFromMeters), offsetToMeters: numeric(form.scope.offsetToMeters) };
-      if (!baselineScope || !baselineLocation || !configuredChecklist || !form.segmentConfirmed ||
-          !Number.isFinite(scopeValues.fromMeters) || !Number.isFinite(scopeValues.toMeters) || !Number.isFinite(Number(form.chainage)))
-        throw Error('field_policy_facts_missing');
-      const measurements = (baselineMeasurements.length ? baselineMeasurements : policyRules).map((rule: any) => {
-        const code = typeof rule.type === 'string' ? rule.type : typeof rule.code === 'string' ? rule.code : '';
-        const current = form.measurements[code];
-        if (!code || !current || (current.state !== 'KNOWN' && current.state !== 'UNKNOWN') || !current.instrument.trim() || !current.method.trim())
-          throw Error('discovery_measurement_invalid');
-        const parsed = current.state === 'KNOWN' ? Number(current.value.trim()) : null;
-        if (current.state === 'KNOWN' && !Number.isFinite(parsed)) throw Error('discovery_measurement_invalid');
-        return { ...rule, sampleId: typeof rule.sampleId === 'string' ? rule.sampleId : uuidv4(),
-          type: code, unit: typeof rule.unit === 'string' ? rule.unit : '', value: parsed,
-          state: current.state, dimension: current.dimension, instrument: current.instrument.trim(),
-          method: current.method.trim(), unknownReason: parsed === null ? current.unknownReason.trim() : null,
-          locationReason: typeof rule.locationReason === 'string' ? rule.locationReason : 'Đối chiếu mốc đoạn tuyến' };
-      });
-      if (!measurements.length) throw Error('field_policy_facts_missing');
-      const stopCodes = Object.keys(objectValue(baseline.stopConditions) ?? {}).length ?
-        Object.keys(objectValue(baseline.stopConditions)!) : policyStopCodes;
-      const stopConditions = Object.fromEntries(stopCodes.map(code => [code, form.stopConditions[code] ?? null]));
-      if (stopCodes.some(code => typeof stopConditions[code] !== 'boolean')) throw Error('field_point_stop_condition');
-      return { policyFacts: {
-        ...baseline,
-        defectTypeCode: form.defectTypeCode, severity: form.severity,
-        observedAt: new Date(form.observedAt).toISOString(), checklistVersion: configuredChecklist,
-        scope: { ...baselineScope, ...scopeValues },
-        locationProof: { ...baselineLocation, observedChainageMeters: Number(form.chainage) },
-        measurements, stopConditions,
-      } };
-    }
+    if (policy) return policy.prepare();
     if (!usableGrant || !usableGrant.measurements.every(rule => form.measurements[rule.code]?.state === 'KNOWN'))
       throw Error('discovery_measurement_invalid');
     if (!usableGrant.stopConditions.every(code => form.stopConditions[code] === false)) throw Error('field_point_stop_condition');
@@ -602,11 +652,10 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
     const current = await fresh();
     const currentAssessment = current.latestAssessmentId;
     const subject = current.subjectVersion;
-    if (current.normalReferral?.assessmentId && current.normalReferral.assessmentId === currentAssessment) {
+    if (signing || !canReferPoint(current) || currentAssessment !== assessment?.id) {
       throw Error('field_point_parent_locked');
     }
-    if (!currentAssessment || !subject || current.evaluation?.measurementReadiness !== 'READY' ||
-        !['NORMAL_CANDIDATE', 'ELIGIBLE'].includes(current.evaluation?.fastTrackDisposition ?? ''))
+    if (!currentAssessment || !subject)
       throw Error('field_point_parent_locked');
     await sendNormalReferral(owner, scope, current, currentAssessment, subject);
   });
@@ -617,7 +666,7 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
     const latestGrant = currentPolicyFlow ? null : (await listFieldPointGrants(owner, scope)).find(value => value.id === startGrant?.id);
     const latestSelection = await readPointDraft<PointSelection>(owner, selectionId);
     if (!assessment || (!currentPolicyFlow && (!latestGrant || !currentFieldPointGrant(latestGrant, task, Date.now()))) ||
-        (!currentPolicyFlow && !fieldPointSourcePublished(current)) || assessment.reasonCodes.length ||
+        (currentPolicyFlow ? !canRequestOnlineStart(current, assessment) : !fieldPointSourcePublished(current) || assessment.reasonCodes.length) ||
         latestSelection?.recheckAssessmentId === assessment.id) throw Error('field_point_window_closed');
     await sendFieldPointAction(owner, scope, current, 'starts', () => ({ dependencyId: assessment.id }));
   });
@@ -651,7 +700,7 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
   const canSignFinish = !!start && point.executionTimeBasis === 'OFFLINE_UNCERTAIN' &&
     local.data.signedStarts?.includes(start.originId) && now >= claimedStart && now < Date.parse(offlineWindowExpiresAt ?? '');
   const sign = (action: 'source' | 'assess' | 'start' | 'finish' | 'submit' | 'incident') => void run(async () => {
-    if (!signing || !open || !expected || !pin || (sourceOnly && action !== 'source') || (measureOnlyPolicy && action !== 'assess')) throw Error('field_point_parent_locked');
+    if (!signing || !open || !expected || !pin || (sourceOnly && action !== 'source') || (measureOnlyPolicy && action !== 'assess' && action !== 'source')) throw Error('field_point_parent_locked');
     const originId = uuidv4(), intents: PointIntent[] = [];
     const selected = new Set(excluded);
     if (action === 'source' || action === 'assess' || action === 'start') {
@@ -716,7 +765,7 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
   const beforeCount = before.length, measurementCount = measurements.length;
   const guidedStatus = guidedStep === 1 ? 'Đã mở hồ sơ điểm' : guidedStep === 2 ? 'Đã gửi ghi nhận' :
     guidedStep === 3 ? 'Đã đánh giá' : guidedStep === 4 ? 'Đang sửa' : 'Chờ gửi kết quả';
-  const locationReference = task.locationReferences?.items?.[0];
+  const locationReference = point.subjectKind === 'DISCOVERED_SOURCE' ? undefined : task.locationReferences?.items?.[0];
   const locationLabel = pointMileage(form.chainage) ?? (locationReference
     ? `${locationReference.latitude.toFixed(5)}, ${locationReference.longitude.toFixed(5)}`
     : 'Vị trí theo hồ sơ máy chủ');
@@ -730,7 +779,7 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
   const activeStopCodes = policyFlow ? policyStopCodes : (usableGrant?.stopConditions ?? []);
   const formReady = guided && (policyFlow ? policyRules.length > 0 : !!usableGrant) &&
     activeMeasurementRules.every(rule => form.measurements[rule.code]?.state === 'KNOWN') &&
-    activeStopCodes.every(code => form.stopConditions[code] === false) &&
+    activeStopCodes.every(code => policyFlow ? typeof form.stopConditions[code] === 'boolean' : form.stopConditions[code] === false) &&
     (policyFlow ? !!form.segmentConfirmed : !hasDiscoveryFieldErrors(validateDiscoveryForm(form, usableGrant, now)));
   const firstRule = activeMeasurementRules[0];
   const measured = firstRule && form.measurements[firstRule.code]?.value;
@@ -917,10 +966,15 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
         </>}
         </View>
       </>}
-      {!sourceOnly && policyFlow && (preStart || normalReferralNeedsSupplement) && <View style={styles.subSection}>
+      {!sourceOnly && policyFlow && !fieldPointSourceEditable(point) && (preStart || normalReferralNeedsSupplement) && <View style={styles.subSection}>
         <Text style={styles.sectionTitle}>Đo theo chính sách máy chủ</Text>
+        {scopeFields.map(([key, label]) => <InputField key={key} appearance="warm" label={label} keyboardType="decimal-pad"
+          unit="m" value={form.scope[key]} onChangeText={text => setForm(value => ({ ...value, segmentConfirmed: false,
+            scope: { ...value.scope, [key]: text } }))} />)}
+        <InputField appearance="warm" label="Lý trình quan sát" keyboardType="decimal-pad" unit="m" value={form.chainage}
+          onChangeText={chainage => setForm(value => ({ ...value, chainage, segmentConfirmed: false }))} />
         <Text style={styles.helperText}>Các loại số đo và điều kiện dừng chỉ lấy từ policy đã được máy chủ trả về. Chưa đủ policy thì không thể gửi đánh giá.</Text>
-        {policyRules.length === 0 ? <Text style={styles.body}>Chưa có quy tắc đo trong hồ sơ điểm. Tải lại để nhận policy mới nhất.</Text> : policyRules.map(rule => {
+        {policyRules.length === 0 ? <Text style={styles.body}>Nhập phạm vi thực đo và chọn loại hư hỏng. Nếu vẫn thiếu quy tắc đo, tải lại dữ liệu điểm khi có mạng.</Text> : policyRules.map(rule => {
           const measurement = form.measurements[rule.code] ?? emptyDiscoveryMeasurement;
           const update = (key: 'value' | 'instrument' | 'method', value: string) => setForm(current => ({
             ...current, measurements: { ...current.measurements, [rule.code]: {
@@ -987,11 +1041,11 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
       <Action title="Kiểm tra lại điều kiện" busy={busy} onPress={() => execute(() =>
         writePointDraft(owner, selectionId, selectionKind, { ...selection, recheckAssessmentId: assessment.id }))} />
     </>}
-    {open && policyFlow && assessment && point.subjectVersion && point.evaluation?.measurementReadiness === 'READY' &&
-      (point.evaluation?.fastTrackDisposition === 'NORMAL_CANDIDATE' || point.evaluation?.fastTrackDisposition === 'ELIGIBLE') &&
-      (!point.normalReferral?.assessmentId || point.normalReferral.assessmentId !== point.latestAssessmentId) &&
-      <Action title={point.normalReferral && !['SUPPLEMENT_REQUIRED', 'REJECTED'].includes(point.normalReferral.state ?? '') ? 'Đã gửi đề nghị chuyển NORMAL' : 'Gửi hồ sơ đo sang NORMAL'} primary={!point.normalReferral || ['SUPPLEMENT_REQUIRED', 'REJECTED'].includes(point.normalReferral.state ?? '')} busy={busy || !!point.normalReferral && !['SUPPLEMENT_REQUIRED', 'REJECTED'].includes(point.normalReferral.state ?? '')}
-        onPress={referNormal} />}
+    {open && policyFlow && assessment && canReferPoint(point) && (signing
+      ? <Text style={styles.body}>Cần kết nối mạng và mở hồ sơ trực tuyến để gửi đề nghị chuyển NORMAL.</Text>
+      :
+      <Action title="Gửi hồ sơ đo sang NORMAL" primary busy={busy}
+        onPress={referNormal} />)}
     {open && !sourceOnly && !measureOnlyPolicy && fieldPointFinishAllowed(point, start) && (!signing || canSignFinish) &&
       <Action title={signing ? 'Ký kết thúc sửa' : 'Kết thúc sửa nhanh'} primary busy={busy} onPress={signing ? () => sign('finish') : finishRepair} />}
     {open && !sourceOnly && !measureOnlyPolicy && finish && ['FINISHED', 'SUPPLEMENT_REQUIRED'].includes(point.state) &&

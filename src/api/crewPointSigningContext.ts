@@ -13,7 +13,8 @@ export function matchingPointPin(authority: OfflinePointAuthority | OfflinePolic
   if (authority.projectId !== point.projectId || authority.taskId !== point.parentTaskId ||
       authority.assignmentId !== point.assignmentId || authority.actorId !== point.crewId) return undefined;
   if (authority.schemaVersion === 4) return authority.points.find(p => p.id === point.id && p.state === point.state &&
-    p.version === point.version && point.subjectVersion?.id === p.subjectVersion.id &&
+    p.version === point.version && point.subjectKind === p.subjectVersion.kind && point.subjectVersion?.kind === p.subjectVersion.kind &&
+    point.subjectVersion.id === p.subjectVersion.id &&
     point.subjectVersion.version === p.subjectVersion.version);
   return authority.points.find(p => p.id === point.id && p.state === point.state && p.version === point.version &&
     p.sourceVersion === point.sourceVersion && (!p.parentStartOriginId || p.parentStartOriginId === task.firstStartOriginId));
@@ -43,6 +44,7 @@ export async function readPointSigningContext(owner: QueueIdentity, scope: Field
   const snapshot = snapshots.filter(s => s.taskId === scope.taskId).at(-1);
   if (!snapshot || snapshot.id !== (head.receipt as { id: string }).id || snapshot.taskVersion !== task.version ||
       batches.some(r => r.proof.snapshotId === snapshot.id)) return { pending: false };
+  if ((scope.flowVersion === 3) !== (source.body(head).prepareFieldPolicyPoints === true)) return { pending: false };
   const authority = scope.flowVersion === 3
     ? validatePolicyPointSnapshot(snapshot, owner, scope.projectId)
     : validatePointSnapshot(snapshot, owner, scope.projectId);

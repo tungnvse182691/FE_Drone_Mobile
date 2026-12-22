@@ -47,8 +47,9 @@ export async function readLocalOfflineSources(identity:QueueIdentity,projectId:s
     const facts=snapshot.snapshot as Record<string,unknown>;
     if(facts.id!==snapshot.taskId||facts.projectId!==projectId||facts.assignmentId!==snapshot.assignmentId||facts.originalActorId!==identity.actor||!facts.location||!Number.isFinite(Date.parse(snapshot.downloadedAt)))throw Error('offline_snapshot_source_mismatch');
     if (request.prepareFieldPoints === true || request.prepareFieldPolicyPoints === true || facts.fieldPointAuthority != null || facts.fieldPolicyPointAuthority != null) {
-      if ((request.prepareFieldPoints !== true && request.prepareFieldPolicyPoints !== true) || request.prepareFastTrackOffline) throw Error('offline_point_authority_invalid');
-      if (request.prepareFieldPolicyPoints === true || facts.fieldPolicyPointAuthority != null) validatePolicyPointSnapshot(snapshot, identity, projectId);
+      if ((request.prepareFieldPoints === true) === (request.prepareFieldPolicyPoints === true) || request.prepareFastTrackOffline)
+        throw Error('offline_point_authority_invalid');
+      if (request.prepareFieldPolicyPoints === true) validatePolicyPointSnapshot(snapshot, identity, projectId);
       else validatePointSnapshot(snapshot, identity, projectId);
     }
     snapshots.push(snapshot);
@@ -81,7 +82,7 @@ export async function prepareDeviceEnrollment(identity:QueueIdentity,projectId:s
   return j.prepare({id:uuidv4(),identity,projectId,path:offlineProjectPath(projectId)+'/devices',key:uuidv4(),
     body:JSON.stringify({deviceId,...keys}),proof:{kind:'enrollment',taskId,assignmentId:detail.data.assignmentId,taskVersion:detail.data.version}});
 }
-export async function prepareDeviceSnapshot(identity:QueueIdentity,projectId:string,taskId:string,registrationId:string,previousSnapshotIntentId?:string, prepareFieldPoints=false) {
+export async function prepareDeviceSnapshot(identity:QueueIdentity,projectId:string,taskId:string,registrationId:string,previousSnapshotIntentId?:string, prepareFieldPoints: boolean | 'policy-points'=false) {
   const offlineNative=crewOfflineNative(identity);
   const probe=await inspectOfflineDevice(identity);
   await requireOfflineNativeAcceptance(identity,probe.capability);crewReadGuard(identity);
@@ -98,7 +99,7 @@ export async function prepareDeviceSnapshot(identity:QueueIdentity,projectId:str
   if (prepareFieldPoints && (identity.role !== 'REPAIR_CREW' || !['InProgress','SupplementRequired'].includes(t.data.status ?? '')))
     throw Error('point_parent_unavailable');
   const prepareFieldPolicyPoints = prepareFieldPoints &&
-    (t.data.measurementExecutionMode === 'MEASURE_ONLY' || t.data.measurementExecutionMode === 'POLICY_CONDITIONAL_REPAIR');
+    ((prepareFieldPoints === 'policy-points' && t.data.mode === 'NORMAL') || t.data.measurementExecutionMode === 'MEASURE_ONLY' || t.data.measurementExecutionMode === 'POLICY_CONDITIONAL_REPAIR');
   let prepareFastTrackOffline = !prepareFieldPoints && t.data.mode === 'CONDITIONAL_FT' && !t.data.fieldDiscoveryId &&
     repair?.mode === 'FAST_TRACK' && repair.status === 'Assigned' && !repair.executionTime?.start &&
     !repair.executionTime?.finish && !repair.attempt && ['NewAssigned','Accepted','InProgress'].includes(t.data.status ?? '') &&
@@ -158,7 +159,7 @@ async function reconcileDeviceReceipt(record:OfflineJournalRecord,authority:Queu
     validateSnapshot(actual,record.identity,{id:receipt.id,taskId:body.taskId,deviceRegistrationId:body.deviceRegistrationId,
       assignmentId:String(record.proof.assignmentId),taskVersion:String(record.proof.taskVersion)});
     if (body.prepareFieldPoints === true || body.prepareFieldPolicyPoints === true) {
-      if (body.prepareFastTrackOffline || actual.contentHash !== (record.receipt as SourceSnapshot).contentHash)
+      if ((body.prepareFieldPoints === true && body.prepareFieldPolicyPoints === true) || body.prepareFastTrackOffline || actual.contentHash !== (record.receipt as SourceSnapshot).contentHash)
         throw Error('offline_point_snapshot_readback_mismatch');
       if (body.prepareFieldPolicyPoints === true) validatePolicyPointSnapshot(actual, record.identity, record.projectId);
       else validatePointSnapshot(actual, record.identity, record.projectId);

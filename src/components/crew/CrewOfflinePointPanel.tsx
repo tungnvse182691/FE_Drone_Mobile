@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useQuery } from '@tanstack/react-query';
 import type { FieldTaskViewFact } from '../../api/crewApi';
-import { checkFieldPointSession, fieldPointPending, type FieldPointScope } from '../../api/crewFieldRepairPointActions';
+import { canRecordAssignedPoint, checkFieldPointSession, fieldPointPending, type FieldPointScope } from '../../api/crewFieldRepairPointActions';
 import { subscribeOfflineJournal, type OfflineJournalRecord } from '../../api/crewOfflineJournal';
 import { listSignedPointBatches, prepareSignedPointBatch, sendSignedPointBatch } from '../../api/crewOfflinePointSync';
 import { downloadCrewOfflineTaskDetailed } from '../../api/crewOfflinePreparation';
@@ -42,14 +42,14 @@ export function CrewOfflinePointPanel({ owner, scope, task, onUpdated, initially
   const [notice, setNotice] = useState('');
   const lock = useRef(false);
   const mounted = useRef(true);
-  const key = [owner.partition, owner.scope, scope.projectId, scope.taskId, scope.assignmentId];
+  const key = [owner.partition, owner.scope, scope.projectId, scope.taskId, scope.assignmentId, scope.flowVersion];
   const readQueue = () => listSignedPointBatches(owner, scope.projectId, scope.taskId, scope.assignmentId);
   const queue = useQuery({
     queryKey: ['point-queue', ...key], queryFn: readQueue, networkMode: 'always', retry: false, gcTime: 0,
   });
   const context = useQuery({
     queryKey: ['point-preparation', ...key, task?.version], enabled: open && !!task,
-    queryFn: () => task ? readPointSigningContext(owner, scope, task) : Promise.resolve({ pending: false, expected: undefined }), networkMode: 'always', retry: false, gcTime: 0,
+    queryFn: () => task ? readPointSigningContext(owner, scope, task) : Promise.resolve({ pending: false, expected: undefined, authority: undefined }), networkMode: 'always', retry: false, gcTime: 0,
   });
   const refreshQueue = queue.refetch;
   const refreshContext = context.refetch;
@@ -63,7 +63,7 @@ export function CrewOfflinePointPanel({ owner, scope, task, onUpdated, initially
     if (open) void refreshContext();
   }, true), [owner, scope.projectId, open, refreshQueue, refreshContext]);
 
-  const run = async (action: 'download' | 'record' | OfflineJournalRecord) => {
+  const run = async (action: 'download' | 'record' | 'assigned' | OfflineJournalRecord) => {
     if (lock.current || !mounted.current || !sameQueueIdentity(owner)) return;
     lock.current = true;
     setBusy(true);
@@ -83,19 +83,24 @@ export function CrewOfflinePointPanel({ owner, scope, task, onUpdated, initially
         if (!task || pending.length || await fieldPointPending(owner, scope, 'record')) throw Error('field_point_pending');
         checkFieldPointSession(owner);
         if (action === 'download') {
-          const { snapshot } = await downloadCrewOfflineTaskDetailed(owner, scope.projectId, scope.taskId, true, 'field-points');
+          const { snapshot } = await downloadCrewOfflineTaskDetailed(owner, scope.projectId, scope.taskId, true, scope.flowVersion === 3 ? 'policy-points' : 'field-points');
           message = snapshot.taskVersion === task.version && snapshot.assignmentId === scope.assignmentId
             ? 'Đã tải dữ liệu điểm. Có thể ghi nhận khi mất mạng.'
             : 'Phân công đã thay đổi. Hãy mở lại nhiệm vụ.';
         } else {
-          const { expected } = await readPointSigningContext(owner, scope, task);
+          const { authority, expected } = await readPointSigningContext(owner, scope, task);
           checkFieldPointSession(owner);
           if (!expected) throw Error('offline_point_source_mismatch');
           const origin = uuidv4();
-          const subjectKind = task.mode === 'NORMAL' ? 'DISCOVERED_SOURCE' : 'ASSIGNED_DEFECT';
+          if (!authority || (authority.schemaVersion === 4) !== (scope.flowVersion === 3)) throw Error('offline_point_source_mismatch');
+          if (action === 'assigned' && (authority.schemaVersion !== 4 || !canRecordAssignedPoint(task.mode, authority.points)))
+            throw Error('field_point_parent_locked');
+          const subjectKind = 'DISCOVERED_SOURCE';
+          const policyFields = authority.schemaVersion === 4
+            ? { flowVersion: 3, subjectKind: action === 'assigned' ? 'ASSIGNED_DEFECT' : subjectKind } : {};
           const row = await prepareSignedPointBatch(owner, expected, [{
             action: 'record', pointId: origin, captures: [],
-            body: { clientObservationId: origin, assignmentId: scope.assignmentId, flowVersion: 3, subjectKind },
+            body: { clientObservationId: origin, assignmentId: scope.assignmentId, ...policyFields },
           }]);
           message = pointSyncLabel(row);
         }
@@ -140,6 +145,9 @@ export function CrewOfflinePointPanel({ owner, scope, task, onUpdated, initially
       {task && queue.isSuccess && !rows.length && <>
         <Text style={styles.body}>Tải dữ liệu khi có mạng. Sau khi ký, chọn gửi để máy chủ xác nhận.</Text>
         <Button appearance="warm" variant="secondary" title="Tải dữ liệu điểm" disabled={busy || queue.isFetching} onPress={() => void run('download')} />
+        {context.isSuccess && context.data.expected && context.data.authority?.schemaVersion === 4 &&
+          canRecordAssignedPoint(task.mode, context.data.authority.points) &&
+          <Button appearance="warm" variant="primary" title="Ký đo lỗi được giao" disabled={busy || context.isFetching} onPress={() => void run('assigned')} />}
         {context.isSuccess && context.data.expected && <Button appearance="warm" variant="primary" title="Ký ghi nhận điểm mới"
           disabled={busy || context.isFetching} onPress={() => void run('record')} />}
       </>}
