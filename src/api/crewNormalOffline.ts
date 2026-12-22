@@ -113,26 +113,73 @@ export async function normalOfflineCloseoutConfirmed(identity: QueueIdentity, re
   return rows.some(row => row.phase === 'CONFIRMED' && matchingAttempt(row, draft));
 }
 
-const closeoutLocks = new Set<string>();
 export type NormalDossierSyncStage = SignedSyncStage | 'closeout';
+type ProgressListener = (stage: NormalDossierSyncStage) => void;
+type CloseoutFlight = {
+  owner: QueueIdentity;
+  recheckExpiry: boolean;
+  source: ReturnType<typeof resolveCloseoutSource>;
+  result: ReturnType<typeof runCloseout>;
+  listeners: Set<ProgressListener>;
+  stage?: NormalDossierSyncStage;
+};
+const closeoutLocks = new Map<string,CloseoutFlight>();
+
+function assertSelected(record: OfflineJournalRecord | undefined, selected?: OfflineJournalRecord) {
+  if (selected && (!record || record.id !== selected.id || record.key !== selected.key || record.body !== selected.body ||
+      record.projectId !== selected.projectId || record.identity.scope !== selected.identity.scope ||
+      !sameOfflinePartition(record.identity,selected.identity))) throw Error('offline_batch_source_changed');
+}
+
+async function resolveCloseoutSource(identity: QueueIdentity, projectId: string, taskId: string, selected?: OfflineJournalRecord) {
+  const journal = await openOfflineJournal(identity);crewReadGuard(identity);
+  const rows = await journal.list();crewReadGuard(identity);
+  const candidates = rows.filter(row => row.projectId === projectId && sameOfflinePartition(row.identity,identity) &&
+    offlineRepairDossierTaskId(row) === taskId);
+  if (candidates.length > 1) throw Error('normal_offline_source_changed');
+  assertSelected(candidates[0],selected);
+  const record = candidates[0] ?? await sealNormalOfflineRepair(identity,projectId,taskId);
+  crewReadGuard(identity);
+  return {record,rows};
+}
+
 /** Both manual entry points resume the same batch and immutable closeout commands. */
 export async function syncNormalOfflineDossier(identity: QueueIdentity, projectId: string, taskId: string,
   selected?: OfflineJournalRecord, onStage?: (stage: NormalDossierSyncStage) => void, recheckExpiry = false) {
+  crewReadGuard(identity);
   const context = currentFieldContext(projectId, taskId);
   if (!context || context.scope !== identity.scope || context.actor !== identity.actor || context.environment !== identity.environment)
     throw Error('field_session_changed');
   const lock = JSON.stringify([identity.environment,identity.actor,projectId,taskId]);
-  if (closeoutLocks.has(lock)) throw Error('repair_busy');
-  closeoutLocks.add(lock);
-  try {
-    const journal = await openOfflineJournal(identity), rows = await journal.list();crewReadGuard(identity);
-    const candidates = rows.filter(row => row.projectId === projectId && sameOfflinePartition(row.identity,identity) &&
-      offlineRepairDossierTaskId(row) === taskId);
-    if (candidates.length > 1) throw Error('normal_offline_source_changed');
-    const existing = candidates[0];
-    if (selected && (!existing || selected.id !== existing.id || selected.body !== existing.body || selected.key !== existing.key))
-      throw Error('offline_batch_source_changed');
-    const record = existing ?? await sealNormalOfflineRepair(identity,projectId,taskId);
+  const active = closeoutLocks.get(lock);
+  if (active) {
+    if (recheckExpiry || active.recheckExpiry || active.owner.scope !== identity.scope ||
+        !sameOfflinePartition(active.owner,identity)) throw Error('repair_busy');
+    const {record} = await active.source;crewReadGuard(identity);
+    if (record.proof.fastTrackP1 || record.proof.fastTrackDossier) throw Error('repair_busy');
+    assertSelected(record,selected);
+    if (onStage) {
+      active.listeners.add(onStage);
+      if (active.stage) onStage(active.stage);
+    }
+    const result = await active.result;crewReadGuard(identity);
+    return result;
+  }
+  const source = resolveCloseoutSource(identity,projectId,taskId,selected);
+  const listeners = new Set<ProgressListener>(onStage ? [onStage] : []);
+  const flight: CloseoutFlight = {owner:identity,recheckExpiry,source,listeners,
+    result:source.then(({record,rows}) => runCloseout(identity,projectId,taskId,context,record,rows,stage => {
+      flight.stage = stage;
+      for (const listener of listeners) listener(stage);
+    },recheckExpiry))};
+  closeoutLocks.set(lock,flight);
+  try { return await flight.result; } finally { closeoutLocks.delete(lock); }
+}
+
+async function runCloseout(identity: QueueIdentity, projectId: string, taskId: string,
+    context: NonNullable<ReturnType<typeof currentFieldContext>>, record: OfflineJournalRecord,
+    rows: OfflineJournalRecord[], onStage: ProgressListener, recheckExpiry: boolean) {
+    crewReadGuard(identity);
     const original = await readHistoricalFieldDraft(context,record.identity.scope);crewReadGuard(identity);
     const progress = assertNormalOfflineBatch(record,original,identity);
     if (record.identity.scope !== identity.scope && !rows.some(row => row.projectId === projectId && row.phase === 'RECONCILED' &&
@@ -182,5 +229,4 @@ export async function syncNormalOfflineDossier(identity: QueueIdentity, projectI
     const attempt = prior ?? await prepareRepairAttempt(repair,repairOps);crewReadGuard(identity);
     const result = await dispatchRepair(repair,attempt.key,repairOps);crewReadGuard(identity);
     return {record:synced,submitted:result.phase === 'CONFIRMED' && matchingAttempt(result,draft)};
-  } finally { closeoutLocks.delete(lock); }
 }

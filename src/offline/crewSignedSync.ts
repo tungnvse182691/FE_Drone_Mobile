@@ -174,11 +174,48 @@ export async function reconcileSignedBatch(record:OfflineJournalRecord,authority
   crewReadGuard(authority);
   if(record.phase!=='RECEIVED'||record.path!==offlineProjectPath(record.projectId)+'/sync'||record.proof.kind!=='signed-field-batch')throw Error('offline_batch_receipt_required');
   const received=record.receipt as OfflineBatchReceipt;validateBatch(received);
-  const readback=await readOfflineResource<OfflineBatchReceipt>(authority,record.projectId,'batches',received.batchId);
-  validateBatch(readback);
-  if(readback.batchId!==received.batchId)throw Error('offline_batch_readback_mismatch');
   const expected=sourceDescriptors(record);
-  if(readback.items.length!==expected.length||received.items.length!==expected.length)throw Error('offline_batch_readback_mismatch');
+  // One shared budget for the whole NORMAL receipt. Never repeat a mutation
+  // or a checkpoint, and don't stack retries on top of the HTTP client's.
+  const normalKinds = ['REPAIR_ASSESSMENT','REPAIR_EXECUTION_START','REPAIR_EXECUTION_FINISH'];
+  const normal = !record.proof.fastTrackP1 && !record.proof.fastTrackDossier && expected.length===normalKinds.length &&
+    expected.every((d,index)=>d.kind===normalKinds[index] && resourceId(d.taskId) && d.taskId===expected[0].taskId);
+  const delays = normal && !record.terminalItems?.length ? [1000, 2500] : [];
+  async function read<T>(kind:'batches'|'origins', id:string, pending?:(value:T)=>boolean):Promise<T> {
+    for (;;) {
+      crewReadGuard(authority);
+      try {
+        const value=await readOfflineResource<T>(authority,record.projectId,kind,id);
+        crewReadGuard(authority);
+        if(!delays.length || !pending?.(value))return value;
+      } catch(error) {
+        const e=error as {code?:string;config?:{__transportRetries?:number};response?:{status?:number;data?:{retryable?:boolean};headers?:Record<string,unknown>}};
+        const status=e?.response?.status;
+        if(!delays.length || e?.config?.__transportRetries || e?.response?.data?.retryable===false ||
+          e?.response?.headers?.['retry-after'] || !(status===undefined
+            ? ['ERR_NETWORK','ETIMEDOUT','ECONNABORTED'].includes(e?.code??'')
+            : [408,502,503,504].includes(status)))throw error;
+      }
+      await new Promise<void>(resolve=>setTimeout(resolve,delays.shift()!));
+    }
+  }
+  function checkBatch(batch:OfflineBatchReceipt) {
+    validateBatch(batch);
+    if(batch.batchId!==received.batchId || batch.items.length!==expected.length || received.items.length!==expected.length)
+      throw Error('offline_batch_readback_mismatch');
+  }
+  const readback=await read<OfflineBatchReceipt>('batches',received.batchId,batch=>{
+    checkBatch(batch);
+    return batch.items.some(i=>i.state==='PENDING_DEPENDENCY') && expected.every(d=>{
+      const a=received.items.find(i=>i.originId===d.originId), b=batch.items.find(i=>i.originId===d.originId);
+      if(!a||!b||a.kind!==d.kind||b.kind!==d.kind)return false;
+      if(durable(b,d))return durable(a,d) ? a.canonicalOriginId===b.canonicalOriginId : a.state==='PENDING_DEPENDENCY'&&!a.durableAcknowledgment;
+      return a.state==='PENDING_DEPENDENCY' && !a.durableAcknowledgment && b.state==='PENDING_DEPENDENCY' &&
+        !b.durableAcknowledgment && b.effectId===null && b.canonicalOriginId===null &&
+        ['not_processed','dependency_not_committed','evidence_verification_pending'].includes(b.code??'');
+    });
+  });
+  checkBatch(readback);
   const journal=await openOfflineJournal(authority);
   let next=record,verifiedCount=0;
   for(const d of expected){
@@ -192,7 +229,7 @@ export async function reconcileSignedBatch(record:OfflineJournalRecord,authority
     if((a.durableAcknowledgment||['COMMITTED','REPLAYED'].includes(a.state))&&!wasDurable)throw Error('offline_batch_readback_mismatch');
     if(!wasDurable&&['PENDING_DEPENDENCY','REJECTED','CONFLICT','STALE_SNAPSHOT'].includes(a.state)&&terminal(b,d)){
       if(a.state!=='PENDING_DEPENDENCY'&&(a.state!==b.state||a.code!==b.code))throw Error('offline_batch_readback_mismatch');
-      const origin=await readOfflineResource<OfflineItemReceipt>(authority,record.projectId,'origins',String(d.originId));crewReadGuard(authority);
+      const origin=await read<OfflineItemReceipt>('origins',String(d.originId));crewReadGuard(authority);
       if(!terminal(origin,d)||origin.state!==b.state||origin.code!==b.code||origin.serverReceivedAt!==b.serverReceivedAt)throw Error('offline_origin_readback_mismatch');
       const previousExpiry=fastTrackExpiryCheckpoint(next);
       // A server replay can retain the same refusal with a fresh observation time.
@@ -208,7 +245,7 @@ export async function reconcileSignedBatch(record:OfflineJournalRecord,authority
       continue;
     }
     if(a.canonicalOriginId!==null&&a.canonicalOriginId!==b.canonicalOriginId)throw Error('offline_origin_readback_mismatch');
-    const origin=await readOfflineResource<OfflineItemReceipt>(authority,record.projectId,'origins',String(d.originId));
+    const origin=await read<OfflineItemReceipt>('origins',String(d.originId));
     crewReadGuard(authority);
     if(!durable(origin,d)||origin.canonicalOriginId!==b.canonicalOriginId)throw Error('offline_origin_readback_mismatch');
     await verifyVisitEffect(record,d,origin,authority);crewReadGuard(authority);
