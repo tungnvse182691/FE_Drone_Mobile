@@ -12,6 +12,7 @@ export interface FieldPointScope {
 }
 export interface FieldPointSummary {
   id: string; parentTaskId: string; crewId: string; state: string; sourceState: string | null; version: string;
+  subjectKind?: 'ASSIGNED_DEFECT' | 'DISCOVERED_SOURCE' | string | null;
 }
 export interface FieldPoint extends FieldPointSummary {
   projectId: string; assignmentId: string; flowVersion: number; sourceVersion: string | null;

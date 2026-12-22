@@ -147,11 +147,9 @@ export function CrewFieldPointWorkflow({ task, offlineOnly = false, initialPoint
     if (!identity || !assignmentId) return null;
     const r2 = task.detail?.measurementExecutionMode === 'MEASURE_ONLY' ||
       task.detail?.measurementExecutionMode === 'POLICY_CONDITIONAL_REPAIR';
-    const subjectKind = task.detail?.fieldDiscoveryId || task.detail?.sourceKind === 'FIELD_OBSERVATION'
-      ? 'DISCOVERED_SOURCE' as const : 'ASSIGNED_DEFECT' as const;
     return {
       projectId: task.projectId, taskId: task.id, assignmentId,
-      ...(r2 ? { flowVersion: 3 as const, subjectKind } : {}),
+      ...(r2 ? { flowVersion: 3 as const } : {}),
     };
   },
   [identity?.actor, identity?.scope, task.projectId, task.id, assignmentId, task.detail?.measurementExecutionMode,
@@ -192,9 +190,11 @@ function PointList({ owner, scope, task, offlineOnly, initialPointId, section }:
   });
   const refreshSigned = signedRecord.refetch;
   const addPoint = (recover = false, replay = false) => void run(async () => {
-    const result = recover ? await recoverFieldPointCommand(owner, scope, 'record', replay) : await (async () => {
+    const existingAssigned = points.data?.some(point => point.subjectKind === 'ASSIGNED_DEFECT') ?? false;
+    const recordScope = scope.flowVersion === 3 ? { ...scope, subjectKind: existingAssigned ? 'DISCOVERED_SOURCE' as const : 'ASSIGNED_DEFECT' as const } : scope;
+    const result = recover ? await recoverFieldPointCommand(owner, recordScope, 'record', replay) : await (async () => {
       const fresh = await readPointParent(owner, scope);
-      return recordFieldPoint(owner, scope, fresh.etag);
+      return recordFieldPoint(owner, recordScope, fresh.etag);
     })();
     checkFieldPointSession(owner);
     setSelected(result.pointId);
@@ -385,9 +385,9 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
         const saved = await readPointDraft<DiscoveryForm>(owner, draftId);
         return { ...cache.detail, saved };
       }
-      const [history, source, saved] = await Promise.all([
-        readFieldPointHistory(owner, scope, pointId),
-        scope.flowVersion === 3 && scope.subjectKind === 'ASSIGNED_DEFECT' ? Promise.resolve(null) : readFieldPointSource(owner, scope, pointId),
+      const history = await readFieldPointHistory(owner, scope, pointId);
+      const [source, saved] = await Promise.all([
+        scope.flowVersion === 3 && history.point.subjectKind === 'ASSIGNED_DEFECT' ? Promise.resolve(null) : readFieldPointSource(owner, scope, pointId),
         readPointDraft<DiscoveryForm>(owner, draftId),
       ]);
       if (source && history.point.sourceVersion !== source.version) throw Error('field_point_snapshot_changed');
@@ -466,7 +466,7 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
   // Policy MEASURE_ONLY still has an assessment/referral path. Only legacy measure-only
   // tasks use the source-only presentation and may skip assessment entirely.
   const sourceOnly = task.mode === 'MEASURE_ONLY' && !policyFlow;
-  const measureOnlyPolicy = policyFlow && task.mode === 'MEASURE_ONLY';
+  const measureOnlyPolicy = policyFlow && point.assignmentMode === 'MEASURE_ONLY';
   const policyConfig = useMemo(() => {
     let value: unknown = task.measurementScope;
     if (typeof value === 'string') { try { value = JSON.parse(value); } catch { value = null; } }
@@ -510,9 +510,13 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
   const validatedSource = () => buildDiscoveryBody(form, usableGrant);
   const preparedAssessment = () => {
     if (policyFlow) {
-      const baseline = policyFacts;
-      const baselineScope = objectValue(baseline?.scope);
-      const baselineLocation = objectValue(baseline?.locationProof);
+      // A freshly recorded R2 point has no measurement.facts yet. Build the
+      // assessment from server-provided task configuration and entered values.
+      const baseline = policyFacts ?? {};
+      const configuredScope = objectValue(policyConfig?.scope);
+      const configuredLocation = objectValue(policyConfig?.locationProof);
+      const baselineScope = objectValue(baseline.scope) ?? configuredScope;
+      const baselineLocation = objectValue(baseline.locationProof) ?? configuredLocation;
       const baselineMeasurements = Array.isArray(baseline?.measurements) ? baseline.measurements : [];
       const configuredChecklist = typeof baseline?.checklistVersion === 'string' ? baseline.checklistVersion :
         typeof policyConfig?.checklistVersion === 'string' ? policyConfig.checklistVersion : '';
@@ -522,7 +526,7 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
       };
       const scopeValues = { fromMeters: numeric(form.scope.fromMeters), toMeters: numeric(form.scope.toMeters),
         offsetFromMeters: numeric(form.scope.offsetFromMeters), offsetToMeters: numeric(form.scope.offsetToMeters) };
-      if (!baseline || !baselineScope || !baselineLocation || !configuredChecklist || !form.segmentConfirmed ||
+      if (!baselineScope || !baselineLocation || !configuredChecklist || !form.segmentConfirmed ||
           !Number.isFinite(scopeValues.fromMeters) || !Number.isFinite(scopeValues.toMeters) || !Number.isFinite(Number(form.chainage)))
         throw Error('field_policy_facts_missing');
       const measurements = (baselineMeasurements.length ? baselineMeasurements : policyRules).map((rule: any) => {
@@ -642,7 +646,7 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
         intents.push({ pointId, action, body: { ...validatedSource(), originId, evidence: [] },
           captures: signedPointCaptures(photos, selected, ['BEFORE'], 1) });
       } else {
-        if (!canEditAssessment || !fieldPointSourcePublished(point) || (!policyFlow && !usableGrant) || point.executionTimeBasis !== 'NOT_STARTED')
+        if (!canEditAssessment || (!policyFlow && !fieldPointSourcePublished(point)) || (!policyFlow && !usableGrant) || point.executionTimeBasis !== 'NOT_STARTED')
           throw Error('field_point_parent_locked');
         const assessmentOrigin = uuidv4();
         const prepared = preparedAssessment();
@@ -650,7 +654,7 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
           ? { originId: assessmentOrigin, ...prepared, photos: [] }
           : { originId: assessmentOrigin, source: { ...prepared, originId: assessmentOrigin, evidence: [] }, photos: [] },
           captures: signedPointCaptures(photos, selected, ['BEFORE', 'MEASUREMENT'], 3) },
-        ...(action === 'start' ? [{ pointId, action: 'start' as const, body: { originId: assessmentOrigin, dependencyId: assessmentOrigin }, captures: [], occurredAt: new Date().toISOString() }] : []));
+        ...(action === 'start' ? [{ pointId, action: 'start' as const, body: { originId: uuidv4(), dependencyId: assessmentOrigin }, captures: [], occurredAt: new Date().toISOString() }] : []));
       }
     } else {
       if (!start || !point.startedAt) throw Error('field_point_lineage_invalid');
@@ -934,7 +938,7 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
         ['FINISHED', 'SUPPLEMENT_REQUIRED'].includes(point.state);
       if (!open || (sourceOnly && purpose !== 'BEFORE') || (purpose === 'MEASUREMENT' && !policyFlow && !fieldPointSourcePublished(point)) ||
           (!signedAfter && !pointCaptureAllowed(point, purpose)) || purpose !== 'AFTER' && !canEditAssessment ||
-          purpose === 'MEASUREMENT' && !usableGrant && !guided ||
+          purpose === 'MEASUREMENT' && !policyFlow && !usableGrant && !guided ||
           purpose === 'AFTER' && (!finish || !point.finishedAt)) return null;
       const local = photos.filter(photo => photo.purpose === purpose && (purpose !== 'AFTER' || !priorAfterIds.has(photo.id)));
       const count = local.filter(photo => !excluded.includes(photo.id)).length + (!signing && purpose === 'AFTER' ? retainedAfter.length : 0);
@@ -954,7 +958,7 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
           <Action title={excluded.includes(photo.id) ? `Dùng lại ảnh ${index + 1}` : `Bỏ chọn ảnh ${index + 1}`}
             busy={busy || (excluded.includes(photo.id) && count >= 5)} onPress={() => togglePhoto(photo.id)} />
         </View>)}
-        <Action style={styles.photoAction} title={`Chụp ${photoTitle[purpose].toLowerCase()}`} busy={busy || count >= 5 || (purpose === 'MEASUREMENT' && !usableGrant)} onPress={() => openCamera(purpose)} />
+        <Action style={styles.photoAction} title={`Chụp ${photoTitle[purpose].toLowerCase()}`} busy={busy || count >= 5 || (purpose === 'MEASUREMENT' && !policyFlow && !usableGrant)} onPress={() => openCamera(purpose)} />
       </View>;
     })}
     {profile && <>
@@ -967,9 +971,9 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
       <Action title="Kiểm tra lại điều kiện" busy={busy} onPress={() => execute(() =>
         writePointDraft(owner, selectionId, selectionKind, { ...selection, recheckAssessmentId: assessment.id }))} />
     </>}
-    {open && policyFlow && assessment && point.subjectVersion &&
-      (point.evaluation?.fastTrackDisposition === 'NORMAL_CANDIDATE' || point.evaluation?.fastTrackDisposition === 'READY_NORMAL' || point.evaluation?.fastTrackDisposition === 'NORMAL_REQUIRED' || point.state === 'NORMAL_REQUIRED') &&
-      <Action title={point.normalReferral ? 'Đã gửi đề nghị chuyển NORMAL' : 'Gửi hồ sơ đo sang NORMAL'} primary={!point.normalReferral} busy={busy || !!point.normalReferral}
+    {open && policyFlow && assessment && point.subjectVersion && point.evaluation?.measurementReadiness === 'READY' &&
+      (point.evaluation?.fastTrackDisposition === 'NORMAL_CANDIDATE' || point.evaluation?.fastTrackDisposition === 'ELIGIBLE') &&
+      <Action title={point.normalReferral && !['SUPPLEMENT_REQUIRED', 'REJECTED'].includes(point.normalReferral.state ?? '') ? 'Đã gửi đề nghị chuyển NORMAL' : 'Gửi hồ sơ đo sang NORMAL'} primary={!point.normalReferral || ['SUPPLEMENT_REQUIRED', 'REJECTED'].includes(point.normalReferral.state ?? '')} busy={busy || !!point.normalReferral && !['SUPPLEMENT_REQUIRED', 'REJECTED'].includes(point.normalReferral.state ?? '')}
         onPress={referNormal} />}
     {open && !sourceOnly && !measureOnlyPolicy && fieldPointFinishAllowed(point, start) && (!signing || canSignFinish) &&
       <Action title={signing ? 'Ký kết thúc sửa' : 'Kết thúc sửa nhanh'} primary busy={busy} onPress={signing ? () => sign('finish') : finishRepair} />}

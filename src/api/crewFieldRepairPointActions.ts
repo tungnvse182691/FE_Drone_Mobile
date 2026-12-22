@@ -250,7 +250,6 @@ async function authorizeCommand(owner: QueueIdentity, scope: FieldPointScope, co
       throw Error('field_point_lineage_invalid');
     return;
   }
-  if (task.mode === 'MEASURE_ONLY') throw Error('field_point_parent_locked');
   if (command.action === 'incidents') {
     const { reason, startOriginId, photos } = command.body;
     if (!isCrewResourceId(startOriginId) || typeof reason !== 'string' || !reason.trim() || reason.length > 1000 ||
@@ -261,6 +260,11 @@ async function authorizeCommand(owner: QueueIdentity, scope: FieldPointScope, co
   checkFieldPointSession(owner);
   const assessment = entries.find(entry => entry.id === point.latestAssessmentId && entry.actorId === owner.actor && entry.kind === 'ASSESSMENT');
   const policyFlow = scope.flowVersion === 3 && ['MEASURE_ONLY', 'POLICY_CONDITIONAL_REPAIR'].includes(point.assignmentMode ?? '');
+  // The parent task mode is legacy metadata. R2 admission is decided per
+  // point, so a MEASURE_ONLY parent must not block a conditional point that
+  // the server admitted for repair.
+  if (task.mode === 'MEASURE_ONLY' && !policyFlow && command.action === 'starts')
+    throw Error('field_point_parent_locked');
   if (!assessment || assessment.reasonCodes.length || assessment.id !== command.body.dependencyId ||
       point.state !== 'ASSESSED' || (!policyFlow && !fieldPointSourcePublished(point)) || command.ifMatch !== `"${point.version}"` ||
       point.executionTimeBasis !== 'NOT_STARTED') throw Error('field_point_parent_locked');

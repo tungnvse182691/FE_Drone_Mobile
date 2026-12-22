@@ -58,10 +58,12 @@ function validate(detail: Detail, owner: QueueIdentity, scope: FieldPointScope, 
 // Cache only fields rendered or needed to establish signed dependencies. No arbitrary transport payloads.
 function projectDetail({ point, source, entries }: Detail): Detail {
   const { id, projectId, parentTaskId, assignmentId, crewId, state, sourceState, version, sourceVersion, flowVersion,
+    subjectKind, subjectVersion, assignmentMode, policySetId, policySetRevisionId, evaluation, measurement, normalReferral,
     latestAssessmentId, latestSubmissionId, startedAt, finishedAt, windowExpiresAt, executionTimeBasis } = point;
   const claimedStartedAt = (point as {claimedStartedAt?: string}).claimedStartedAt;
   const cachedPoint = { id, projectId, parentTaskId, assignmentId, crewId, state, sourceState, version, sourceVersion,
-    flowVersion, latestAssessmentId, latestSubmissionId, startedAt, finishedAt, windowExpiresAt, executionTimeBasis, claimedStartedAt };
+    flowVersion, subjectKind, subjectVersion, assignmentMode, policySetId, policySetRevisionId, evaluation, measurement, normalReferral,
+    latestAssessmentId, latestSubmissionId, startedAt, finishedAt, windowExpiresAt, executionTimeBasis, claimedStartedAt };
   const payload = (value: Record<string, unknown>) => Object.fromEntries(Object.entries(value).filter(([key, v]) =>
     ['reason','dependencyId','decision','submissionId','description','defectTypeCode','observedAt','severity'].includes(key) &&
     (typeof v === 'string' || typeof v === 'number')));
@@ -87,10 +89,9 @@ export async function downloadPointHistoryCache(owner: QueueIdentity, scope: Fie
   const points: Index['points'] = [];
   for (const { id } of authority.points) {
     guard();
-    const [history, source] = await Promise.all([
-      readFieldPointHistory(owner, scope, id),
-      scope.flowVersion === 3 && scope.subjectKind === 'ASSIGNED_DEFECT' ? Promise.resolve(null) : readFieldPointSource(owner, scope, id),
-    ]);
+    const history = await readFieldPointHistory(owner, scope, id);
+    const source = scope.flowVersion === 3 && history.point.subjectKind === 'ASSIGNED_DEFECT'
+      ? null : await readFieldPointSource(owner, scope, id);
     guard();
     const raw = { ...history, source };
     validate(raw, owner, scope, task, authority, id);
