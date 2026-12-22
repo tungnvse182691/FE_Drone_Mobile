@@ -11,10 +11,10 @@ export interface FieldPointScope {
   subjectKind?: 'ASSIGNED_DEFECT' | 'DISCOVERED_SOURCE';
 }
 export interface FieldPointSummary {
-  id: string; parentTaskId: string; crewId: string; state: string; sourceState: string; version: string;
+  id: string; parentTaskId: string; crewId: string; state: string; sourceState: string | null; version: string;
 }
 export interface FieldPoint extends FieldPointSummary {
-  projectId: string; assignmentId: string; flowVersion: number; sourceVersion: string;
+  projectId: string; assignmentId: string; flowVersion: number; sourceVersion: string | null;
   subjectKind?: 'ASSIGNED_DEFECT' | 'DISCOVERED_SOURCE' | string | null;
   defectId?: string | null; sourceId?: string | null;
   assignmentMode?: 'PROJECT_POLICY' | string | null;
@@ -59,15 +59,18 @@ function pointPath(scope: FieldPointScope, id: string) {
 
 function validateSummary(item: FieldPointSummary, owner: QueueIdentity, scope: FieldPointScope) {
   if (!isCrewResourceId(item?.id) || item.parentTaskId !== scope.taskId || item.crewId !== owner.actor ||
-      ![item.state, item.sourceState].every(value => typeof value === 'string' && value.trim()) ||
+      ![item.state].every(value => typeof value === 'string' && value.trim()) ||
+      (scope.flowVersion !== 3 && !(typeof item.sourceState === 'string' && item.sourceState.trim())) ||
       !isRepairItemVersion(item.version)) throw Error('field_point_lineage_invalid');
 }
 
 export function validateFieldPoint(point: FieldPoint, owner: QueueIdentity, scope: FieldPointScope, id: string, etag?: unknown) {
   validateSummary(point, owner, scope);
   const r2 = scope.flowVersion === 3;
+  const assignedPolicy = r2 && point.subjectKind === 'ASSIGNED_DEFECT';
   if (point.id !== id || point.projectId !== scope.projectId || point.assignmentId !== scope.assignmentId ||
-      point.flowVersion !== (r2 ? 3 : 2) || !isRepairItemVersion(point.sourceVersion) ||
+      point.flowVersion !== (r2 ? 3 : 2) ||
+      (assignedPolicy ? point.sourceVersion !== null || point.sourceState !== null : !isRepairItemVersion(point.sourceVersion)) ||
       (r2 && (!point.subjectKind || (scope.subjectKind && point.subjectKind !== scope.subjectKind))) ||
       (etag !== undefined && etag !== `"${point.version}"`)) throw Error('field_point_lineage_invalid');
   return point;
@@ -115,10 +118,16 @@ export async function readFieldPointHistory(owner: QueueIdentity, scope: FieldPo
     if (page.point.version !== point.version || page.point.sourceVersion !== point.sourceVersion ||
         !Array.isArray(page.entries)) throw Error('field_point_snapshot_changed');
     for (const entry of page.entries) {
+      const payload = entry?.payload as Record<string, unknown> | null;
+      const r2Photos = payload && Array.isArray(payload.photos) ? payload.photos : [];
+      const r2Reasons = payload && Array.isArray(payload.admissionReasons) ? payload.admissionReasons :
+        (payload && Array.isArray(payload.reasonCodes) ? payload.reasonCodes : []);
+      const photos = Array.isArray(entry.photos) ? entry.photos : r2Photos;
+      const reasonCodes = Array.isArray(entry.reasonCodes) ? entry.reasonCodes : r2Reasons;
       if (!isCrewResourceId(entry?.id) || !isCrewResourceId(entry.originId) || !isCrewResourceId(entry.actorId) ||
-          !entry.payload || typeof entry.payload !== 'object' || Array.isArray(entry.payload) || !Array.isArray(entry.photos) || !Array.isArray(entry.reasonCodes)) throw Error('field_point_lineage_invalid');
+          !payload || typeof payload !== 'object' || Array.isArray(payload) || !Array.isArray(photos) || !Array.isArray(reasonCodes)) throw Error('field_point_lineage_invalid');
       if (entries.has(entry.id)) throw Error('field_point_duplicate');
-      entries.set(entry.id, entry);
+      entries.set(entry.id, { ...entry, photos, reasonCodes });
     }
     cursor = page.nextAfterEntryId ?? null;
     if (cursor !== null) {

@@ -3,13 +3,13 @@ import { crewAssignmentEndRevision, hasCrewAssignmentEnded } from './crewAssignm
 import { checkFieldPointSession, fieldPointDraftId, pointParentAllowed, readFieldPointHistory, readFieldPointSource,
   readPointDraft, validateFieldPoint, writePointDraft, type FieldPointScope } from './crewFieldRepairPointActions';
 import { matchingPointPin, readPointSigningContext } from './crewPointSigningContext';
-import type { OfflinePointAuthority, SourceSnapshot } from './crewOfflineWorkflow';
+import type { OfflinePointAuthority, OfflinePolicyPointAuthority, SourceSnapshot } from './crewOfflineWorkflow';
 import { generateChecksum } from '../offline/checksum';
 import type { QueueIdentity } from '../offline/upload-queue';
 
 const kind = 'crew_field_point_signed_cache_v1';
 type History = Awaited<ReturnType<typeof readFieldPointHistory>>;
-type Detail = History & { source: Awaited<ReturnType<typeof readFieldPointSource>> };
+type Detail = History & { source: Awaited<ReturnType<typeof readFieldPointSource>> | null };
 type Index = { binding: string; points: { id: string; checksum: string }[] };
 const listeners = new Set<() => void>();
 export function subscribePointHistoryCache(listener: () => void) {
@@ -36,13 +36,19 @@ async function current(owner: QueueIdentity, scope: FieldPointScope, task: Field
   return { authority, guard, binding, key };
 }
 function validate(detail: Detail, owner: QueueIdentity, scope: FieldPointScope, task: FieldTaskViewFact,
-  authority: OfflinePointAuthority, id: string) {
+  authority: OfflinePointAuthority | OfflinePolicyPointAuthority, id: string) {
   const { source, point, entries } = detail;
   validateFieldPoint(point, owner, scope, id);
-  requireCache(matchingPointPin(authority, point, task) && source.id === id && source.crewId === owner.actor &&
-    source.parentTaskId === scope.taskId && source.parentAssignmentId === scope.assignmentId && source.projectId === scope.projectId &&
-    source.version === point.sourceVersion && source.state === point.sourceState && Array.isArray(source.reasonCodes));
-  for (const history of [entries, source.history]) {
+  const assignedPolicy = authority.schemaVersion === 4 && point.subjectKind === 'ASSIGNED_DEFECT';
+  if (assignedPolicy) {
+    requireCache(source === null && point.sourceVersion === null && point.sourceState === null);
+  } else {
+    if (!source) throw Error('field_point_snapshot_changed');
+    requireCache(source.id === id && source.crewId === owner.actor &&
+      source.parentTaskId === scope.taskId && source.parentAssignmentId === scope.assignmentId && source.projectId === scope.projectId &&
+      source.version === point.sourceVersion && source.state === point.sourceState && Array.isArray(source.reasonCodes));
+  }
+  for (const history of [entries, source?.history ?? []]) {
     requireCache(Array.isArray(history) && new Set(history.map(e => e.id)).size === history.length);
     for (const e of history) requireCache(isCrewResourceId(e.id) && isCrewResourceId(e.actorId) && typeof e.kind === 'string' &&
       e.payload && typeof e.payload === 'object' && Array.isArray(e.reasonCodes) && e.reasonCodes.every(code => typeof code === 'string'));
@@ -65,9 +71,9 @@ function projectDetail({ point, source, entries }: Detail): Detail {
         ? { source: { grantId: (data.source as { grantId: string }).grantId } } : {}),
     }, photos: photos.map(({ fileId, captureOriginId, purpose,
       checksumSha256, fileVersion, capturedAt }) => ({ fileId, captureOriginId, purpose, checksumSha256, fileVersion, capturedAt })) })),
-    source: { id, projectId, parentTaskId, parentAssignmentId: assignmentId, crewId, state: source.state, version: source.version,
+    source: source ? { id, projectId, parentTaskId, parentAssignmentId: assignmentId, crewId, state: source.state, version: source.version,
       createdAt: source.createdAt, reasonCodes: source.reasonCodes, defectId: source.defectId, repair: null,
-      history: source.history.map(({ id, kind, actorId, reasonCodes, payload: data }) => ({ id, kind, actorId, reasonCodes, payload: payload(data) })) } };
+      history: source.history.map(({ id, kind, actorId, reasonCodes, payload: data }) => ({ id, kind, actorId, reasonCodes, payload: payload(data) })) } : null };
 }
 
 /** Explicit download only. Publish the index after all pinned histories are verified. */
@@ -81,7 +87,10 @@ export async function downloadPointHistoryCache(owner: QueueIdentity, scope: Fie
   const points: Index['points'] = [];
   for (const { id } of authority.points) {
     guard();
-    const [history, source] = await Promise.all([readFieldPointHistory(owner, scope, id), readFieldPointSource(owner, scope, id)]);
+    const [history, source] = await Promise.all([
+      readFieldPointHistory(owner, scope, id),
+      scope.flowVersion === 3 && scope.subjectKind === 'ASSIGNED_DEFECT' ? Promise.resolve(null) : readFieldPointSource(owner, scope, id),
+    ]);
     guard();
     const raw = { ...history, source };
     validate(raw, owner, scope, task, authority, id);

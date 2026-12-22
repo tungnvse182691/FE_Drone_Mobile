@@ -376,8 +376,9 @@ const KIND='C10BC_IMMUTABLE_COMMAND_V1';
 const ARTIFACT_KIND='C10BC_HANDOVER_ARTIFACT_V1';
 const rowKind=(r:OfflineIntent)=>r.proof.kind==='handover-artifact'?ARTIFACT_KIND:KIND;
 const guid=(v:string)=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)&&v!=='00000000-0000-0000-0000-000000000000';
-const pointBatch = 'signed-point-v3-batch';
-const pointKinds = ['POINT_RECORD','POINT_SOURCE','POINT_ASSESSMENT','POINT_START','POINT_FINISH','POINT_SUBMISSION','POINT_INCIDENT'];
+const pointBatches = ['signed-point-v3-batch', 'signed-point-v4-policy-batch'];
+const isPointBatch = (value: unknown) => pointBatches.includes(String(value));
+const pointKinds = ['POINT_RECORD','POINT_SOURCE','POINT_ASSESSMENT','POINT_START','POINT_FINISH','POINT_SUBMISSION','POINT_INCIDENT','POINT_NORMAL_REFERRAL'];
 function safe(value:unknown,depth=0,seen=new Set<object>()):void {
   if(depth>64)throw Error('offline_journal_invalid');
   if(value===null||['string','boolean'].includes(typeof value))return;
@@ -394,7 +395,7 @@ function validateIntent(i:OfflineIntent):OfflineRecord {
     !/^https?:\/\/[^@?#\s]+$/.test(i.identity.environment)||!/^\/[a-zA-Z0-9/-]+$/.test(i.path)||
     !/^[\x21-\x7e]{1,150}$/.test(i.key)||typeof i.body!=='string'||i.body.length>24*1024*1024)throw Error('offline_intent_invalid');
   const body = JSON.parse(i.body) as OfflineRecord;
-  if (i.proof.kind === pointBatch) {
+  if (isPointBatch(i.proof.kind)) {
     const descriptors = i.proof.descriptors as OfflineRecord[], ops = body.operations as OfflineRecord[];
     if (i.path !== `/projects/${i.projectId}/offline/sync` || !Array.isArray(descriptors) || !descriptors.length ||
         !['taskId','assignmentId','registrationId','snapshotId','deviceId','sourceBatchId','pointId'].every(k=>guid(String(i.proof[k]))) ||
@@ -403,7 +404,9 @@ function validateIntent(i:OfflineIntent):OfflineRecord {
         body.batchId !== i.proof.sourceBatchId || body.sourceDeviceRegistrationId !== i.proof.registrationId ||
         ops.some((op, index) => {
           const d = descriptors[index];
-          return !d || !pointKinds.includes(String(op.kind)) || op.schemaVersion !== 3 || op.originalActorId !== i.identity.actor ||
+          return !d || !pointKinds.includes(String(op.kind)) ||
+            (i.proof.kind === 'signed-point-v4-policy-batch' ? op.schemaVersion !== 4 : op.schemaVersion !== 3) ||
+            (i.proof.kind === 'signed-point-v3-batch' && op.kind === 'POINT_NORMAL_REFERRAL') || op.originalActorId !== i.identity.actor ||
             op.originId !== op.effectId || !guid(String(op.originId)) || op.sourceDeviceId !== i.proof.deviceId ||
             op.taskId !== i.proof.taskId || op.snapshotId !== i.proof.snapshotId || op.assignmentId !== i.proof.assignmentId ||
             d.originId !== op.originId || d.effectId !== op.effectId || d.kind !== op.kind || d.pointResourceId !== i.proof.pointId ||
@@ -432,7 +435,7 @@ export function decodeOfflineJournalRecord(payload:string, onBody?: (record: Off
   }
   if(['RECEIVED','RECONCILED','REJECTED','CONFLICT'].includes(r.phase)&&r.receipt===undefined)throw Error('offline_receipt_missing');
   if(r.receipt!==undefined)safe(r.receipt);
-  const points = r.proof.kind === pointBatch;
+  const points = isPointBatch(r.proof.kind);
   const pointMatch = (i: VerifiedOfflineItem | TerminalOfflineItem) =>
     i.serverBatchId === (r.receipt as {batchId?:string})?.batchId && guid(String(i.serverBatchId)) &&
     (r.proof.descriptors as OfflineRecord[]).some(d=>d.originId===i.originId && d.kind===i.kind);
@@ -455,7 +458,7 @@ export function decodeOfflineJournalRecord(payload:string, onBody?: (record: Off
   if(r.terminalItems!==undefined){
     const v3=r.proof.kind==='signed-crew-capture-v3-batch';
     const descriptors=r.proof.descriptors as {originId:string;kind:string;effectId?:string}[];
-    if(!['signed-field-batch','handover-import','signed-crew-capture-v3-batch',pointBatch].includes(String(r.proof.kind))||!Array.isArray(descriptors)||!Array.isArray(r.terminalItems)||
+    if(!['signed-field-batch','handover-import','signed-crew-capture-v3-batch',...pointBatches].includes(String(r.proof.kind))||!Array.isArray(descriptors)||!Array.isArray(r.terminalItems)||
       new Set(r.terminalItems.map(i=>i.originId)).size!==r.terminalItems.length||r.terminalItems.some(i=>
         !guid(i.originId)||!guid(i.serverBatchId)||!['REJECTED','CONFLICT','STALE_SNAPSHOT'].includes(i.state)||
         !(i.code===null||typeof i.code==='string')||!Number.isFinite(Date.parse(i.serverReceivedAt))||
@@ -505,14 +508,14 @@ export function assertOfflineSourceIdentity(source: OfflineSourceRows, identity:
 export function subscribeOfflineJournal(owner: QueueIdentity, onChange: (record: OfflineJournalRecord) => void, includePreparation = false) {
   const listener = (changed: QueueIdentity, record: OfflineJournalRecord) => {
     if (!sameOfflinePartition(owner, changed) || !sameQueueIdentity(owner)) return;
-    if (includePreparation || ['signed-field-batch',pointBatch,'session-confirm','revocation'].includes(String(record.proof.kind))) onChange(record);
+    if (includePreparation || ['signed-field-batch',...pointBatches,'session-confirm','revocation'].includes(String(record.proof.kind))) onChange(record);
   };
   journalListeners.add(listener);
   return () => { journalListeners.delete(listener); };
 }
 
 export function publishQueueChange(record: OfflineJournalRecord) {
-  if (!['signed-field-batch',pointBatch,'session-confirm','revocation','enrollment','snapshot'].includes(String(record.proof.kind))) return;
+  if (!['signed-field-batch',...pointBatches,'session-confirm','revocation','enrollment','snapshot'].includes(String(record.proof.kind))) return;
   const key = partition(record.identity);
   sourceRevisions.set(key, (sourceRevisions.get(key) ?? 0) + 1);
   for (const listener of journalListeners) {
@@ -530,10 +533,10 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
     if(!sameOfflinePartition(old.identity,owner))return false;
     const all=await rows(tx);
     let regId='';
-    if(['signed-field-batch',pointBatch,'handover-export','handover-import','handover-artifact'].includes(String(old.proof.kind)))regId=String(old.proof.registrationId??'');
+    if(['signed-field-batch',...pointBatches,'handover-export','handover-import','handover-artifact'].includes(String(old.proof.kind)))regId=String(old.proof.registrationId??'');
     else if(['admission-upload','point-upload-part','point-upload-complete'].includes(String(old.proof.kind))){
       const parent=all.find(r=>r.id===old.proof.batchIntentId&&r.projectId===old.projectId&&
-        ['signed-field-batch',pointBatch,'handover-import'].includes(String(r.proof.kind))&&sameOfflinePartition(r.identity,owner));
+        ['signed-field-batch',...pointBatches,'handover-import'].includes(String(r.proof.kind))&&sameOfflinePartition(r.identity,owner));
       regId=String(parent?.proof.registrationId??'');
     }else return false;
     if(!regId)return false;
@@ -593,7 +596,7 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
       const transitions:Record<OfflinePhase,OfflinePhase[]>={PREPARED:['IN_FLIGHT'],IN_FLIGHT:['UNKNOWN_OUTCOME','RECEIVED','REJECTED','CONFLICT'],
         UNKNOWN_OUTCOME:['IN_FLIGHT','RECEIVED','CONFLICT'],RECEIVED:['RECONCILED','IN_FLIGHT'],RECONCILED:[],REJECTED:[],CONFLICT:[]};
       if(!transitions[old.phase]?.includes(phase))throw Error('offline_transition_invalid');
-      if((old.proof.kind==='signed-field-batch'||old.proof.kind===pointBatch||(old.proof.kind==='handover-import'&&phase==='IN_FLIGHT'))&&old.terminalItems?.length)throw Error('offline_terminal_batch_retained');
+      if((old.proof.kind==='signed-field-batch'||isPointBatch(old.proof.kind)||(old.proof.kind==='handover-import'&&phase==='IN_FLIGHT'))&&old.terminalItems?.length)throw Error('offline_terminal_batch_retained');
       const next=decode(JSON.stringify({...old,phase,...(receipt===undefined?{}:{receipt})}));
       await db.withExclusiveTransactionAsync(async tx=>{
         guard();if(binding)await validateDeviceRecovery(tx,old,binding);
@@ -681,7 +684,7 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
     },
     /** Only the signed-batch reconciler supplies authenticated batch + origin GET facts. */
     async checkpointTerminal(old:OfflineJournalRecord,item:TerminalOfflineItem):Promise<OfflineJournalRecord>{
-      guard();if(old.phase!=='RECEIVED'||!['signed-field-batch',pointBatch,'handover-import'].includes(String(old.proof.kind))||!sameOfflinePartition(old.identity,owner))throw Error('offline_checkpoint_phase');
+      guard();if(old.phase!=='RECEIVED'||!['signed-field-batch',...pointBatches,'handover-import'].includes(String(old.proof.kind))||!sameOfflinePartition(old.identity,owner))throw Error('offline_checkpoint_phase');
       if((old.receipt as {batchId?:string})?.batchId!==item.serverBatchId)throw Error('offline_terminal_checkpoint_invalid');
       const merged=new Map((old.terminalItems??[]).map(i=>[i.originId,i])),prior=merged.get(item.originId);
       if(prior&&JSON.stringify(prior)!==JSON.stringify(item))throw Error('offline_checkpoint_conflict');
@@ -727,7 +730,7 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
           r.proof.kind==='admission-upload'&&r.proof.restartUploadId===copy.proof.restartUploadId))
           throw Error('offline_journal_cas_failed');
         if (['admission-upload','point-upload-part','point-upload-complete'].includes(String(copy.proof.kind)) &&
-            records.some(r=>r.id===copy.proof.batchIntentId&&r.proof.kind===pointBatch) &&
+            records.some(r=>r.id===copy.proof.batchIntentId&&isPointBatch(r.proof.kind)) &&
             records.some(r=>r.proof.batchIntentId===copy.proof.batchIntentId&&r.proof.kind===copy.proof.kind&&
               r.proof.originId===copy.proof.originId&&r.proof.captureOriginId===copy.proof.captureOriginId&&
               r.proof.partNumber===copy.proof.partNumber&&r.phase!=='REJECTED')) throw Error('offline_journal_cas_failed');
@@ -735,7 +738,7 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
         if(copy.proof.kind==='enrollment'&&records.some(r=>r.projectId===copy.projectId&&r.proof.kind==='enrollment'))throw Error('offline_existing_intent_reconciliation_required');
         if(copy.proof.kind==='snapshot'){
           const source=JSON.parse(copy.body);
-          if(records.some(r=>r.projectId===copy.projectId&&r.proof.kind===pointBatch&&r.proof.taskId===source.taskId&&
+          if(records.some(r=>r.projectId===copy.projectId&&isPointBatch(r.proof.kind)&&r.proof.taskId===source.taskId&&
             r.phase!=='RECONCILED'))throw Error('offline_pending_batch_reconciliation_required');
           const history=records.filter(r=>r.projectId===copy.projectId&&r.proof.kind==='snapshot'&&
             JSON.parse(r.body).taskId===source.taskId&&JSON.parse(r.body).deviceRegistrationId===source.deviceRegistrationId);
@@ -757,17 +760,17 @@ export async function openOfflineJournal(identity:QueueIdentity,connection?:SQLi
             if(online){const c=JSON.parse(online.payload);if(!['confirmed','rejected'].includes(c.phase)||c.readbackStatus!==200)throw Error('offline_online_command_reconciliation_required');}
           }else if(copy.proof.previousSnapshotIntentId)throw Error('offline_snapshot_source_mismatch');
         }
-        if (copy.proof.kind === pointBatch) {
+        if (isPointBatch(copy.proof.kind)) {
           const history = records.filter(r => r.projectId === copy.projectId);
           const head = history.filter(r => r.proof.kind === 'snapshot' && JSON.parse(r.body).taskId === copy.proof.taskId).at(-1);
-          if (!head || head.phase !== 'RECONCILED' || JSON.parse(head.body).prepareFieldPoints !== true ||
+          if (!head || head.phase !== 'RECONCILED' || (JSON.parse(head.body).prepareFieldPoints !== true && JSON.parse(head.body).prepareFieldPolicyPoints !== true) ||
               (head.receipt as OfflineRecord)?.id !== copy.proof.snapshotId ||
               (head.receipt as OfflineRecord)?.contentHash !== copy.proof.snapshotHash ||
               history.some(r => r.proof.kind === 'revocation' && r.proof.registrationId === copy.proof.registrationId))
             throw Error('offline_current_snapshot_required');
           const origins = new Set((copy.proof.descriptors as OfflineRecord[]).map(d=>d.originId));
           const createsPoint = (copy.proof.descriptors as OfflineRecord[]).some(d=>d.kind==='POINT_RECORD');
-          if (history.some(r => r.proof.kind === pointBatch &&
+          if (history.some(r => isPointBatch(r.proof.kind) &&
               ((r.proof.pointId === copy.proof.pointId && (r.phase !== 'RECONCILED' || r.proof.snapshotId === copy.proof.snapshotId)) ||
                 (createsPoint && r.proof.taskId === copy.proof.taskId && r.phase !== 'RECONCILED' &&
                   (r.proof.descriptors as OfflineRecord[]).some(d=>d.kind==='POINT_RECORD')) ||

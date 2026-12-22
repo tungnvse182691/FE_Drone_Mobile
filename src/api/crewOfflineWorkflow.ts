@@ -27,13 +27,21 @@ export interface OfflinePointAuthority {
 }
 
 /** R2 policy authority, kept separate from legacy V3 queues. */
-export interface OfflinePolicyPointAuthority extends Omit<OfflinePointAuthority, 'schemaVersion' | 'executionPermission' | 'grants'> {
+export interface OfflinePolicyPointAuthority extends Omit<OfflinePointAuthority, 'schemaVersion' | 'executionPermission' | 'grants' | 'points'> {
   schemaVersion: 4;
-  assignmentMode: string;
-  policySetRevisionId: string;
+  authorityMode?: string;
+  assignmentMode: 'MEASURE_ONLY' | 'POLICY_CONDITIONAL_REPAIR' | string;
+  policySetRevisionId: string | null;
   policySet?: unknown;
   policies?: unknown[];
   grants: [];
+  executionPermission: 'REQUIRES_PINNED_POLICY_AND_ORIGINAL_WINDOW';
+  parentStartOriginId: string | null;
+  originalWindowStartedAt: string | null;
+  windowExpiresAt: string | null;
+  points: { id: string; version: string; state: string;
+    subjectVersion: { kind: string; id: string; version: string };
+    startOriginId: string | null; finishOriginId: string | null }[];
 }
 
 export function validatePolicyPointSnapshot(v: SourceSnapshot, identity: QueueIdentity, projectId: string): OfflinePolicyPointAuthority {
@@ -46,11 +54,20 @@ export function validatePolicyPointSnapshot(v: SourceSnapshot, identity: QueueId
       !['InProgress', 'SupplementRequired'].includes(String(source.status)) || auth?.schemaVersion !== 4 ||
       auth.snapshotId !== v.id || auth.projectId !== projectId || auth.taskId !== v.taskId || auth.assignmentId !== v.assignmentId ||
       auth.actorId !== identity.actor || auth.deviceRegistrationId !== v.deviceRegistrationId || !instant(auth.issuedAt) ||
-      !instant(v.downloadedAt) || auth.assignmentMode !== 'PROJECT_POLICY' || typeof auth.policySetRevisionId !== 'string' ||
-      !auth.policySetRevisionId.trim() || !Array.isArray(auth.points) || auth.points.length > 1000 ||
+      !instant(v.downloadedAt) ||
+      !['MEASURE_ONLY', 'POLICY_CONDITIONAL_REPAIR'].includes(auth.assignmentMode) ||
+      (auth.assignmentMode === 'POLICY_CONDITIONAL_REPAIR' && (typeof auth.policySetRevisionId !== 'string' || !auth.policySetRevisionId.trim())) ||
+      auth.executionPermission !== 'REQUIRES_PINNED_POLICY_AND_ORIGINAL_WINDOW' ||
+      (auth.parentStartOriginId != null && !isCrewResourceId(auth.parentStartOriginId)) ||
+      (auth.originalWindowStartedAt != null && !instant(auth.originalWindowStartedAt)) ||
+      (auth.windowExpiresAt != null && !instant(auth.windowExpiresAt)) ||
+      (auth.windowExpiresAt != null && auth.originalWindowStartedAt != null && Date.parse(auth.windowExpiresAt) <= Date.parse(auth.originalWindowStartedAt)) ||
+      !Array.isArray(auth.points) || auth.points.length > 1000 ||
       auth.points.some(p => !isCrewResourceId(p?.id) || !isRepairItemVersion(p.version) || typeof p.state !== 'string' ||
-        !p.state.trim() || (p.parentStartOriginId != null && !isCrewResourceId(p.parentStartOriginId)) ||
-        (p.originalWindowExpiresAt != null && !instant(p.originalWindowExpiresAt))) ||
+        !p.state.trim() || !p.subjectVersion || typeof p.subjectVersion.kind !== 'string' ||
+        !isCrewResourceId(p.subjectVersion.id) || !isRepairItemVersion(p.subjectVersion.version) ||
+        (p.startOriginId != null && !isCrewResourceId(p.startOriginId)) ||
+        (p.finishOriginId != null && !isCrewResourceId(p.finishOriginId))) ||
       new Set(auth.points.map(p => p.id.toLowerCase())).size !== auth.points.length)
     throw Error('offline_policy_point_authority_invalid');
   validateSnapshot(v, identity, { id: auth.snapshotId, taskId: auth.taskId, assignmentId: auth.assignmentId,

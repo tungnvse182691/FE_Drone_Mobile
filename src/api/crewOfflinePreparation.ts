@@ -2,7 +2,7 @@ import type { QueueIdentity } from '../offline/upload-queue';
 import { crewReadGuard } from './crewSafetyWorkflow';
 import { openOfflineJournal, sameOfflinePartition, type OfflineJournalRecord, type OfflinePrepareGuard } from './crewOfflineJournal';
 import { crewOfflineNative, deviceBinding, inspectOfflineDevice, prepareDeviceEnrollment, prepareDeviceSnapshot, reconcileDeviceIntent, recoverInterruptedDeviceIntent } from './crewOfflineDevice';
-import { dispatchOfflineIntent, offlineNativeBlock, offlineProjectPath, readOfflineResource, requireOfflineNativeAcceptance, validateDevice, validateSnapshot, validateRepairSnapshot, validatePointSnapshot, type DeviceRegistration, type SourceSnapshot, type OfflineNativeBlock } from './crewOfflineWorkflow';
+import { dispatchOfflineIntent, offlineNativeBlock, offlineProjectPath, readOfflineResource, requireOfflineNativeAcceptance, validateDevice, validateSnapshot, validateRepairSnapshot, validatePointSnapshot, validatePolicyPointSnapshot, type DeviceRegistration, type SourceSnapshot, type OfflineNativeBlock } from './crewOfflineWorkflow';
 import { getFieldInspectionTaskDetailReal, getRepairEligibilityReal, isCrewResourceId, crewTaskFromWire, validateCrewTaskDetail, type RepairEligibilityReadView } from './crewApi';
 import { retainCrewEditorSource, retainCrewPointTaskSource, readCrewEditorSource } from './crewOfflineEditorSource';
 import { downloadPointHistoryCache } from './crewPointHistoryCache';
@@ -139,7 +139,7 @@ export async function downloadCrewOfflineTaskDetailed(identity:QueueIdentity,pro
   const owned=(r:OfflineJournalRecord)=>r.identity.actor===identity.actor&&r.identity.role===identity.role&&
     r.identity.environment===identity.environment&&r.identity.scope===identity.scope&&r.identity.partition===identity.partition;
   const rows=await journal.list();crewReadGuard(identity);
-  if (rows.some(r => r.projectId === projectId && r.proof.kind === 'signed-point-v3-batch' &&
+  if (rows.some(r => r.projectId === projectId && ['signed-point-v3-batch', 'signed-point-v4-policy-batch'].includes(String(r.proof.kind)) &&
       r.proof.taskId === taskId && r.phase !== 'RECONCILED'))
     throw Error('offline_pending_batch_reconciliation_required');
   const sessionConfirms=rows.filter(r=>r.projectId===projectId&&owned(r)&&r.phase==='RECONCILED'&&r.proof.kind==='session-confirm');
@@ -167,7 +167,8 @@ export async function downloadCrewOfflineTaskDetailed(identity:QueueIdentity,pro
   const head=snapshots.at(-1);
   // A pending refresh resumes the same intent; confirmed history is immutable.
   const headConfirmed=!!head&&(owned(head)||confirmedSnapshots.has(head.id));
-  const modeChanged = !!head && (JSON.parse(head.body).prepareFieldPoints === true) !== preparePoints;
+  const previousPointMode = !!head && (JSON.parse(head.body).prepareFieldPoints === true || JSON.parse(head.body).prepareFieldPolicyPoints === true);
+  const modeChanged = !!head && previousPointMode !== preparePoints;
   if (modeChanged && head?.phase !== 'RECONCILED') throw Error('offline_snapshot_reconciliation_required');
   const next=(refresh||!headConfirmed||modeChanged)&&head?.phase==='RECONCILED'
     ?await prepareDeviceSnapshot(identity,projectId,taskId,device.id,head.id,preparePoints)
@@ -175,8 +176,10 @@ export async function downloadCrewOfflineTaskDetailed(identity:QueueIdentity,pro
   const downloaded=await finish(next);
   const snapshot=downloaded.receipt as SourceSnapshot;
   if (preparePoints) {
-    if (JSON.parse(downloaded.body).prepareFieldPoints !== true) throw Error('offline_point_authority_invalid');
-    validatePointSnapshot(snapshot, identity, projectId);
+    const body = JSON.parse(downloaded.body) as { prepareFieldPoints?: boolean; prepareFieldPolicyPoints?: boolean };
+    if (body.prepareFieldPoints !== true && body.prepareFieldPolicyPoints !== true) throw Error('offline_point_authority_invalid');
+    if (body.prepareFieldPolicyPoints === true) validatePolicyPointSnapshot(snapshot, identity, projectId);
+    else validatePointSnapshot(snapshot, identity, projectId);
   } else if (JSON.parse(downloaded.body).prepareFastTrackOffline === true && !hasFastTrackP1Snapshot(snapshot))
     throw Error('fast_track_offline_authority_invalid');
   // The editor needs fields absent from the signed snapshot. Keep the official
@@ -266,9 +269,10 @@ export async function reconcileDeviceSessionForProject(identity:QueueIdentity,pr
     const snapReceipt=head.receipt as SourceSnapshot;
     const snapActual=await readOfflineResource<SourceSnapshot>(identity,projectId,'snapshots',snapReceipt.id,signal);guard();
     validateSnapshot(snapActual,identity,{id:snapReceipt.id,taskId,assignmentId:String(head.proof.assignmentId),deviceRegistrationId:actual.id,taskVersion:String(head.proof.taskVersion)});
-    if (JSON.parse(head.body).prepareFieldPoints === true) {
+    if (JSON.parse(head.body).prepareFieldPoints === true || JSON.parse(head.body).prepareFieldPolicyPoints === true) {
       if (snapActual.contentHash !== snapReceipt.contentHash) throw Error('offline_point_snapshot_readback_mismatch');
-      validatePointSnapshot(snapActual, identity, projectId);
+      if (JSON.parse(head.body).prepareFieldPolicyPoints === true) validatePolicyPointSnapshot(snapActual, identity, projectId);
+      else validatePointSnapshot(snapActual, identity, projectId);
     }
     if(detail.data.version===snapActual.taskVersion&&detail.data.assignmentId===snapActual.assignmentId&&
       detail.data.assignedToUserId===identity.actor&&['NewAssigned','Accepted','InProgress','SupplementRequired'].includes(detail.data.status??'')){
@@ -290,7 +294,7 @@ export async function reconcileDeviceSessionForProject(identity:QueueIdentity,pr
 function signedSnapshotConsumed(rows: readonly OfflineJournalRecord[], identity: QueueIdentity, projectId: string, taskId: string, snapshotId: string,
   readBody: (row: OfflineJournalRecord) => { operations?: unknown } = row => JSON.parse(row.body)): boolean {
   return rows.some(r => r.projectId === projectId && sameOfflinePartition(r.identity, identity) &&
-    r.phase === 'RECONCILED' && (r.proof.kind === 'signed-point-v3-batch'
+    r.phase === 'RECONCILED' && (['signed-point-v3-batch', 'signed-point-v4-policy-batch'].includes(String(r.proof.kind))
       ? r.proof.taskId === taskId && r.proof.snapshotId === snapshotId
       : r.proof.kind === 'signed-field-batch' && (readBody(r).operations as {taskId?: string; snapshotId?: string}[] | undefined)?.some(
         op => op.taskId === taskId && op.snapshotId === snapshotId) === true));
@@ -383,7 +387,7 @@ export async function inspectCrewOfflinePreparationState(
   if (signedSnapshotConsumed(rows, identity, projectId, taskId, snapshot.id, source.body)) {
     return { status: 'NEEDS_UPDATE', snapshot, editorReady: false };
   }
-  if (source.body(head).prepareFieldPoints === true) {
+  if (source.body(head).prepareFieldPoints === true || source.body(head).prepareFieldPolicyPoints === true) {
     // A point download does not prepare the separate task editor or Fast Track authority.
     return { status: 'NEEDS_UPDATE', snapshot, editorReady: false };
   }

@@ -38,7 +38,8 @@ import { uuidv4 } from '../../utils/uuid';
 import { PointHint, PointOverview, PointRow, PointScreen, type PointAction } from './PointScreen';
 import { pointMileage, pointStep, selectedPointPhotos, selectPointGrant } from './pointPresentation';
 
-function sourceStatus(state: string) {
+function sourceStatus(state: string | null) {
+  if (state == null) return 'Nguồn gắn trực tiếp từ nhiệm vụ';
   return Object.prototype.hasOwnProperty.call(discoveryStates, state)
     ? discoveryStates[state as keyof typeof discoveryStates] : 'Chưa xác định trạng thái ghi nhận';
 }
@@ -144,7 +145,8 @@ export function CrewFieldPointWorkflow({ task, offlineOnly = false, initialPoint
   const identity = useMemo(() => session, [session?.actor, session?.role, session?.partition, session?.scope, session?.environment]);
   const scope = useMemo<FieldPointScope | null>(() => {
     if (!identity || !assignmentId) return null;
-    const r2 = !!task.detail?.measurementExecutionMode && !!task.detail.policySetRevisionId;
+    const r2 = task.detail?.measurementExecutionMode === 'MEASURE_ONLY' ||
+      task.detail?.measurementExecutionMode === 'POLICY_CONDITIONAL_REPAIR';
     const subjectKind = task.detail?.fieldDiscoveryId || task.detail?.sourceKind === 'FIELD_OBSERVATION'
       ? 'DISCOVERED_SOURCE' as const : 'ASSIGNED_DEFECT' as const;
     return {
@@ -384,10 +386,11 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
         return { ...cache.detail, saved };
       }
       const [history, source, saved] = await Promise.all([
-        readFieldPointHistory(owner, scope, pointId), readFieldPointSource(owner, scope, pointId),
+        readFieldPointHistory(owner, scope, pointId),
+        scope.flowVersion === 3 && scope.subjectKind === 'ASSIGNED_DEFECT' ? Promise.resolve(null) : readFieldPointSource(owner, scope, pointId),
         readPointDraft<DiscoveryForm>(owner, draftId),
       ]);
-      if (history.point.sourceVersion !== source.version) throw Error('field_point_snapshot_changed');
+      if (source && history.point.sourceVersion !== source.version) throw Error('field_point_snapshot_changed');
       return { ...history, source, saved };
     },
   });
@@ -396,7 +399,7 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
     if (!detail.data || formLoaded.current) return;
     if (detail.data.saved) setForm(detail.data.saved);
     else {
-      const prior = detail.data.source.history.findLast(entry => entry.kind === 'SUBMISSION' && entry.actorId === owner.actor)?.payload;
+      const prior = detail.data.source?.history.findLast(entry => entry.kind === 'SUBMISSION' && entry.actorId === owner.actor)?.payload;
       if (prior && typeof prior.description === 'string' && typeof prior.defectTypeCode === 'string' &&
           typeof prior.severity === 'number' && typeof prior.observedAt === 'string') {
         setForm(value => ({ ...value, description: prior.description as string, defectTypeCode: prior.defectTypeCode as string,
@@ -489,7 +492,8 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
   // Keep the same state, lineage and recheck guards in the UI as the API.
   const policyStartReady = policyFlow && !measureOnlyPolicy && point.state === 'ASSESSED' &&
     !!assessment && assessment.reasonCodes.length === 0 &&
-    point.evaluation?.executionAdmission === 'ADMITTED' &&
+    point.evaluation?.measurementReadiness === 'READY' && point.evaluation?.fastTrackDisposition === 'ELIGIBLE' &&
+    !point.evaluation?.reasonCodes?.length && point.evaluation?.executionAdmission === 'NOT_GRANTED_UNTIL_START' &&
     point.executionTimeBasis === 'NOT_STARTED' && !needsRecheck;
   const saveForm = () => writePointDraft(owner, draftId, formKind, { ...form });
   const togglePhoto = (id: string) => execute(() => writePointDraft(owner, selectionId, selectionKind, {
@@ -554,6 +558,7 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
     return validatedSource();
   };
   const publish = () => execute(async () => {
+    if (!source) throw Error('field_point_source_required');
     await saveForm();
     const base = validatedSource();
     const current = await fresh();
@@ -580,18 +585,19 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
     const current = await fresh();
     const currentAssessment = current.latestAssessmentId;
     const subject = current.subjectVersion;
-    if (!currentAssessment || !subject || !['NORMAL_CANDIDATE', 'READY_NORMAL', 'NORMAL_REQUIRED'].includes(current.evaluation?.fastTrackDisposition ?? '') && current.state !== 'NORMAL_REQUIRED')
+    if (!currentAssessment || !subject || current.evaluation?.measurementReadiness !== 'READY' ||
+        !['NORMAL_CANDIDATE', 'ELIGIBLE'].includes(current.evaluation?.fastTrackDisposition ?? ''))
       throw Error('field_point_parent_locked');
     await sendNormalReferral(owner, scope, current, currentAssessment, subject);
   });
   const startRepair = () => execute(async () => {
     if (measureOnlyPolicy) throw Error('field_point_parent_locked');
     const current = await fresh();
-    const currentPolicyFlow = scope.flowVersion === 3 && current.assignmentMode === 'PROJECT_POLICY';
-    const latestGrant = (await listFieldPointGrants(owner, scope)).find(value => value.id === startGrant?.id);
+    const currentPolicyFlow = scope.flowVersion === 3 && ['MEASURE_ONLY', 'POLICY_CONDITIONAL_REPAIR'].includes(current.assignmentMode ?? '');
+    const latestGrant = currentPolicyFlow ? null : (await listFieldPointGrants(owner, scope)).find(value => value.id === startGrant?.id);
     const latestSelection = await readPointDraft<PointSelection>(owner, selectionId);
     if (!assessment || (!currentPolicyFlow && (!latestGrant || !currentFieldPointGrant(latestGrant, task, Date.now()))) ||
-        !fieldPointSourcePublished(current) || assessment.reasonCodes.length ||
+        (!currentPolicyFlow && !fieldPointSourcePublished(current)) || assessment.reasonCodes.length ||
         latestSelection?.recheckAssessmentId === assessment.id) throw Error('field_point_window_closed');
     await sendFieldPointAction(owner, scope, current, 'starts', () => ({ dependencyId: assessment.id }));
   });
@@ -619,8 +625,11 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
     setReason('');
   });
   const claimedStart = Date.parse((point as { claimedStartedAt?: string }).claimedStartedAt ?? '');
+  const offlineWindowExpiresAt = authority?.schemaVersion === 4
+    ? authority.windowExpiresAt
+    : (pin && 'originalWindowExpiresAt' in pin ? pin.originalWindowExpiresAt : null);
   const canSignFinish = !!start && point.executionTimeBasis === 'OFFLINE_UNCERTAIN' &&
-    local.data.signedStarts?.includes(start.originId) && now >= claimedStart && now < Date.parse(pin?.originalWindowExpiresAt ?? '');
+    local.data.signedStarts?.includes(start.originId) && now >= claimedStart && now < Date.parse(offlineWindowExpiresAt ?? '');
   const sign = (action: 'source' | 'assess' | 'start' | 'finish' | 'submit' | 'incident') => void run(async () => {
     if (!signing || !open || !expected || !pin || (sourceOnly && action !== 'source') || (measureOnlyPolicy && action !== 'assess')) throw Error('field_point_parent_locked');
     const originId = uuidv4(), intents: PointIntent[] = [];
@@ -647,7 +656,7 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
       if (!start || !point.startedAt) throw Error('field_point_lineage_invalid');
       if (action === 'finish') {
         const at = Date.now();
-        if (!canSignFinish || !fieldPointFinishAllowed(point, start) || at < claimedStart || at >= Date.parse(pin.originalWindowExpiresAt ?? ''))
+        if (!canSignFinish || !fieldPointFinishAllowed(point, start) || at < claimedStart || at >= Date.parse(offlineWindowExpiresAt ?? ''))
           throw Error('field_point_window_closed');
         intents.push({ pointId, action, body: { originId, dependencyId: start.originId }, captures: [], occurredAt: new Date(at).toISOString() });
       } else if (action === 'submit') {
@@ -680,7 +689,7 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
     REVIEWED: 'Quản lý đã xem xét', STOP_ORDER: 'Yêu cầu dừng thi công', RESULT_REJECTED: 'Kết quả bị từ chối',
     DISPOSITION: 'Đã có quyết định xử lý', CONFIRMED: 'Đã nghiệm thu', INCIDENT: 'Đã báo sự cố',
   };
-  const sourceReasons = source.history.at(-1)?.reasonCodes ?? source.reasonCodes;
+  const sourceReasons = source?.history.at(-1)?.reasonCodes ?? source?.reasonCodes ?? [];
   const guidedStep = pointStep(point.state, fieldPointSourceEditable(point), fieldPointSourcePublished(point),
     sourceOnly, canEditAssessment);
   const { before, measurements, ready: assessmentReady } = selectedPointPhotos(photos, excluded);
@@ -781,7 +790,7 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
         <Text style={styles.statusTitle}>{showVersions ? 'Ẩn phiên bản hồ sơ' : 'Xem phiên bản hồ sơ'}</Text>
       </Pressable>
       {showVersions && <>
-        <Text selectable style={styles.helperText}>Nguồn {source.id.slice(0, 8)} · {source.version}</Text>
+        {source && <Text selectable style={styles.helperText}>Nguồn {source.id.slice(0, 8)} · {source.version}</Text>}
         <Text selectable style={styles.helperText}>Phiên bản điểm · {point.version}</Text>
       </>}
     </View>
@@ -791,8 +800,8 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
         <Text style={styles.statusTitle}>{decisionLabels[entry.kind]}</Text>
         {typeof entry.payload.reason === 'string' && <Text style={styles.body}>{entry.payload.reason}</Text>}
       </View>)}
-    {point.sourceState === 'SUPPLEMENT_REQUIRED' && typeof source.history.at(-1)?.payload.reason === 'string' &&
-      <Text style={styles.body}>{source.history.at(-1)?.payload.reason as string}</Text>}
+    {point.sourceState === 'SUPPLEMENT_REQUIRED' && typeof source?.history.at(-1)?.payload.reason === 'string' &&
+      <Text style={styles.body}>{source?.history.at(-1)?.payload.reason as string}</Text>}
     {point.state === 'SUPPLEMENT_REQUIRED' && typeof entries.findLast(entry => entry.kind === 'SUPPLEMENT_REQUIRED')?.payload.reason === 'string' &&
       <Text style={styles.body}>{entries.findLast(entry => entry.kind === 'SUPPLEMENT_REQUIRED')?.payload.reason as string}</Text>}
     {point.windowExpiresAt && <Text style={styles.body}>Hạn sửa nhanh {formatVietnamDateTime(point.windowExpiresAt)}</Text>}
@@ -923,7 +932,7 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
       if (guided && currentPage !== purpose) return null;
       const signedAfter = signing && purpose === 'AFTER' && point.executionTimeBasis === 'OFFLINE_UNCERTAIN' &&
         ['FINISHED', 'SUPPLEMENT_REQUIRED'].includes(point.state);
-      if (!open || (sourceOnly && purpose !== 'BEFORE') || (purpose === 'MEASUREMENT' && !fieldPointSourcePublished(point)) ||
+      if (!open || (sourceOnly && purpose !== 'BEFORE') || (purpose === 'MEASUREMENT' && !policyFlow && !fieldPointSourcePublished(point)) ||
           (!signedAfter && !pointCaptureAllowed(point, purpose)) || purpose !== 'AFTER' && !canEditAssessment ||
           purpose === 'MEASUREMENT' && !usableGrant && !guided ||
           purpose === 'AFTER' && (!finish || !point.finishedAt)) return null;

@@ -117,8 +117,8 @@ export function pointEvidenceSet(photos: readonly FieldPointPhoto[], counts: Fie
   return photos;
 }
 
-export const fieldPointSourceEditable = (point: FieldPoint) => ['DRAFT', 'SUPPLEMENT_REQUIRED'].includes(point.sourceState);
-export const fieldPointSourcePublished = (point: FieldPoint) => published.includes(point.sourceState);
+export const fieldPointSourceEditable = (point: FieldPoint) => typeof point.sourceState === 'string' && ['DRAFT', 'SUPPLEMENT_REQUIRED'].includes(point.sourceState);
+export const fieldPointSourcePublished = (point: FieldPoint) => typeof point.sourceState === 'string' && published.includes(point.sourceState);
 export const fieldPointWindowOpen = (point: FieldPoint, now: number) => now < Date.parse(point.windowExpiresAt ?? '');
 export const fieldPointFinishAllowed = (point: Pick<FieldPoint, 'state' | 'startedAt'>,
   start: Pick<FieldPointEntry, 'originId'> | undefined) =>
@@ -260,12 +260,14 @@ async function authorizeCommand(owner: QueueIdentity, scope: FieldPointScope, co
   const { point, entries } = await readFieldPointHistory(owner, scope, command.pointId);
   checkFieldPointSession(owner);
   const assessment = entries.find(entry => entry.id === point.latestAssessmentId && entry.actorId === owner.actor && entry.kind === 'ASSESSMENT');
-  const policyFlow = scope.flowVersion === 3 && point.assignmentMode === 'PROJECT_POLICY';
+  const policyFlow = scope.flowVersion === 3 && ['MEASURE_ONLY', 'POLICY_CONDITIONAL_REPAIR'].includes(point.assignmentMode ?? '');
   if (!assessment || assessment.reasonCodes.length || assessment.id !== command.body.dependencyId ||
       point.state !== 'ASSESSED' || (!policyFlow && !fieldPointSourcePublished(point)) || command.ifMatch !== `"${point.version}"` ||
       point.executionTimeBasis !== 'NOT_STARTED') throw Error('field_point_parent_locked');
   if (policyFlow) {
-    if (point.evaluation?.executionAdmission !== 'ADMITTED') throw Error('field_point_parent_locked');
+    if (point.evaluation?.measurementReadiness !== 'READY' || point.evaluation?.fastTrackDisposition !== 'ELIGIBLE' ||
+        point.evaluation?.reasonCodes?.length || point.evaluation?.executionAdmission !== 'NOT_GRANTED_UNTIL_START')
+      throw Error('field_point_parent_locked');
     return;
   }
   const grantId = (assessment.payload.source as { grantId?: string } | undefined)?.grantId;
@@ -396,12 +398,13 @@ export function sendFieldPointAction(owner: QueueIdentity, scope: FieldPointScop
   validateFieldPoint(point, owner, scope, point.id);
   if (!['NOT_STARTED', 'ONLINE_SERVER_OBSERVED'].includes(point.executionTimeBasis))
     throw Error('field_point_lineage_invalid');
-  const policyFlow = scope.flowVersion === 3 && point.assignmentMode === 'PROJECT_POLICY';
+  const policyFlow = scope.flowVersion === 3 && ['MEASURE_ONLY', 'POLICY_CONDITIONAL_REPAIR'].includes(point.assignmentMode ?? '');
   const allowed = {
     'source-submissions': fieldPointSourceEditable(point),
     assessments: ['RECORDED', 'ASSESSED'].includes(point.state),
     starts: point.state === 'ASSESSED' && (policyFlow || fieldPointSourcePublished(point)) && isCrewResourceId(point.latestAssessmentId) &&
-      (policyFlow ? point.evaluation?.executionAdmission === 'ADMITTED' : true),
+      (policyFlow ? point.evaluation?.measurementReadiness === 'READY' && point.evaluation?.fastTrackDisposition === 'ELIGIBLE' &&
+        !point.evaluation?.reasonCodes?.length && point.evaluation?.executionAdmission === 'NOT_GRANTED_UNTIL_START' : true),
     finishes: point.state === 'IN_PROGRESS',
     submissions: ['FINISHED', 'SUPPLEMENT_REQUIRED'].includes(point.state),
     incidents: ['IN_PROGRESS', 'FINISHED', 'PENDING_REVIEW', 'SUPPLEMENT_REQUIRED'].includes(point.state),

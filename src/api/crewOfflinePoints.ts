@@ -52,7 +52,7 @@ function encodePoint(intent: PointIntent) {
   const { action, body, captures, occurredAt } = intent;
   requirePoint(Object.prototype.hasOwnProperty.call(kinds, action) && Array.isArray(captures));
   const fields = {
-    record: 'clientObservationId assignmentId',
+    record: 'clientObservationId assignmentId flowVersion subjectKind',
     source: 'originId grantId description defectTypeCode severity observedAt locationProof scope measurements stopConditions evidence checklistVersion',
     assess: 'originId source policyFacts photos', start: 'originId dependencyId', finish: 'originId dependencyId',
     submit: 'originId assessmentId startOriginId finishOriginId photos', incident: 'originId startOriginId reason photos',
@@ -67,7 +67,10 @@ function encodePoint(intent: PointIntent) {
     guid(body.dependencyId);
     requirePoint(typeof occurredAt === 'string' && /(?:Z|\+00:00)$/.test(occurredAt) && Date.parse(occurredAt) > Date.parse('0001-01-01T00:00:00Z'));
   } else requirePoint(occurredAt == null);
-  if (action === 'record') requirePoint(pointId === origin);
+  if (action === 'record') {
+    requirePoint(pointId === origin);
+    if (body.flowVersion != null) requirePoint(body.flowVersion === 3 && ['ASSIGNED_DEFECT', 'DISCOVERED_SOURCE'].includes(String(body.subjectKind)));
+  }
   if (action === 'source' || action === 'assess') {
     if (action === 'assess' && body.policyFacts != null) {
       requirePoint(body.originId === origin && empty(body.photos) && object(body.policyFacts));
@@ -142,7 +145,10 @@ export async function buildPointManifest(source: PointBatchSource, intents: Poin
         earliest = latest = NaN;
         if (policy) {
           earliest = Date.parse(authority.issuedAt);
-          latest = pin?.originalWindowExpiresAt ? Date.parse(pin.originalWindowExpiresAt) : NaN;
+          latest = policy ? (authority as import('./crewOfflineWorkflow').OfflinePolicyPointAuthority).windowExpiresAt
+            ? Date.parse((authority as import('./crewOfflineWorkflow').OfflinePolicyPointAuthority).windowExpiresAt!) : NaN
+            : (pin as { originalWindowExpiresAt?: string | null } | undefined)?.originalWindowExpiresAt ?
+              Date.parse((pin as { originalWindowExpiresAt: string }).originalWindowExpiresAt) : NaN;
         } else if (grant?.windowExpiresAt && grant.originalWindowStartedAt && grant.parentStartOriginId && !grant.reasonCode &&
             facts.checklistVersion === grant.grant.checklistVersion && facts.defectTypeCode === grant.grant.defectTypeCode) {
           earliest = Math.max(Date.parse(grant.originalWindowStartedAt), Date.parse(grant.grant.startsAt), Date.parse(authority.issuedAt));
@@ -224,7 +230,7 @@ export async function buildPointManifest(source: PointBatchSource, intents: Poin
         const result = object(object(item.outcome).point);
         requirePoint(result.id === target && result.flowVersion === (policy ? 3 : 2) && result.parentTaskId === taskId &&
           result.projectId === projectId && result.assignmentId === assignmentId && result.crewId === originalActorId &&
-          isRepairItemVersion(result.version) && isRepairItemVersion(result.sourceVersion));
+          isRepairItemVersion(result.version) && (policy ? result.sourceVersion === null : isRepairItemVersion(result.sourceVersion)));
         const captures = expected.map(declared => {
           const c = a.captures.find(x => x.captureOriginId === declared.captureOriginId);
           requirePoint(c && c.uploadStatus === 'VERIFIED' && c.uploadFailureCode == null && c.purpose === declared.purpose &&

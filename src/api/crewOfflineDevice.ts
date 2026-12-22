@@ -3,7 +3,7 @@ import { crewReadGuard } from './crewSafetyWorkflow';
 import { getFieldInspectionTaskDetailReal, getRepairEligibilityReal, validateCrewTaskDetail, isCrewResourceId } from './crewApi';
 import { offlineP1363, offlineSigningPublicKey } from './crewOfflineCrypto';
 import { assertOfflineSourceIdentity, openOfflineJournal, sameOfflinePartition } from './crewOfflineJournal';
-import { crewOfflineNative, deviceBinding, inspectOfflineDevice, offlineProjectPath, requireOfflineNativeAcceptance, readOfflineResource, validateDevice, validateSnapshot, validatePointSnapshot, type DeviceRegistration, type SourceSnapshot } from './crewOfflineWorkflow';
+import { crewOfflineNative, deviceBinding, inspectOfflineDevice, offlineProjectPath, requireOfflineNativeAcceptance, readOfflineResource, validateDevice, validateSnapshot, validatePointSnapshot, validatePolicyPointSnapshot, type DeviceRegistration, type SourceSnapshot } from './crewOfflineWorkflow';
 import type { DeviceRecoveryBinding, OfflineJournalRecord, OfflineSourceRows } from './crewOfflineJournal';
 import type { QueueIdentity } from '../offline/upload-queue';
 import { uuidv4 } from '../utils/uuid';
@@ -46,9 +46,10 @@ export async function readLocalOfflineSources(identity:QueueIdentity,projectId:s
     validateSnapshot(snapshot,identity,{id:snapshot?.id,taskId:request.taskId,assignmentId:String(r.proof.assignmentId),deviceRegistrationId:registrationId,taskVersion:String(r.proof.taskVersion)});
     const facts=snapshot.snapshot as Record<string,unknown>;
     if(facts.id!==snapshot.taskId||facts.projectId!==projectId||facts.assignmentId!==snapshot.assignmentId||facts.originalActorId!==identity.actor||!facts.location||!Number.isFinite(Date.parse(snapshot.downloadedAt)))throw Error('offline_snapshot_source_mismatch');
-    if (request.prepareFieldPoints === true || facts.fieldPointAuthority != null) {
-      if (request.prepareFieldPoints !== true || request.prepareFastTrackOffline) throw Error('offline_point_authority_invalid');
-      validatePointSnapshot(snapshot, identity, projectId);
+    if (request.prepareFieldPoints === true || request.prepareFieldPolicyPoints === true || facts.fieldPointAuthority != null || facts.fieldPolicyPointAuthority != null) {
+      if ((request.prepareFieldPoints !== true && request.prepareFieldPolicyPoints !== true) || request.prepareFastTrackOffline) throw Error('offline_point_authority_invalid');
+      if (request.prepareFieldPolicyPoints === true || facts.fieldPolicyPointAuthority != null) validatePolicyPointSnapshot(snapshot, identity, projectId);
+      else validatePointSnapshot(snapshot, identity, projectId);
     }
     snapshots.push(snapshot);
   }
@@ -96,6 +97,8 @@ export async function prepareDeviceSnapshot(identity:QueueIdentity,projectId:str
   const repair = t.data.repairContext;
   if (prepareFieldPoints && (identity.role !== 'REPAIR_CREW' || !['InProgress','SupplementRequired'].includes(t.data.status ?? '')))
     throw Error('point_parent_unavailable');
+  const prepareFieldPolicyPoints = prepareFieldPoints &&
+    (t.data.measurementExecutionMode === 'MEASURE_ONLY' || t.data.measurementExecutionMode === 'POLICY_CONDITIONAL_REPAIR');
   let prepareFastTrackOffline = !prepareFieldPoints && t.data.mode === 'CONDITIONAL_FT' && !t.data.fieldDiscoveryId &&
     repair?.mode === 'FAST_TRACK' && repair.status === 'Assigned' && !repair.executionTime?.start &&
     !repair.executionTime?.finish && !repair.attempt && ['NewAssigned','Accepted','InProgress'].includes(t.data.status ?? '') &&
@@ -116,7 +119,7 @@ export async function prepareDeviceSnapshot(identity:QueueIdentity,projectId:str
   // rowversion; an unchanged task version cannot prove repair facts are fresh.
   // Journal uniqueness serializes successors and refuses unresolved history.
   return j.prepare({id:uuidv4(),identity,projectId,path:offlineProjectPath(projectId)+'/snapshots',key:uuidv4(),
-    body:JSON.stringify({deviceRegistrationId:registrationId,taskId,...(prepareFieldPoints?{prepareFieldPoints:true}:prepareFastTrackOffline?{prepareFastTrackOffline:true}:{})}),proof:{kind:'snapshot',assignmentId:t.data.assignmentId,taskVersion:t.data.version,
+    body:JSON.stringify({deviceRegistrationId:registrationId,taskId,...(prepareFieldPolicyPoints?{prepareFieldPolicyPoints:true}:prepareFieldPoints?{prepareFieldPoints:true}:prepareFastTrackOffline?{prepareFastTrackOffline:true}:{})}),proof:{kind:'snapshot',assignmentId:t.data.assignmentId,taskVersion:t.data.version,
       ...(previousSnapshotIntentId?{previousSnapshotIntentId}:{})}});
 }
 
@@ -154,10 +157,11 @@ async function reconcileDeviceReceipt(record:OfflineJournalRecord,authority:Queu
     const actual=await readOfflineResource<SourceSnapshot>(authority,record.projectId,'snapshots',receipt.id);
     validateSnapshot(actual,record.identity,{id:receipt.id,taskId:body.taskId,deviceRegistrationId:body.deviceRegistrationId,
       assignmentId:String(record.proof.assignmentId),taskVersion:String(record.proof.taskVersion)});
-    if (body.prepareFieldPoints === true) {
+    if (body.prepareFieldPoints === true || body.prepareFieldPolicyPoints === true) {
       if (body.prepareFastTrackOffline || actual.contentHash !== (record.receipt as SourceSnapshot).contentHash)
         throw Error('offline_point_snapshot_readback_mismatch');
-      validatePointSnapshot(actual, record.identity, record.projectId);
+      if (body.prepareFieldPolicyPoints === true) validatePolicyPointSnapshot(actual, record.identity, record.projectId);
+      else validatePointSnapshot(actual, record.identity, record.projectId);
     }
     return finish(actual);
   }

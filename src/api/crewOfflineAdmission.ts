@@ -42,7 +42,8 @@ function validateAdmissionRecord(record:OfflineJournalRecord,item:OfflineItemRec
       body.packageId!==record.proof.packageId||body.recipientDeviceRegistrationId!==record.proof.registrationId))||
     a.currentImporterId!==record.identity.actor||(imported ? (!guid(a.grantId) || a.grantId!==expectedGrantId) : a.grantId!==null)||
     !['WAITING_UPLOAD','WAITING_VERIFICATION','WAITING_DEPENDENCY','READY','UPLOAD_FAILED','COMMITTED'].includes(a.status))return fail();
-  const point = !imported && record.proof.kind === 'signed-point-v3-batch' && operation.schemaVersion === 3;
+  const point = !imported && ['signed-point-v3-batch', 'signed-point-v4-policy-batch'].includes(String(record.proof.kind)) &&
+    (operation.schemaVersion === 3 || operation.schemaVersion === 4);
   const evidence=point ? (operation.point as OfflineRecord)?.captures as OfflineRecord[] : evidenceOf(operation);
   if(!Array.isArray(evidence)||!Array.isArray(a.captures)||evidence.length!==a.captures.length||
     new Set(a.captures.map(c=>c.captureOriginId)).size!==a.captures.length)return fail();

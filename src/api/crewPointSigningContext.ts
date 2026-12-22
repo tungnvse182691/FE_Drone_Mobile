@@ -1,7 +1,7 @@
 import { type FieldTaskViewFact, isCrewResourceId } from './crewApi';
 import { inspectOfflineDevice, readLocalOfflineSources } from './crewOfflineDevice';
 import { openOfflineJournal } from './crewOfflineJournal';
-import { validatePointSnapshot, type OfflinePointAuthority } from './crewOfflineWorkflow';
+import { validatePointSnapshot, validatePolicyPointSnapshot, type OfflinePointAuthority, type OfflinePolicyPointAuthority } from './crewOfflineWorkflow';
 import { type FieldPoint, type FieldPointScope, type FieldPointPhotoPurpose } from './crewFieldRepairPoints';
 import type { PointCapture } from './crewFieldPointPhotos';
 import type { PointCapture as SignedCapture } from './crewOfflinePoints';
@@ -9,9 +9,12 @@ import { checkFieldPointSession, pointParentAllowed } from './crewFieldRepairPoi
 import type { QueueIdentity } from '../offline/upload-queue';
 
 // A snapshot is only usable for a previously read point with both versions intact.
-export function matchingPointPin(authority: OfflinePointAuthority, point: FieldPoint, task: FieldTaskViewFact) {
+export function matchingPointPin(authority: OfflinePointAuthority | OfflinePolicyPointAuthority, point: FieldPoint, task: FieldTaskViewFact) {
   if (authority.projectId !== point.projectId || authority.taskId !== point.parentTaskId ||
       authority.assignmentId !== point.assignmentId || authority.actorId !== point.crewId) return undefined;
+  if (authority.schemaVersion === 4) return authority.points.find(p => p.id === point.id && p.state === point.state &&
+    p.version === point.version && point.subjectVersion?.id === p.subjectVersion.id &&
+    point.subjectVersion.version === p.subjectVersion.version);
   return authority.points.find(p => p.id === point.id && p.state === point.state && p.version === point.version &&
     p.sourceVersion === point.sourceVersion && (!p.parentStartOriginId || p.parentStartOriginId === task.firstStartOriginId));
 }
@@ -26,7 +29,7 @@ export async function readPointSigningContext(owner: QueueIdentity, scope: Field
   const batches = rows.filter(r => !!pointId && r.proof.kind === 'signed-point-v3-batch' && r.proof.pointId === pointId);
   if (batches.some(r => r.phase !== 'RECONCILED')) return { pending: true };
   const head = rows.filter(r => r.proof.kind === 'snapshot' && source.body(r).taskId === scope.taskId).at(-1);
-  if (!head || head.phase !== 'RECONCILED' || source.body(head).prepareFieldPoints !== true ||
+  if (!head || head.phase !== 'RECONCILED' || (source.body(head).prepareFieldPoints !== true && source.body(head).prepareFieldPolicyPoints !== true) ||
       head.proof.assignmentId !== scope.assignmentId || !pointParentAllowed(task, owner, scope)) return { pending: false };
   const registrationId = source.body(head).deviceRegistrationId;
   if (!isCrewResourceId(registrationId)) return { pending: false };
@@ -39,7 +42,9 @@ export async function readPointSigningContext(owner: QueueIdentity, scope: Field
   const snapshot = snapshots.filter(s => s.taskId === scope.taskId).at(-1);
   if (!snapshot || snapshot.id !== (head.receipt as { id: string }).id || snapshot.taskVersion !== task.version ||
       batches.some(r => r.proof.snapshotId === snapshot.id)) return { pending: false };
-  const authority = validatePointSnapshot(snapshot, owner, scope.projectId);
+  const authority = scope.flowVersion === 3
+    ? validatePolicyPointSnapshot(snapshot, owner, scope.projectId)
+    : validatePointSnapshot(snapshot, owner, scope.projectId);
   const signedStarts = batches.filter(row => row.proof.registrationId === registrationId &&
     row.proof.taskId === scope.taskId && row.proof.assignmentId === scope.assignmentId)
     .flatMap(row => (row.proof.descriptors as { kind: string; originId: string }[])

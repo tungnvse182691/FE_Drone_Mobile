@@ -42,7 +42,7 @@ async function localSource(identity: QueueIdentity, expected: Source, sourceBatc
   const snapshot = snapshots.filter(s => s.taskId === taskId).at(-1);
   assertPoint(snapshot && snapshot.id === snapshotId && snapshot.assignmentId === assignmentId);
   const head = source.rows.filter(r => r.projectId === projectId && r.proof.kind === 'snapshot' && source.body(r).taskId === taskId).at(-1);
-  assertPoint(head && head.phase === 'RECONCILED' && source.body(head).prepareFieldPoints === true &&
+  assertPoint(head && head.phase === 'RECONCILED' && (source.body(head).prepareFieldPoints === true || source.body(head).prepareFieldPolicyPoints === true) &&
     (head.receipt as { id: string }).id === snapshot.id);
   const binding = deviceBinding(identity, deviceId);
   const keys = await native.publicKeys(binding); guard(); source.assertCurrent();

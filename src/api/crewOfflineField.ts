@@ -55,7 +55,7 @@ export async function readOfflineCrewTask(identity:QueueIdentity,projectId:strin
   const snapshot=snapshots.at(-1)!,facts=snapshot.snapshot as OfflineRecord;
   if(snapshot.id!==(headSnapshot?.receipt as {id?:string} | undefined)?.id)throw Error('offline_current_snapshot_required');
   if(facts.fieldPointAuthority != null) {
-    if(mode !== 'display' || read.body(headSnapshot!).prepareFieldPoints !== true) throw Error('offline_task_snapshot_required');
+    if(mode !== 'display' || (read.body(headSnapshot!).prepareFieldPoints !== true && read.body(headSnapshot!).prepareFieldPolicyPoints !== true)) throw Error('offline_task_snapshot_required');
   } else if(facts.repair!=null)validateRepairSnapshot(snapshot,identity);
   return {snapshot,facts,registrationId,deviceId:probe.deviceId,assertCurrent};
 }
