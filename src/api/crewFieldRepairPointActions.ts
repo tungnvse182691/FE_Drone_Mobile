@@ -405,7 +405,8 @@ export function sendFieldPointAction(owner: QueueIdentity, scope: FieldPointScop
   const policyFlow = scope.flowVersion === 3 && ['MEASURE_ONLY', 'POLICY_CONDITIONAL_REPAIR'].includes(point.assignmentMode ?? '');
   const allowed = {
     'source-submissions': fieldPointSourceEditable(point),
-    assessments: ['RECORDED', 'ASSESSED'].includes(point.state),
+    assessments: ['RECORDED', 'ASSESSED', 'NORMAL_REFERRED'].includes(point.state) &&
+      (point.state !== 'NORMAL_REFERRED' || ['SUPPLEMENT_REQUIRED', 'REJECTED'].includes(point.normalReferral?.state ?? '')),
     starts: point.state === 'ASSESSED' && (policyFlow || fieldPointSourcePublished(point)) && isCrewResourceId(point.latestAssessmentId) &&
       (policyFlow ? point.evaluation?.measurementReadiness === 'READY' && point.evaluation?.fastTrackDisposition === 'ELIGIBLE' &&
         !point.evaluation?.reasonCodes?.length && point.evaluation?.executionAdmission === 'NOT_GRANTED_UNTIL_START' : true),

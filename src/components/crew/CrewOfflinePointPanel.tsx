@@ -92,9 +92,10 @@ export function CrewOfflinePointPanel({ owner, scope, task, onUpdated, initially
           checkFieldPointSession(owner);
           if (!expected) throw Error('offline_point_source_mismatch');
           const origin = uuidv4();
+          const subjectKind = task.mode === 'NORMAL' ? 'DISCOVERED_SOURCE' : 'ASSIGNED_DEFECT';
           const row = await prepareSignedPointBatch(owner, expected, [{
             action: 'record', pointId: origin, captures: [],
-            body: { clientObservationId: origin, assignmentId: scope.assignmentId },
+            body: { clientObservationId: origin, assignmentId: scope.assignmentId, flowVersion: 3, subjectKind },
           }]);
           message = pointSyncLabel(row);
         }

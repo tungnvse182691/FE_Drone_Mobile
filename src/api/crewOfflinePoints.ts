@@ -230,7 +230,10 @@ export async function buildPointManifest(source: PointBatchSource, intents: Poin
         const result = object(object(item.outcome).point);
         requirePoint(result.id === target && result.flowVersion === (policy ? 3 : 2) && result.parentTaskId === taskId &&
           result.projectId === projectId && result.assignmentId === assignmentId && result.crewId === originalActorId &&
-          isRepairItemVersion(result.version) && (policy ? result.sourceVersion === null : isRepairItemVersion(result.sourceVersion)));
+        isRepairItemVersion(result.version) && (policy
+          ? (result.subjectKind === 'ASSIGNED_DEFECT' ? result.sourceVersion === null :
+            result.subjectKind === 'DISCOVERED_SOURCE' && isRepairItemVersion(result.sourceVersion))
+          : isRepairItemVersion(result.sourceVersion)));
         const captures = expected.map(declared => {
           const c = a.captures.find(x => x.captureOriginId === declared.captureOriginId);
           requirePoint(c && c.uploadStatus === 'VERIFIED' && c.uploadFailureCode == null && c.purpose === declared.purpose &&

@@ -86,6 +86,12 @@ function policyFactsFromPoint(point: { measurement?: { facts?: Record<string, un
 
 function message(error: unknown) {
   const status = pointFailureStatus(error);
+  const response = (error as { response?: { data?: { code?: string; reasonCodes?: unknown } } } | null)?.response?.data;
+  if (status === 409 && response?.code === 'point_admission_denied' && Array.isArray(response.reasonCodes)) {
+    const reasons = response.reasonCodes.filter((value): value is string => typeof value === 'string')
+      .map(discoveryReason).join(' · ');
+    return reasons ? `Chưa đủ điều kiện bắt đầu sửa · ${reasons}` : 'Chưa đủ điều kiện bắt đầu sửa. Kiểm tra lại hồ sơ điểm.';
+  }
   if (status === 403) return 'Máy chủ chưa cho phép thao tác này. Kiểm tra lại phân công và trạng thái điểm.';
   if (status === 422) return 'Dữ liệu hoặc ảnh chưa hợp lệ. Kiểm tra lại trước khi gửi.';
   if (status === 428) return 'Thiếu phiên bản hồ sơ. Tải lại điểm trước khi gửi.';
@@ -191,7 +197,12 @@ function PointList({ owner, scope, task, offlineOnly, initialPointId, section }:
   const refreshSigned = signedRecord.refetch;
   const addPoint = (recover = false, replay = false) => void run(async () => {
     const existingAssigned = points.data?.some(point => point.subjectKind === 'ASSIGNED_DEFECT') ?? false;
-    const recordScope = scope.flowVersion === 3 ? { ...scope, subjectKind: existingAssigned ? 'DISCOVERED_SOURCE' as const : 'ASSIGNED_DEFECT' as const } : scope;
+    // BE only permits discovered sources on NORMAL tasks. An assigned defect
+    // belongs to the native repair assignment and must never be invented by
+    // the mobile record button.
+    const recordScope = scope.flowVersion === 3 ? { ...scope,
+      subjectKind: task.mode === 'NORMAL' || existingAssigned ? 'DISCOVERED_SOURCE' as const : 'ASSIGNED_DEFECT' as const,
+    } : scope;
     const result = recover ? await recoverFieldPointCommand(owner, recordScope, 'record', replay) : await (async () => {
       const fresh = await readPointParent(owner, scope);
       return recordFieldPoint(owner, recordScope, fresh.etag);
@@ -460,9 +471,11 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
     (signing ? canSign && ['NOT_STARTED', 'ONLINE_SERVER_OBSERVED', 'OFFLINE_UNCERTAIN'].includes(point.executionTimeBasis)
       : parentReady && detail.isSuccess && ['NOT_STARTED', 'ONLINE_SERVER_OBSERVED'].includes(point.executionTimeBasis));
   const preStart = ['RECORDED', 'ASSESSED'].includes(point.state);
-  const canEditAssessment = preStart && (!assessment || needsRecheck || assessment.reasonCodes.length > 0 ||
-    fieldPointSourceEditable(point));
   const policyFlow = scope.flowVersion === 3;
+  const normalReferralNeedsSupplement = policyFlow && point.state === 'NORMAL_REFERRED' &&
+    ['SUPPLEMENT_REQUIRED', 'REJECTED'].includes(point.normalReferral?.state ?? '');
+  const canEditAssessment = (preStart && (!assessment || needsRecheck || assessment.reasonCodes.length > 0 ||
+    fieldPointSourceEditable(point))) || normalReferralNeedsSupplement;
   // Policy MEASURE_ONLY still has an assessment/referral path. Only legacy measure-only
   // tasks use the source-only presentation and may skip assessment entirely.
   const sourceOnly = task.mode === 'MEASURE_ONLY' && !policyFlow;
@@ -694,7 +707,7 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
     DISPOSITION: 'Đã có quyết định xử lý', CONFIRMED: 'Đã nghiệm thu', INCIDENT: 'Đã báo sự cố',
   };
   const sourceReasons = source?.history.at(-1)?.reasonCodes ?? source?.reasonCodes ?? [];
-  const guidedStep = pointStep(point.state, fieldPointSourceEditable(point), fieldPointSourcePublished(point),
+  const guidedStep = pointStep(point.state, fieldPointSourceEditable(point), policyFlow || fieldPointSourcePublished(point),
     sourceOnly, canEditAssessment);
   const { before, measurements, ready: assessmentReady } = selectedPointPhotos(photos, excluded);
   const beforeCount = before.length, measurementCount = measurements.length;
@@ -833,7 +846,7 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
         onPress={() => { setSigning(!signing); setNotice(''); }} />}
     </View>}
     </>}
-    {(!guided || currentPage === 'form') && open && (fieldPointSourceEditable(point) || (canEditAssessment && fieldPointSourcePublished(point))) && <View style={styles.formSection}>
+    {(!guided || currentPage === 'form') && open && (fieldPointSourceEditable(point) || (policyFlow && canEditAssessment) || (canEditAssessment && fieldPointSourcePublished(point))) && <View style={styles.formSection}>
       <Text style={styles.sectionTitle}>Thông tin ghi nhận</Text>
       <InputField appearance="warm" label="Mô tả hiện trạng" multiline value={form.description}
         onChangeText={description => setForm(value => ({ ...value, description }))} />

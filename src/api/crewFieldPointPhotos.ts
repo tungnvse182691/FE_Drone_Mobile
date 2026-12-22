@@ -45,7 +45,7 @@ export interface PointCapture {
 export function pointCaptureAllowed(point: FieldPoint, purpose: FieldPointPhotoPurpose) {
   return purpose === 'AFTER' ? point.executionTimeBasis === 'ONLINE_SERVER_OBSERVED' && !!point.finishedAt &&
     ['FINISHED', 'SUPPLEMENT_REQUIRED'].includes(point.state) : point.executionTimeBasis === 'NOT_STARTED' &&
-    ['RECORDED', 'ASSESSED'].includes(point.state) && point.sourceState !== 'REJECT';
+    ['RECORDED', 'ASSESSED', 'NORMAL_REFERRED'].includes(point.state) && point.sourceState !== 'REJECT';
 }
 
 const captureId = (owner: QueueIdentity, scope: FieldPointScope, pointId: string) =>
