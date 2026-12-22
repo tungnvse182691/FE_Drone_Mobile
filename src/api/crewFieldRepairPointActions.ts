@@ -260,10 +260,11 @@ async function authorizeCommand(owner: QueueIdentity, scope: FieldPointScope, co
   const { point, entries } = await readFieldPointHistory(owner, scope, command.pointId);
   checkFieldPointSession(owner);
   const assessment = entries.find(entry => entry.id === point.latestAssessmentId && entry.actorId === owner.actor && entry.kind === 'ASSESSMENT');
+  const policyFlow = scope.flowVersion === 3 && point.assignmentMode === 'PROJECT_POLICY';
   if (!assessment || assessment.reasonCodes.length || assessment.id !== command.body.dependencyId ||
-      point.state !== 'ASSESSED' || !fieldPointSourcePublished(point) || command.ifMatch !== `"${point.version}"` ||
+      point.state !== 'ASSESSED' || (!policyFlow && !fieldPointSourcePublished(point)) || command.ifMatch !== `"${point.version}"` ||
       point.executionTimeBasis !== 'NOT_STARTED') throw Error('field_point_parent_locked');
-  if (scope.flowVersion === 3 && point.assignmentMode === 'PROJECT_POLICY') {
+  if (policyFlow) {
     if (point.evaluation?.executionAdmission !== 'ADMITTED') throw Error('field_point_parent_locked');
     return;
   }
@@ -399,7 +400,7 @@ export function sendFieldPointAction(owner: QueueIdentity, scope: FieldPointScop
   const allowed = {
     'source-submissions': fieldPointSourceEditable(point),
     assessments: ['RECORDED', 'ASSESSED'].includes(point.state),
-    starts: point.state === 'ASSESSED' && fieldPointSourcePublished(point) && isCrewResourceId(point.latestAssessmentId) &&
+    starts: point.state === 'ASSESSED' && (policyFlow || fieldPointSourcePublished(point)) && isCrewResourceId(point.latestAssessmentId) &&
       (policyFlow ? point.evaluation?.executionAdmission === 'ADMITTED' : true),
     finishes: point.state === 'IN_PROGRESS',
     submissions: ['FINISHED', 'SUPPLEMENT_REQUIRED'].includes(point.state),

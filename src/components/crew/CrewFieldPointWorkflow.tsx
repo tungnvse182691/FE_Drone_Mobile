@@ -142,13 +142,18 @@ export function CrewFieldPointWorkflow({ task, offlineOnly = false, initialPoint
   const assignmentId = task.detail?.assignmentId;
   const session = currentQueueIdentity();
   const identity = useMemo(() => session, [session?.actor, session?.role, session?.partition, session?.scope, session?.environment]);
-  const scope = useMemo<FieldPointScope | null>(() =>
-    identity && assignmentId ? {
+  const scope = useMemo<FieldPointScope | null>(() => {
+    if (!identity || !assignmentId) return null;
+    const r2 = !!task.detail?.measurementExecutionMode && !!task.detail.policySetRevisionId;
+    const subjectKind = task.detail?.fieldDiscoveryId || task.detail?.sourceKind === 'FIELD_OBSERVATION'
+      ? 'DISCOVERED_SOURCE' as const : 'ASSIGNED_DEFECT' as const;
+    return {
       projectId: task.projectId, taskId: task.id, assignmentId,
-      ...(task.detail?.measurementExecutionMode && task.detail.policySetRevisionId
-        ? { flowVersion: 3 as const, subjectKind: 'ASSIGNED_DEFECT' as const } : {}),
-    } : null,
-  [identity?.actor, identity?.scope, task.projectId, task.id, assignmentId, task.detail?.measurementExecutionMode, task.detail?.policySetRevisionId]);
+      ...(r2 ? { flowVersion: 3 as const, subjectKind } : {}),
+    };
+  },
+  [identity?.actor, identity?.scope, task.projectId, task.id, assignmentId, task.detail?.measurementExecutionMode,
+    task.detail?.policySetRevisionId, task.detail?.fieldDiscoveryId, task.detail?.sourceKind]);
   if (!scope || !identity || !task.detail || task.isHistory || task.assignmentStatus === 'REJECTED' ||
       task.rawMode !== task.detail.mode || !pointParentAllowed(task.detail, identity, scope)) return null;
   return <PointList key={JSON.stringify([identity.partition, identity.scope, scope, task.detail.version, offlineOnly])}
@@ -575,9 +580,10 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
   const startRepair = () => execute(async () => {
     if (measureOnlyPolicy) throw Error('field_point_parent_locked');
     const current = await fresh();
+    const currentPolicyFlow = scope.flowVersion === 3 && current.assignmentMode === 'PROJECT_POLICY';
     const latestGrant = (await listFieldPointGrants(owner, scope)).find(value => value.id === startGrant?.id);
     const latestSelection = await readPointDraft<PointSelection>(owner, selectionId);
-    if (!assessment || !latestGrant || !currentFieldPointGrant(latestGrant, task, Date.now()) ||
+    if (!assessment || (!currentPolicyFlow && (!latestGrant || !currentFieldPointGrant(latestGrant, task, Date.now()))) ||
         !fieldPointSourcePublished(current) || assessment.reasonCodes.length ||
         latestSelection?.recheckAssessmentId === assessment.id) throw Error('field_point_window_closed');
     await sendFieldPointAction(owner, scope, current, 'starts', () => ({ dependencyId: assessment.id }));
