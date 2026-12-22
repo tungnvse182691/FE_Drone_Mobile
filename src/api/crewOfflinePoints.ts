@@ -1,6 +1,6 @@
 import { offlineGuid, offlineWebDate, offlineWebString, type OfflineRecord, type Sha256 } from './crewOfflineProtocol';
 import { readOfflineResource, validateBatch, validatePointSnapshot, validatePolicyPointSnapshot, type OfflineBatchReceipt, type OfflineItemReceipt, type SourceSnapshot } from './crewOfflineWorkflow';
-import { isRepairItemVersion } from './crewApi';
+import { isCrewResourceId, isRepairItemVersion } from './crewApi';
 import { crewReadGuard } from './crewSafetyWorkflow';
 import type { QueueIdentity } from '../offline/upload-queue';
 
@@ -227,13 +227,43 @@ export async function buildPointManifest(source: PointBatchSource, intents: Poin
           a.sourceDeviceRegistrationId === sourceDeviceRegistrationId && a.originId === originId && a.taskId === taskId &&
           a.assignmentId === assignmentId && a.snapshotId === snapshotId && a.originalActorId === originalActorId &&
           a.currentImporterId === originalActorId && a.grantId === null && Array.isArray(a.captures) && a.captures.length === expected.length);
-        const result = object(object(item.outcome).point);
-        requirePoint(result.id === target && result.flowVersion === (policy ? 3 : 2) && result.parentTaskId === taskId &&
-          result.projectId === projectId && result.assignmentId === assignmentId && result.crewId === originalActorId &&
-        isRepairItemVersion(result.version) && (policy
-          ? (result.subjectKind === 'ASSIGNED_DEFECT' ? result.sourceVersion === null :
-            result.subjectKind === 'DISCOVERED_SOURCE' && isRepairItemVersion(result.sourceVersion))
-          : isRepairItemVersion(result.sourceVersion)));
+        // The policy repository deliberately returns two different readback
+        // shapes. RECORD is a point view, SOURCE is a discovery view, while
+        // the remaining point commands wrap the point in { entryId, point,
+        // reasonCodes }. Keep these branches strict so a receipt for a
+        // different resource cannot satisfy the proof by shape coincidence.
+        const outcome = object(item.outcome);
+        const pointResult = policy && kind === kinds.record ? outcome : object(outcome.point);
+        const validatePointResult = (result: OfflineRecord) => {
+          requirePoint(result.id === target && result.flowVersion === (policy ? 3 : 2) && result.parentTaskId === taskId &&
+            result.projectId === projectId && result.assignmentId === assignmentId && result.crewId === originalActorId &&
+            isRepairItemVersion(result.version) && (policy
+              ? (result.subjectKind === 'ASSIGNED_DEFECT' ? result.sourceVersion === null :
+                result.subjectKind === 'DISCOVERED_SOURCE' && isRepairItemVersion(result.sourceVersion))
+              : isRepairItemVersion(result.sourceVersion)));
+        };
+        let proofVersion: unknown;
+        let proofSourceVersion: unknown;
+        if (policy && kind === kinds.source) {
+          // SubmitPolicyPointSourceCoreAsync persists the FieldDiscovery and
+          // SaveOutcomeAsync returns its view directly. It has no `point`
+          // member and its id is the discovered source resource id.
+          requirePoint(isCrewResourceId(String(outcome.id)) && outcome.id !== target &&
+            outcome.projectId === projectId && outcome.parentTaskId === taskId &&
+            outcome.parentAssignmentId === assignmentId && outcome.crewId === originalActorId &&
+            typeof outcome.state === 'string' && outcome.state.trim() &&
+            isRepairItemVersion(outcome.version));
+          proofVersion = outcome.version;
+          proofSourceVersion = null;
+        } else {
+          validatePointResult(pointResult);
+          if (policy && kind !== kinds.record) {
+            requirePoint(outcome.entryId === originId && Array.isArray(outcome.reasonCodes) &&
+              outcome.reasonCodes.every(reason => typeof reason === 'string'));
+          }
+          proofVersion = pointResult.version;
+          proofSourceVersion = pointResult.sourceVersion;
+        }
         const captures = expected.map(declared => {
           const c = a.captures.find(x => x.captureOriginId === declared.captureOriginId);
           requirePoint(c && c.uploadStatus === 'VERIFIED' && c.uploadFailureCode == null && c.purpose === declared.purpose &&
@@ -241,7 +271,7 @@ export async function buildPointManifest(source: PointBatchSource, intents: Poin
             c.declaredSizeBytes === declared.sizeBytes && c.sizeBytes === declared.sizeBytes);
           return [guid(c.fileId), guid(c.uploadId)];
         });
-        return JSON.stringify([guid(a.id), item.state, item.serverReceivedAt, result.version, result.sourceVersion, captures]);
+        return JSON.stringify([guid(a.id), item.state, item.serverReceivedAt, proofVersion, proofSourceVersion, captures]);
       }
       const expectedProof = proof(posted);
       requirePoint(proof(batch.items.find(x => x.originId === originId)) === expectedProof);

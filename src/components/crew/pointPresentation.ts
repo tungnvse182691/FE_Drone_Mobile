@@ -15,7 +15,9 @@ export function pointStep(state: string, sourceEditable: boolean, published: boo
   if (sourceEditable) return 1;
   if (state === 'IN_PROGRESS') return 4;
   if (['FINISHED', 'SUPPLEMENT_REQUIRED'].includes(state)) return 5;
-  if (!published || !['RECORDED', 'ASSESSED'].includes(state)) return 0;
+  // A rejected/supplement-required NORMAL referral returns to the assessment
+  // step. The server still requires a fresh assessment before another referral.
+  if (!published || !['RECORDED', 'ASSESSED', 'NORMAL_REFERRED'].includes(state)) return 0;
   return canEdit ? 2 : 3;
 }
 

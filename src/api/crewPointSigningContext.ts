@@ -26,7 +26,8 @@ export async function readPointSigningContext(owner: QueueIdentity, scope: Field
   const source = await journal.readSource();
   checkFieldPointSession(owner);
   const rows = source.rows.filter(r => r.projectId === scope.projectId);
-  const batches = rows.filter(r => !!pointId && r.proof.kind === 'signed-point-v3-batch' && r.proof.pointId === pointId);
+  const expectedBatchKind = scope.flowVersion === 3 ? 'signed-point-v4-policy-batch' : 'signed-point-v3-batch';
+  const batches = rows.filter(r => !!pointId && r.proof.kind === expectedBatchKind && r.proof.pointId === pointId);
   if (batches.some(r => r.phase !== 'RECONCILED')) return { pending: true };
   const head = rows.filter(r => r.proof.kind === 'snapshot' && source.body(r).taskId === scope.taskId).at(-1);
   if (!head || head.phase !== 'RECONCILED' || (source.body(head).prepareFieldPoints !== true && source.body(head).prepareFieldPolicyPoints !== true) ||
@@ -45,7 +46,7 @@ export async function readPointSigningContext(owner: QueueIdentity, scope: Field
   const authority = scope.flowVersion === 3
     ? validatePolicyPointSnapshot(snapshot, owner, scope.projectId)
     : validatePointSnapshot(snapshot, owner, scope.projectId);
-  const signedStarts = batches.filter(row => row.proof.registrationId === registrationId &&
+  const signedStarts = batches.filter(row => row.phase === 'RECONCILED' && row.proof.registrationId === registrationId &&
     row.proof.taskId === scope.taskId && row.proof.assignmentId === scope.assignmentId)
     .flatMap(row => (row.proof.descriptors as { kind: string; originId: string }[])
       .filter(d => d.kind === 'POINT_START').map(d => d.originId));

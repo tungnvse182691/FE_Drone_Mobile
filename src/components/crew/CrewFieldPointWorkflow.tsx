@@ -602,6 +602,9 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
     const current = await fresh();
     const currentAssessment = current.latestAssessmentId;
     const subject = current.subjectVersion;
+    if (current.normalReferral?.assessmentId && current.normalReferral.assessmentId === currentAssessment) {
+      throw Error('field_point_parent_locked');
+    }
     if (!currentAssessment || !subject || current.evaluation?.measurementReadiness !== 'READY' ||
         !['NORMAL_CANDIDATE', 'ELIGIBLE'].includes(current.evaluation?.fastTrackDisposition ?? ''))
       throw Error('field_point_parent_locked');
@@ -986,6 +989,7 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
     </>}
     {open && policyFlow && assessment && point.subjectVersion && point.evaluation?.measurementReadiness === 'READY' &&
       (point.evaluation?.fastTrackDisposition === 'NORMAL_CANDIDATE' || point.evaluation?.fastTrackDisposition === 'ELIGIBLE') &&
+      (!point.normalReferral?.assessmentId || point.normalReferral.assessmentId !== point.latestAssessmentId) &&
       <Action title={point.normalReferral && !['SUPPLEMENT_REQUIRED', 'REJECTED'].includes(point.normalReferral.state ?? '') ? 'Đã gửi đề nghị chuyển NORMAL' : 'Gửi hồ sơ đo sang NORMAL'} primary={!point.normalReferral || ['SUPPLEMENT_REQUIRED', 'REJECTED'].includes(point.normalReferral.state ?? '')} busy={busy || !!point.normalReferral && !['SUPPLEMENT_REQUIRED', 'REJECTED'].includes(point.normalReferral.state ?? '')}
         onPress={referNormal} />}
     {open && !sourceOnly && !measureOnlyPolicy && fieldPointFinishAllowed(point, start) && (!signing || canSignFinish) &&
