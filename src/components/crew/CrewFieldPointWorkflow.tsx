@@ -484,6 +484,13 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
   const usableGrant = activeGrants.find(value => value.id === form.grantId && value.version === form.grantVersion);
   const assessmentGrantId = (assessment?.payload.source as { grantId?: string } | undefined)?.grantId;
   const startGrant = activeGrants.find(value => value.id === assessmentGrantId);
+  // R2 policy tasks are admitted by the server policy evaluation, so they do
+  // not carry the legacy discovery grant used by older Fast Track tasks.
+  // Keep the same state, lineage and recheck guards in the UI as the API.
+  const policyStartReady = policyFlow && !measureOnlyPolicy && point.state === 'ASSESSED' &&
+    !!assessment && assessment.reasonCodes.length === 0 &&
+    point.evaluation?.executionAdmission === 'ADMITTED' &&
+    point.executionTimeBasis === 'NOT_STARTED' && !needsRecheck;
   const saveForm = () => writePointDraft(owner, draftId, formKind, { ...form });
   const togglePhoto = (id: string) => execute(() => writePointDraft(owner, selectionId, selectionKind, {
     ...selection,
@@ -945,8 +952,9 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
     {open && fieldPointSourceEditable(point) && <Action title={signing ? 'Ký ghi nhận' : 'Gửi ghi nhận'} busy={busy} primary onPress={signing ? () => sign('source') : publish} />}
     {preStart && assessment?.reasonCodes.map(code => <Text key={code} style={styles.body}>{discoveryReason(code)}</Text>)}
     {point.sourceState === 'SUPPLEMENT_REQUIRED' && sourceReasons.map(code => <Text key={code} style={styles.body}>{discoveryReason(code)}</Text>)}
-    {open && !sourceOnly && !measureOnlyPolicy && point.state === 'ASSESSED' && fieldPointSourcePublished(point) && assessment && !canEditAssessment && <>
-      {!signing && startGrant && <Action title="Bắt đầu sửa nhanh" primary busy={busy} onPress={startRepair} />}
+    {open && !sourceOnly && !measureOnlyPolicy && point.state === 'ASSESSED' &&
+      (policyFlow || fieldPointSourcePublished(point)) && assessment && !canEditAssessment && <>
+      {!signing && (startGrant || policyStartReady) && <Action title="Bắt đầu sửa nhanh" primary busy={busy} onPress={startRepair} />}
       <Action title="Kiểm tra lại điều kiện" busy={busy} onPress={() => execute(() =>
         writePointDraft(owner, selectionId, selectionKind, { ...selection, recheckAssessmentId: assessment.id }))} />
     </>}
