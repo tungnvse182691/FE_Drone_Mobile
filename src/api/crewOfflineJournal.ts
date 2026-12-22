@@ -97,19 +97,33 @@ export async function appendRecoveredFieldDraft(db: SQLiteDatabase, resourceKey:
 export async function assertSignedFieldMediaPreserved(db:SQLiteDatabase,draft:FieldDraft) {
   const owner=currentQueueIdentity();
   if(!owner||owner.role!=='REPAIR_CREW'||owner.actor!==draft.actor||owner.environment!==draft.environment)throw Error('offline_session_changed');
-  const rows=await (await openOfflineJournal(owner,db)).list();
+  const journal=await (await openOfflineJournal(owner,db)).readSource();
+  checkSignedFieldMedia(owner,draft,journal);
+}
+
+type FieldMediaOperation = {
+  taskId?: string;
+  fieldSubmission?: { evidence?: OfflineRecord[] };
+  repair?: { assessment?: { evidence?: OfflineRecord[] } };
+};
+
+function checkSignedFieldMedia(owner:QueueIdentity,draft:FieldDraft,journal:OfflineSourceRows) {
+  assertOfflineSourceIdentity(journal,owner);
+  if(owner.role!=='REPAIR_CREW'||owner.actor!==draft.actor||owner.environment!==draft.environment)throw Error('offline_session_changed');
+  const rows=journal.rows;
   let recoveryConfirmed=owner.scope===draft.scope;
   for(const row of rows){
     if(row.projectId!==draft.projectId||row.proof.kind!=='signed-field-batch')continue;
+    const operations=(journal.body(row).operations??[]) as FieldMediaOperation[];
     if(!recoveryConfirmed&&sameOfflinePartition(row.identity,owner)&&row.identity.scope===draft.scope){
       const regId=String(row.proof.registrationId??'');
-      const hasTask=(JSON.parse(row.body).operations??[]).some((o:{taskId?:string})=>o.taskId===draft.taskId);
+      const hasTask=operations.some(o=>o.taskId===draft.taskId);
       if(hasTask&&regId&&!rows.some(r=>r.projectId===row.projectId&&r.proof.kind==='revocation'&&r.proof.registrationId===regId)&&
         rows.some(r=>r.projectId===row.projectId&&r.phase==='RECONCILED'&&r.proof.kind==='session-confirm'&&sameQueueIdentity(r.identity,owner)&&r.proof.registrationId===regId))
         recoveryConfirmed=true;
     }
     if(row.identity.scope!==draft.scope)continue;
-    for(const op of JSON.parse(row.body).operations??[]){
+    for(const op of operations){
       if(op.taskId!==draft.taskId)continue;
       const evidence=op.fieldSubmission?.evidence??op.repair?.assessment?.evidence??[];
       for(const e of evidence){
@@ -152,7 +166,7 @@ function sameDraftSourceForTransport(prev:FieldDraft,next:FieldDraft,restarts:Re
   });
 }
 
-function confirmedTransportRestart(a:FieldCapture,b:FieldCapture,draft:FieldDraft,records:OfflineJournalRecord[]) {
+function confirmedTransportRestart(a:FieldCapture,b:FieldCapture,draft:FieldDraft,records:readonly OfflineJournalRecord[]) {
   const old=a.upload,next=b.upload,link=a.offlineUpload;
   if(!old||!next||!link||a.verified||old.status==='VERIFIED'||old.id===next.id||old.fileId!==next.fileId||
     !['BEFORE','AFTER'].includes(a.purpose)||Date.parse(old.expiresAt)!==Date.parse(next.expiresAt)||
@@ -187,6 +201,10 @@ export async function writeProtectedFieldDraft(db:SQLiteDatabase,id:string,kind:
       if(previous?.payload!==expectedPayload)throw Error('offline_journal_cas_failed');
     }
     const recheck=await persistenceGuard?.(tx);
+    // Only the guards inside this transaction can share this validated source.
+    // Never reuse a preflight read or carry it across draft writes.
+    const journal=await (await openOfflineJournal(owner,tx)).readSource();
+    const records=journal.rows;
     let previousField:FieldDraft|null=null;
     const restarts=new Set<string>();
     if(kind==='T05B_FIELD') {
@@ -195,7 +213,6 @@ export async function writeProtectedFieldDraft(db:SQLiteDatabase,id:string,kind:
       if(old){
         const changed=old.captures.filter(a=>a.offlineUpload&&a.upload&&draft.captures.some(b=>b.id===a.id&&b.upload?.id!==a.upload?.id));
         if(changed.length){
-          const records=await (await openOfflineJournal(owner,tx)).list();
           for(const a of changed)if(confirmedTransportRestart(a,draft.captures.find(b=>b.id===a.id)!,draft,records))restarts.add(a.id);
           if(changed.length!==restarts.size||!sameDraftSourceForTransport(old,draft,restarts))throw Error('field_signed_capture_locked');
         }
@@ -204,13 +221,12 @@ export async function writeProtectedFieldDraft(db:SQLiteDatabase,id:string,kind:
         throw Error('offline_local_start_source_mismatch');
       if(draft.offlineStart?.p1AuthorityId||draft.offlineRepair?.fastTrackP1){
         const pin=draft.offlineRepair??draft.offlineStart!;
-        const records=await (await openOfflineJournal(owner,tx)).list();
-        const head=records.filter(row=>row.projectId===draft.projectId&&row.proof.kind==='snapshot'&&JSON.parse(row.body).taskId===draft.taskId).at(-1);
+        const head=records.filter(row=>row.projectId===draft.projectId&&row.proof.kind==='snapshot'&&journal.body(row).taskId===draft.taskId).at(-1);
         if(owner.scope===draft.scope&&(head?.phase!=='RECONCILED'||(head.receipt as {id?:string})?.id!==pin.snapshotId||
           records.some(row=>row.projectId===draft.projectId&&row.proof.kind==='revocation'&&row.proof.registrationId===pin.registrationId)))
           throw Error('offline_current_snapshot_required');
         const signed=records.some(r=>r.projectId===draft.projectId&&r.proof.fastTrackP1===true&&
-          (JSON.parse(r.body).operations as OfflineRecord[]).some(op=>op.taskId===draft.taskId));
+          (journal.body(r).operations as OfflineRecord[]).some(op=>op.taskId===draft.taskId));
         if(signed&&(!old||old.captures.length!==draft.captures.length||JSON.stringify(old.repairClaim)!==JSON.stringify(draft.repairClaim)))
           throw Error('field_signed_capture_locked');
       }
@@ -219,17 +235,16 @@ export async function writeProtectedFieldDraft(db:SQLiteDatabase,id:string,kind:
         const online=await readRepairJournalRows(tx,{actor:owner.actor,environment:owner.environment,scope:owner.scope,
           projectId:draft.projectId,taskId:draft.taskId},()=>{if(!sameQueueIdentity(owner))throw Error('offline_session_changed');});
         if(!old?.offlineRepair&&online.length)throw Error('repair_online_history_reconciliation_required');
-        const records=await (await openOfflineJournal(owner,tx)).list();
         const packets=records.filter(r=>r.projectId===draft.projectId&&r.proof.kind==='signed-field-batch'&&
-          (JSON.parse(r.body).operations??[]).some((op:OfflineRecord)=>op.taskId===draft.taskId&&String(op.kind).startsWith('REPAIR_')));
+          ((journal.body(r).operations??[]) as OfflineRecord[]).some(op=>op.taskId===draft.taskId&&String(op.kind).startsWith('REPAIR_')));
         const progress=draft.offlineRepair!;
         if(progress.fastTrack&&(!old?.offlineRepair||old.offlineRepair.operations.length!==progress.operations.length)){
-          const head=records.filter(row=>row.projectId===draft.projectId&&row.proof.kind==='snapshot'&&JSON.parse(row.body).taskId===draft.taskId).at(-1);
+          const head=records.filter(row=>row.projectId===draft.projectId&&row.proof.kind==='snapshot'&&journal.body(row).taskId===draft.taskId).at(-1);
           const snapshot=head?.receipt as {id?:string;contentHash?:string}|undefined;
           if(head?.phase!=='RECONCILED'||snapshot?.id!==progress.snapshotId||snapshot.contentHash!==progress.snapshotHash||
             owner.scope!==draft.scope||!old?.offlineRepair&&!recheck||
             records.some(row=>row.projectId===draft.projectId&&row.proof.kind==='revocation'&&row.proof.registrationId===progress.registrationId)||
-            packets.some(row=>row.phase!=='RECONCILED'||(JSON.parse(row.body).operations as OfflineRecord[]).some(op=>op.taskId===draft.taskId&&op.kind!=='REPAIR_ASSESSMENT')))
+            packets.some(row=>row.phase!=='RECONCILED'||(journal.body(row).operations as OfflineRecord[]).some(op=>op.taskId===draft.taskId&&op.kind!=='REPAIR_ASSESSMENT')))
             throw Error('repair_signed_command_pending');
         }
         if(progress.fastTrack&&packets.some(row=>row.proof.fastTrackDossier===true)&&
@@ -238,7 +253,7 @@ export async function writeProtectedFieldDraft(db:SQLiteDatabase,id:string,kind:
         if(!progress.fastTrack&&packets.length&&(!old?.offlineRepair||old.offlineRepair.operations.length!==draft.offlineRepair!.operations.length))throw Error('repair_signed_command_pending');
       }
     }
-    await assertSignedFieldMediaPreserved(tx,draft);
+    checkSignedFieldMedia(owner,draft,journal);
     if(owner.scope!==draft.scope){
       if(kind!=='T05B_FIELD')throw Error('offline_session_changed');
       const existing=await tx.getFirstAsync<{payload:string}>('SELECT payload FROM local_draft WHERE id=? AND kind=?',id,kind);

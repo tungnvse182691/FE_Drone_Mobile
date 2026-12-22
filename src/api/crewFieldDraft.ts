@@ -208,7 +208,9 @@ export async function openFieldRuntime(context: FieldContext, authority?: import
         const result=decodeFieldDraft(JSON.stringify(record.draft));validateRecovery(original,result);
         revisions.set(result,revisions.get(original)!);overlayRevisions.set(result,overlay.payload);recovered.push(result);
       }else {
-        const result=normalizeFieldOutcome(original);
+        // This row is freshly decoded and private to this read. An editable
+        // draft has no command outcome to normalize or deep-copy.
+        const result=original.command ? normalizeFieldOutcome(original) : original;
         revisions.set(result,revisions.get(original)!);
         overlayRevisions.set(result,null);recovered.push(result);
       }
@@ -273,8 +275,14 @@ export async function openFieldRuntime(context: FieldContext, authority?: import
       const rows=await db.getAllAsync<{id:string;payload:string}>(
         'SELECT id, payload FROM local_draft WHERE kind = ? AND (id = ? OR substr(id, 1, ?) = ?) ORDER BY rowid',
         'T05B_FIELD',key,key.length+1,key+':');check();
-      const row=rows.filter(r=>sameContext(decodeFieldDraft(r.payload),context)).at(-1);
-      const source=row?decodeFieldDraft(row.payload):null;
+      // Re-read every generation for concurrent changes, but decode each only
+      // once. The newest matching row and its decoded source stay paired.
+      let match: { row: (typeof rows)[number]; source: FieldDraft } | undefined;
+      for (const candidate of rows) {
+        const decoded = decodeFieldDraft(candidate.payload);
+        if (sameContext(decoded, context)) match = { row: candidate, source: decoded };
+      }
+      const row = match?.row, source = match?.source;
       if(normalBatch){
         const revision=revisions.get(draft), expected=overlayRevisions.get(draft);
         if(!row||!source||revision!==row.payload||expected===undefined)throw Error('offline_journal_cas_failed');
@@ -415,6 +423,18 @@ export async function startNewFieldSessionDraft(context: FieldContext): Promise<
     return next;
   });
 }
+// Development diagnostics include only stage durations, never task or media data.
+function draftTimings(kind: 'photo'|'measurement') {
+  const start=performance.now();
+  let previous=start;
+  const durations:Record<string,number>={};
+  return (stage:string,done=false)=>{
+    const now=performance.now();
+    durations[stage]=Math.round(now-previous);
+    previous=now;
+    if(done&&now-start>=200)console.info('[CrewDraft]',kind,durations);
+  };
+}
 /** Stage the photo locally, hash the staged bytes, then commit its URI in SQLite. */
 export async function captureFieldPhoto(context: FieldContext, uri: string, purpose: FieldCapture['purpose'],
   mediaType: string, coordinates: Coords | null, camera: boolean, postRepairCapture=false, capturedAt?: string,
@@ -424,11 +444,13 @@ export async function captureFieldPhoto(context: FieldContext, uri: string, purp
   const captureTime = camera ? (capturedAt ?? new Date().toISOString()) : null;
   if (captureTime !== null && (!Number.isFinite(Date.parse(captureTime)) || Date.parse(captureTime) > Date.now())) throw new Error('Thời gian chụp ảnh không hợp lệ.');
   return exclusive(context, async () => {
+    const mark=typeof __DEV__!=='undefined'&&__DEV__ ? draftTimings('photo') : undefined;
     let captureStage='read_draft';
     let cameraTemp: File | undefined;
     try {
     const runtime = photoRuntime ?? await openFieldRuntime(context), draft = await loadFieldDraft(context,runtime);
     if (draft.command) throw new Error('field_command_pending');
+    mark?.('read_draft');
     if(draft.offlineRepair&&purpose!=='AFTER')throw Error('normal_offline_assessment_frozen');
     if (runtime.observationBefore) {
       if (purpose !== 'BEFORE' || draft.captures.length >= 20) throw Error('field_observation_evidence_invalid');
@@ -456,6 +478,7 @@ export async function captureFieldPhoto(context: FieldContext, uri: string, purp
         if(!camera||!postRepairCapture)throw Error('repair_after_camera_required');
       }
     }
+    mark?.('verify_source');
     const id = runtime.uuid(), directory = new Directory(Paths.document,'crew-field');
     const temp = new File(directory,`${id}.tmp`);
     const cameraFile = camera && uri.startsWith('file:///') ? new File(uri) : undefined;
@@ -469,6 +492,7 @@ export async function captureFieldPhoto(context: FieldContext, uri: string, purp
         cameraTemp = new File(temp.uri);
       });
     }
+    if(cameraFile)mark?.('write_photo');
     captureStage='read_photo';
     const bytes = await guarded(context,runtime,() => runtime.bytes(cameraFile ? temp.uri : uri));
     if (!bytes.length) throw new Error('Ảnh đã chọn không có dữ liệu. Vui lòng tải ảnh gốc về thiết bị rồi chọn lại.');
@@ -483,16 +507,20 @@ export async function captureFieldPhoto(context: FieldContext, uri: string, purp
     // DocumentPicker can return its generic fallback when the extension is
     // unknown. This is not a contradictory image type; retain the sniffed type.
     if (mediaType && mediaType !== 'application/octet-stream' && mediaType !== actualType) throw new Error(`Loại file do thiết bị cung cấp không khớp nội dung ảnh ${isJpeg ? 'JPEG' : 'PNG'}. Vui lòng xuất lại ảnh JPEG/PNG rồi chọn lại.`);
+    mark?.('read_photo');
     if (!cameraFile) {
       captureStage='write_photo';
       directory.create({ idempotent: true, intermediates: true });
       await guarded(context,runtime,() => temp.write(bytes));
     }
+    if(!cameraFile)mark?.('write_photo');
     captureStage='hash_photo';
     const checksum = await guarded(context,runtime,() => runtime.hash(cameraFile ? bytes : new Uint8Array(temp.bytesSync())));
     const file = new File(directory,`${id}.${isJpeg ? 'jpg' : 'png'}`);
+    mark?.(captureStage);
     captureStage='move_photo';
     await guarded(context,runtime,async () => { await temp.move(file); });
+    mark?.(captureStage);
     captureStage='seal_photo';
     // Discovery stores its BEFORE captures in a separate observation draft.
     // Task, admission and late-claim drafts can still enter offline custody.
@@ -504,8 +532,9 @@ export async function captureFieldPhoto(context: FieldContext, uri: string, purp
       capturedAt:captureTime, coordinates:camera ? coordinates : importedGps && {...importedGps,source:'EXIF'},
       createKey:runtime.uuid(),completeKey:runtime.uuid(),parts:[],localOnly:true,
       postRepairCapture:purpose==='AFTER'&&camera&&postRepairCapture });
+    mark?.(captureStage);
     captureStage='save_draft';
-    await persist(draft,runtime); return draft;
+    await persist(draft,runtime); mark?.(captureStage,true); return draft;
     } catch(error) {
       // This points only at the temporary copy, even if the move updated temp.uri.
       try { if (cameraTemp?.exists) cameraTemp.delete(); } catch { /* Keep the original draft error. */ }
@@ -1032,13 +1061,17 @@ export async function cancelFieldUpload(draft: FieldDraft,index: number,runtime:
 export async function saveFieldMeasurements(context: FieldContext,measurements: crew.FieldMeasurementInput[],
   locationProof: crew.FieldPositionProofInput | null, visitObservation?: crew.FieldVisitObservation | null): Promise<FieldDraft> {
   return exclusive(context,async()=>{
+    const mark=typeof __DEV__!=='undefined'&&__DEV__ ? draftTimings('measurement') : undefined;
     const runtime = await openFieldRuntime(context), draft = await loadFieldDraft(context,runtime);
     if (draft.command) throw new Error('field_command_pending');
     draft.measurements=JSON.parse(JSON.stringify(measurements));draft.locationProof=locationProof;
     if(visitObservation!==undefined)draft.visitObservation=visitObservation?JSON.parse(JSON.stringify(visitObservation)):null;
     // An unfinished observation may be saved locally; submission validates all required fields.
     validateVisitDraft(draft);
-    await persist(draft,runtime);return draft;
+    mark?.('read_draft');
+    await persist(draft,runtime);
+    mark?.('save_draft',true);
+    return draft;
   });
 }
 

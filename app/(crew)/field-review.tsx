@@ -3,7 +3,7 @@ import { crewTaskDisplayCode } from '../../src/utils/display-code';
 import { DisplayCodeText } from '../../src/components/DisplayCodeText';
 import { CrewOfflineNotice } from '../../src/components/crew/CrewOfflineNotice';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Image, Keyboard, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Image, Keyboard, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { randomUUID } from 'expo-crypto';
 import { MaterialIcons } from '@expo/vector-icons';
@@ -548,6 +548,12 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   };
   const [measurementSaveState,setMeasurementSaveState]=useState<'idle'|'saving'|'saved'|'failed'|'invalid'>('idle');
   const measurementPending=useRef<MeasurementSaveRequest|null>(null);
+  const measurementTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
+  const lastMeasurementWrite=useRef(0);
+  const cancelMeasurementTimer=()=>{
+    if(measurementTimer.current!==null)clearTimeout(measurementTimer.current);
+    measurementTimer.current=null;
+  };
   const measurementWriting=useRef<Promise<boolean>|null>(null);
   const measurementLeaving=useRef(false);
   const [visitObservation,setVisitObservation]=useState<FieldVisitObservation|null>(null);
@@ -625,7 +631,10 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
     setOfflineMeasurementRules(null);
     const isLatest=()=>current(c)&&fieldRequestIsCurrent(sequence,loadSequence.current);
     setLoading(true);setError('');setLocalOnly(false);setReplayConfirmed(null);setRepairRecoveryConfirmed(null);setRecoveryDecision(null);setResumableScope(null);
-    if(!refresh){measurementPending.current=null;setMeasurementSaveState('idle');setDraft(null);setLatest(null);setVerifiedTask(null);setVerifiedEtag('');setPreviousMeasurements([]);setServerLoaded(false);}
+    cancelMeasurementTimer();
+    lastMeasurementWrite.current=0;
+    setMeasurementSaveState(refresh&&measurementPending.current?'failed':'idle');
+    if(!refresh){measurementPending.current=null;setDraft(null);setLatest(null);setVerifiedTask(null);setVerifiedEtag('');setPreviousMeasurements([]);setServerLoaded(false);}
     let saved:FieldDraft|null=null, localError='', historical:FieldDraft|null=null;
     let revokedDraft=false;
     try {
@@ -758,7 +767,9 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
     const evidenceContext=returnToEvidence.current;
     returnToEvidence.current=null;
     if(evidenceContext)setShowEvidenceSection(JSON.stringify(evidenceContext)===JSON.stringify(currentFieldContext(task.projectId,task.id)));
-    void load();return()=>{active.current=false;setShowEvidenceSection(false);setLocalPreview(null);};
+    void load();return()=>{
+      if(measurementTimer.current!==null)void flushMeasurementSave(true);
+      active.current=false;setShowEvidenceSection(false);setLocalPreview(null);};
   },[load,task.projectId,task.id]));
   const block=localRecoveryBlocked?'Cần đối soát nháp cũ trước khi lưu hoặc gửi hồ sơ.':!identity.user||!identity.scope||!verifiedTask||loading||!serverLoaded?'Kết nối mạng để xác minh trạng thái và gửi hồ sơ.':fieldCapabilityBlock(verifiedTask,verifiedEtag,identity.user.id,'submit');
   const captureBlock=localRecoveryBlocked?'Cần đối soát nháp cũ trước khi thêm ảnh.':!identity.user||!identity.scope||!verifiedTask||loading?'Chưa xác minh trạng thái nhiệm vụ mới nhất từ máy chủ.':signedMode&&draft?.offlineStart&&localFieldStartAllowsCapture(draft,verifiedTask,identity.user.id)?null:fieldCapabilityBlock(verifiedTask,verifiedEtag,identity.user.id,'capture');
@@ -1030,41 +1041,54 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
   };
   const canSaveMeasurements=()=>!busyRef.current&&!cancelRef.current&&!loading&&!localRecoveryBlocked&&
     !measurementFrozen&&!taskReadOnly&&!!draft&&!visitObservation;
-  const flushMeasurementSave=():Promise<boolean>=>{
+  const flushMeasurementSave=(leaving=false):Promise<boolean>=>{
+    cancelMeasurementTimer();
     if(measurementWriting.current)return measurementWriting.current;
     // One SQLite write at a time. Edits arriving during a write replace only the queued snapshot.
-    const work=Promise.resolve().then(async()=>{
-      try {
-        while(measurementPending.current){
-          const request=measurementPending.current;
-          const validContext=()=>active.current&&request.sequence===loadSequence.current&&
-            JSON.stringify(currentFieldContext(request.context.projectId,request.context.taskId))===JSON.stringify(request.context);
-          if(!validContext())return false;
-          if(request.invalid){setMeasurementSaveState('invalid');return false;}
-          setMeasurementSaveState('saving');
-          try {
-            const saved=await saveFieldMeasurements(request.context,request.values,request.proof,null);
-            if(!validContext()){
-              if(measurementPending.current&&measurementPending.current!==request)continue;
-              return false;
-            }
-            setDraft(saved);
-          } catch {
-            if(measurementPending.current&&measurementPending.current!==request)continue;
-            if(!validContext())return false;
-            setMeasurementSaveState('failed');
-            return false;
-          }
+    const write=async()=>{
+      while(measurementPending.current){
+        const request=measurementPending.current;
+        const validContext=()=>active.current&&request.sequence===loadSequence.current&&
+          JSON.stringify(currentFieldContext(request.context.projectId,request.context.taskId))===JSON.stringify(request.context);
+        const stale=()=>{
           if(measurementPending.current===request)measurementPending.current=null;
+          if(active.current&&request.sequence===loadSequence.current)setMeasurementSaveState('failed');
+          return false;
+        };
+        if(!validContext())return stale();
+        if(request.invalid){setMeasurementSaveState('invalid');return false;}
+        setMeasurementSaveState('saving');
+        lastMeasurementWrite.current=Date.now();
+        try {
+          const saved=await saveFieldMeasurements(request.context,request.values,request.proof,null);
+          if(!validContext()){
+            if(measurementPending.current&&measurementPending.current!==request)continue;
+            return stale();
+          }
+          setDraft(saved);
+        } catch {
+          if(measurementPending.current&&measurementPending.current!==request)continue;
+          if(!validContext())return stale();
+          setMeasurementSaveState('failed');
+          return false;
         }
-        setMeasurementSaveState('saved');
-        return true;
-      } finally { measurementWriting.current=null; }
-    });
+        if(measurementPending.current===request)measurementPending.current=null;
+      }
+      setMeasurementSaveState('saved');
+      return true;
+    };
+    // On blur, start the pending write while its original focus is still valid.
+    const work=(leaving?write():Promise.resolve().then(write)).finally(()=>{measurementWriting.current=null;});
     measurementWriting.current=work;
     return work;
   };
-  const queueMeasurementSave=(changedValues?:FieldMeasurementInput[])=>{
+  useEffect(()=>{
+    const subscription=AppState.addEventListener('change',state=>{
+      if(state!=='active'&&measurementTimer.current!==null)void flushMeasurementSave();
+    });
+    return ()=>subscription.remove();
+  },[]);
+  const queueMeasurementSave=(changedValues?:FieldMeasurementInput[],typing=false)=>{
     const c=context();
     if(!c||!current(c)||!canSaveMeasurements())return Promise.resolve(false);
     const values=changedValues??measurementValues.current;
@@ -1074,6 +1098,14 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
       return Promise.resolve(true);
     const proof=locationProof?{...locationProof,observedChainageMeters:chainage.trim()===''?null:Number(chainage.replace(',','.'))}:null;
     measurementPending.current={context:c,sequence:loadSequence.current,values,proof,invalid};
+    // Save the leading edit immediately. Bound the trailing delay even during
+    // continuous typing. Explicit Done, Back and background bypass the timer.
+    const elapsed=Date.now()-lastMeasurementWrite.current;
+    if(typing&&!invalid&&!measurementWriting.current&&elapsed>=0&&elapsed<200&&AppState.currentState==='active'){
+      setMeasurementSaveState('saving');
+      measurementTimer.current??=setTimeout(()=>void flushMeasurementSave(),200-elapsed);
+      return Promise.resolve(false);
+    }
     return flushMeasurementSave();
   };
   useEffect(() => {
@@ -1110,7 +1142,16 @@ function CrewFieldReviewScreenContent({ task }: { task: CrewTask }) {
     if (sampleId === newMainSampleId.current && ('value' in change || 'unit' in change)) {
       newMainSampleId.current = null;
     }
-    void queueMeasurementSave(setMeasurements(values=>values.map(v=>v.sampleId===sampleId?{...v,...change}:v)));
+    // Preserve immediate saves for pasted/replaced text and discrete choices.
+    const previous=measurementValues.current.find(v=>v.sampleId===sampleId);
+    // Clearing a value and entering the first reading after a unit change are
+    // separate durable edits, even if they happen within the same burst.
+    const typing=(change.value!=null&&previous?.value!=null)||(['instrument','method','unknownReason','locationReason'] as const).some(key=>{
+      const next=change[key], prior=previous?.[key]??'';
+      return typeof next==='string'&&Math.abs(next.length-prior.length)===1&&
+        (next.startsWith(prior)||prior.startsWith(next));
+    });
+    void queueMeasurementSave(setMeasurements(values=>values.map(v=>v.sampleId===sampleId?{...v,...change}:v)),typing);
   };
   const removeMeasurement=(sampleId:string)=>{
     if(!canSaveMeasurements())return;
