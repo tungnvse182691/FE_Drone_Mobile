@@ -917,7 +917,7 @@ function PointWorkspace({ owner, scope, task, pointId, parentReady, onUpdated, c
         </>}
         </View>
       </>}
-      {!sourceOnly && policyFlow && (preStart || point.state === 'ASSESSED') && <View style={styles.subSection}>
+      {!sourceOnly && policyFlow && (preStart || normalReferralNeedsSupplement) && <View style={styles.subSection}>
         <Text style={styles.sectionTitle}>Đo theo chính sách máy chủ</Text>
         <Text style={styles.helperText}>Các loại số đo và điều kiện dừng chỉ lấy từ policy đã được máy chủ trả về. Chưa đủ policy thì không thể gửi đánh giá.</Text>
         {policyRules.length === 0 ? <Text style={styles.body}>Chưa có quy tắc đo trong hồ sơ điểm. Tải lại để nhận policy mới nhất.</Text> : policyRules.map(rule => {

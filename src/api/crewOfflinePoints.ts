@@ -233,7 +233,12 @@ export async function buildPointManifest(source: PointBatchSource, intents: Poin
         // reasonCodes }. Keep these branches strict so a receipt for a
         // different resource cannot satisfy the proof by shape coincidence.
         const outcome = object(item.outcome);
-        const pointResult = policy && kind === kinds.record ? outcome : object(outcome.point);
+        // POINT_SOURCE is the one policy action whose outcome is a direct
+        // FieldDiscoveryView. Do not dereference `.point` before selecting
+        // that branch.
+        const pointResult = policy && kind === kinds.source
+          ? undefined
+          : policy && kind === kinds.record ? outcome : object(outcome.point);
         const validatePointResult = (result: OfflineRecord) => {
           requirePoint(result.id === target && result.flowVersion === (policy ? 3 : 2) && result.parentTaskId === taskId &&
             result.projectId === projectId && result.assignmentId === assignmentId && result.crewId === originalActorId &&
@@ -248,7 +253,7 @@ export async function buildPointManifest(source: PointBatchSource, intents: Poin
           // SubmitPolicyPointSourceCoreAsync persists the FieldDiscovery and
           // SaveOutcomeAsync returns its view directly. It has no `point`
           // member and its id is the discovered source resource id.
-          requirePoint(isCrewResourceId(String(outcome.id)) && outcome.id !== target &&
+          requirePoint(isCrewResourceId(String(outcome.id)) && outcome.id === target &&
             outcome.projectId === projectId && outcome.parentTaskId === taskId &&
             outcome.parentAssignmentId === assignmentId && outcome.crewId === originalActorId &&
             typeof outcome.state === 'string' && outcome.state.trim() &&
@@ -256,6 +261,7 @@ export async function buildPointManifest(source: PointBatchSource, intents: Poin
           proofVersion = outcome.version;
           proofSourceVersion = null;
         } else {
+          requirePoint(pointResult);
           validatePointResult(pointResult);
           if (policy && kind !== kinds.record) {
             requirePoint(outcome.entryId === originId && Array.isArray(outcome.reasonCodes) &&
