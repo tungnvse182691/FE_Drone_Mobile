@@ -244,7 +244,9 @@ async function authorizeCommand(owner: QueueIdentity, scope: FieldPointScope, co
   }
   if (command.action === 'normal-referrals') {
     const subject = command.body.subjectVersion as { kind?: unknown; id?: unknown; version?: unknown } | undefined;
-    if (task.mode !== 'MEASURE_ONLY' && task.mode !== 'CONDITIONAL_FT') throw Error('field_point_parent_locked');
+    // R2 referral is a policy-point operation. NORMAL parents are valid when
+    // the server created the point under the current policy authority.
+    if (scope.flowVersion !== 3) throw Error('field_point_parent_locked');
     if (!isCrewResourceId(command.body.assessmentId) || !subject || typeof subject.kind !== 'string' ||
         !isCrewResourceId(subject.id) || typeof subject.version !== 'string' || !subject.version.trim())
       throw Error('field_point_lineage_invalid');
